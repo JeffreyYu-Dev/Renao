@@ -135,7 +135,7 @@ func TestArgmin(t *testing.T) {
 // later duplicate, so that every lane and the overlapping tail are covered.
 func TestArgminPlanted(t *testing.T) {
 	forEachLevel(t, func(t *testing.T, l level) {
-		for _, n := range []int{19, 20, 35, 67, 68, 131, 135, 200, 259} {
+		for _, n := range []int{19, 20, 35, 67, 68, 131, 135, 200, 259, 420} {
 			for i := 0; i+4 <= n; i++ {
 				for j := i; j+4 <= n; j++ {
 					b := bytes.Repeat([]byte{0xff}, n)

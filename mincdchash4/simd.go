@@ -15,7 +15,8 @@ package mincdchash4
 // block it hashes the windows at every byte position by loading the block at
 // byte offsets +0, +1, +2 and +3. Lane k thus covers positions 4k to 4k+3 of
 // the block. For each lane the kernel records the minimum hash, and the offset
-// of the first block that attained it.
+// of the first block that attained it. Only lanes that attain the overall
+// minimum need this. Others may hold a larger hash of the lane, with its offset.
 //
 // A kernel reads p[0 : last+blockSize+3]. The caller guarantees last >= 0.
 
