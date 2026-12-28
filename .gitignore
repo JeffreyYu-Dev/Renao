@@ -1,0 +1,8 @@
+.DS_Store
+target/
+
+# Secrets and local data
+.env
+.env.*
+!.env.example
+*.db
