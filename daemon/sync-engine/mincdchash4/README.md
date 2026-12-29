@@ -22,7 +22,8 @@ for {
 }
 ```
 
-Before publishing, change the module path in `go.mod` and `example_test.go`.
+It is a package of the `sync-engine` module. Import it as
+`"sync-engine/mincdchash4"`.
 
 ## SIMD support
 
@@ -35,7 +36,7 @@ The best kernel is chosen at run time. `mincdchash4.Implementation()` reports it
 
 Every other architecture uses portable Go, with the same results.
 
-`-tags purego` turns SIMD off. Go 1.26 or later is required. No cgo.
+`-tags purego` turns SIMD off. No cgo.
 
 ## Tests
 

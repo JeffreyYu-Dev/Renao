@@ -1,6 +1,7 @@
 # mincdchash4
 
 Go port of MinCDCHash4 from the Rust crate https://github.com/orlp/mincdc.
+A package of the `sync-engine` module, imported as `sync-engine/mincdchash4`.
 SIMD kernels are Go assembly for amd64 (AVX-512F, AVX2, SSE4.1) and arm64
 (NEON). Everything else uses portable Go. No cgo.
 
@@ -19,11 +20,13 @@ SIMD kernels are Go assembly for amd64 (AVX-512F, AVX2, SSE4.1) and arm64
 - Boundaries must stay identical on every platform. Ties go to the first
   position.
 - Kernels must not read outside p[0 : last+blockSize+3].
-- Target Linux, Windows and macOS on amd64 and arm64, with Go 1.26 or later.
+- Target Linux, Windows and macOS on amd64 and arm64.
 - The Go assembler lacks some NEON integer mnemonics, so they are encoded with
   WORD macros. Check new encodings with a disassembler.
 
 ## Commands
+
+Run these from this directory.
 
     go vet . && go test .                # correctness, all kernels on this CPU
     go test -tags purego .               # without SIMD
