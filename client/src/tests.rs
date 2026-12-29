@@ -1,0 +1,1385 @@
+//! Drives the real interface offscreen. Set `SHOTS=<folder>` to also save a
+//! picture of every screen, wide and small.
+
+use std::{sync::Arc, time::Duration};
+
+use gpui::{
+    AnyWindowHandle, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyDownEvent, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, ScrollDelta, ScrollEvent,
+    SharedString, WindowHandle, point, prelude::*, px, size,
+};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+use crate::{
+    Assets, Naming, Renao, Screen, bind_keys,
+    blocks::Line,
+    data::{self, BlockKind, Data, Sheet},
+    dialogs::Dialog,
+    files::Sort,
+    load_fonts,
+    menus::{Act, Edit, MenuKind},
+    settings::Tab,
+    theme::{Mode, Token, contrast},
+};
+
+const WIDE: (f32, f32) = (1360., 860.);
+const SMALL: (f32, f32) = (820., 580.);
+
+struct Ui {
+    cx: HeadlessAppContext,
+    window: WindowHandle<Renao>,
+}
+
+impl Ui {
+    fn open(size: (f32, f32)) -> Self {
+        Self::with(size, data::load())
+    }
+
+    fn with((width, height): (f32, f32), data: Data) -> Self {
+        let text = Arc::new(gpui_platform_apple::AppleTextSystem::new());
+        let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), || {
+            gpui_platform::current_headless_renderer()
+        });
+        cx.update(|cx| {
+            // Pictures and clicks should see finished pages.
+            cx.set_reduce_motion(true);
+            bind_keys(cx);
+            load_fonts(cx)
+        })
+        .unwrap();
+        let window = cx
+            .open_window(size(px(width), px(height)), |window, cx| {
+                cx.new(|cx| {
+                    let mut ui = Renao::new(data, window, cx);
+                    // The designs are dark. `themes_draw` has the light ones.
+                    ui.look.mode = Mode::Dark;
+                    ui
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        Self { cx, window }
+    }
+
+    fn any(&self) -> AnyWindowHandle {
+        self.window.into()
+    }
+
+    fn change<R>(&mut self, f: impl FnOnce(&mut Renao) -> R) -> R {
+        let result = self
+            .window
+            .update(&mut self.cx, |ui, _, cx| {
+                cx.notify();
+                f(ui)
+            })
+            .unwrap();
+        self.draw();
+        result
+    }
+
+    fn draw(&mut self) {
+        let window = self.any();
+        self.cx.run_until_parked();
+        self.cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    }
+
+    fn send(&mut self, event: PlatformInput) {
+        let window = self.any();
+        self.cx.update_window(window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+        self.draw();
+    }
+
+    fn act(&mut self, act: Act) {
+        self.window
+            .update(&mut self.cx, |ui, window, cx| {
+                ui.act(act, window, cx);
+                cx.notify();
+            })
+            .unwrap();
+        self.draw();
+    }
+
+    /// Presses keys written like "cmd-shift-n", one after another.
+    fn press(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            let keystroke = Keystroke::parse(key).unwrap();
+            let window = self.any();
+            self.cx.update_window(window, |_, window, cx| window.dispatch_keystroke(keystroke, cx)).unwrap();
+            self.draw();
+        }
+    }
+
+    fn write(&mut self, words: &str) {
+        for letter in words.chars() {
+            let key = if letter == ' ' { "space".to_string() } else { letter.to_lowercase().to_string() };
+            self.send(PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke { modifiers: Modifiers::default(), key, key_char: Some(letter.to_string()) },
+                is_held: false,
+                prefer_character_input: false,
+            }));
+        }
+    }
+
+    fn down(&mut self, button: MouseButton, x: f32, y: f32) {
+        let (position, modifiers) = (point(px(x), px(y)), Modifiers::default());
+        self.send(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
+    }
+
+    fn drag(&mut self, x: f32, y: f32) {
+        self.send(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }));
+    }
+
+    fn let_go(&mut self, x: f32, y: f32) {
+        let (position, modifiers) = (point(px(x), px(y)), Modifiers::default());
+        self.send(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers,
+            click_count: 1,
+        }));
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        let position = point(px(x), px(y));
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        self.send(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
+        self.send(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
+    }
+
+    fn scroll(&mut self, x: f32, y: f32, by: f32) {
+        self.send(PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta: ScrollDelta::Pixels(Point { x: px(0.), y: px(by) }),
+            ..Default::default()
+        }));
+    }
+
+    fn save(&mut self, name: &str) {
+        let Ok(folder) = std::env::var("SHOTS") else { return };
+        let window = self.any();
+        self.draw();
+        let picture = self.cx.capture_screenshot(window).unwrap();
+        let file = std::fs::File::create(format!("{folder}/{name}.png")).unwrap();
+        // Quick to write. The default compression takes over a second per picture.
+        let png = PngEncoder::new_with_quality(file, CompressionType::Fast, FilterType::NoFilter);
+        picture.write_with_encoder(png).unwrap();
+    }
+
+    fn picture(&mut self) -> image::RgbaImage {
+        let window = self.any();
+        self.cx.capture_screenshot(window).unwrap()
+    }
+
+    fn wait(&mut self, milliseconds: u64) {
+        self.cx.advance_clock(Duration::from_millis(milliseconds));
+        self.draw();
+    }
+}
+
+/// The screens with colours of their own, for a look at them in another theme.
+fn colourful_screens(ui: &mut Ui, name: &str) {
+    let screens = [
+        ("team", Screen::Team),
+        ("labels", Screen::Labels),
+        ("label", Screen::Label("Client".into())),
+        ("devices", Screen::Devices),
+        ("note", Screen::Note("north-border".into())),
+        ("board", Screen::Note("planting-schedule".into())),
+        ("writing", Screen::Together("Soil report.docx".into())),
+        ("marking", Screen::Together("Planting plan v7.dwg".into())),
+    ];
+    for (screen_name, screen) in screens {
+        ui.change(|ui| ui.go(screen));
+        ui.save(&format!("{name}-{screen_name}"));
+    }
+}
+
+const HARBOUR: (usize, usize) = (0, 0);
+
+fn names(list: &[&str]) -> Vec<SharedString> {
+    list.iter().map(|n| n.to_string().into()).collect()
+}
+
+fn every_screen(size: (f32, f32), kind: &str) {
+    let screens = [
+        ("home", Screen::Home),
+        ("all-files", Screen::AllFiles),
+        ("library", Screen::Library),
+        ("history", Screen::History),
+        ("document", Screen::Versions("Soil report.docx".into())),
+        ("drawing", Screen::Versions("Planting plan v7.dwg".into())),
+        ("syncing", Screen::Syncing),
+        ("favourites", Screen::Favourites),
+        ("labels", Screen::Labels),
+        ("label", Screen::Label("Client".into())),
+        ("inner-label", Screen::Label("Approved".into())),
+        ("team", Screen::Team),
+        ("devices", Screen::Devices),
+        ("note", Screen::Note("north-border".into())),
+        ("board", Screen::Note("planting-schedule".into())),
+        ("card", Screen::Note("tufted-sedge".into())),
+        ("visits", Screen::Note("site-visits".into())),
+        ("visit", Screen::Note("28-december".into())),
+        ("private-note", Screen::Note("last-year".into())),
+        ("writing", Screen::Together("Soil report.docx".into())),
+        ("marking", Screen::Together("Planting plan v7.dwg".into())),
+        ("deleted", Screen::Deleted),
+        ("search", Screen::Search),
+        ("ask", Screen::Ask),
+        ("sign-in", Screen::SignIn),
+    ];
+    let mut ui = Ui::open(size);
+    for (name, screen) in &screens {
+        ui.change(|ui| {
+            ui.go(screen.clone());
+            if *name == "deleted" {
+                ui.selected = names(&["Walkway option B.dwg", "Old plant list.xlsx"]);
+            }
+        });
+        ui.save(&format!("{kind}-{name}"));
+    }
+    ui.change(|ui| {
+        ui.data.online = false;
+        ui.go(Screen::Syncing);
+    });
+    ui.save(&format!("{kind}-offline"));
+}
+
+fn every_view(size: (f32, f32), kind: &str) {
+    let mut ui = Ui::open(size);
+    for view in ["List", "Columns", "Gallery"] {
+        ui.change(|ui| {
+            ui.picks.insert("view".into(), view.into());
+            ui.visit(HARBOUR, names(&["Drawings"]));
+        });
+        ui.save(&format!("{kind}-folder-{view}"));
+        ui.change(|ui| ui.visit(HARBOUR, names(&["Reference photos"])));
+        ui.save(&format!("{kind}-photos-{view}"));
+        ui.act(Act::NewFolder);
+        ui.save(&format!("{kind}-naming-{view}"));
+        ui.change(|ui| {
+            ui.naming = None;
+            ui.visit(HARBOUR, Vec::new());
+        });
+        ui.save(&format!("{kind}-top-{view}"));
+    }
+    ui.change(|ui| {
+        ui.picks.clear();
+        ui.selected = names(&["Soil report.docx", "Fee proposal.xlsx", "Contractor invoice 0418.pdf"]);
+    });
+    ui.save(&format!("{kind}-several"));
+    ui.change(|ui| ui.visit((0, 2), Vec::new()));
+    ui.save(&format!("{kind}-empty"));
+}
+
+fn every_dialog(size: (f32, f32), kind: &str) {
+    let dialogs = [
+        ("share", Dialog::Share(HARBOUR, "Harbour Park".into())),
+        ("same-name", Dialog::SameName),
+        ("no-space", Dialog::NoSpace),
+        ("add", Dialog::AddFiles),
+        ("new-library", Dialog::NewLibrary),
+        ("invite", Dialog::Invite),
+        ("new-label", Dialog::NewLabel { inside: None, chosen: false }),
+        ("label-inside", Dialog::NewLabel { inside: Some("Client".into()), chosen: false }),
+        ("edit-label", Dialog::EditLabel("Finance".into())),
+        ("new-rule", Dialog::NewRule(None)),
+        ("merge", Dialog::Merge),
+        ("move", Dialog::Move { back: false }),
+        ("find", Dialog::Find),
+        ("cloud-full", Dialog::CloudFull),
+        ("go-back", Dialog::GoBack("Planting plan v7.dwg".into(), 1)),
+        ("leave", Dialog::Leave((1, 0))),
+        ("remove", Dialog::Remove("MO".into())),
+        ("sign-out", Dialog::SignOut),
+        ("delete", Dialog::DeleteForGood),
+        ("look", Dialog::Look("Planting plan v7.dwg".into())),
+        ("themes", Dialog::Settings(Tab::Themes)),
+        ("folders", Dialog::Settings(Tab::Folders)),
+        ("sync-settings", Dialog::Settings(Tab::Syncing)),
+        ("lookup", Dialog::Settings(Tab::Lookup)),
+        ("account", Dialog::Settings(Tab::Account)),
+        ("new-theme", Dialog::NewTheme),
+        ("device-settings", Dialog::Settings(Tab::Devices)),
+        ("share-note", Dialog::ShareNote("north-border".into())),
+        ("delete-note", Dialog::DeleteNote("north-border".into())),
+        ("delete-in-use", Dialog::DeleteInUse),
+        ("connect", Dialog::Connect),
+        ("disconnect", Dialog::Disconnect(1)),
+        ("keeps", Dialog::Keeps(1)),
+    ];
+    let mut ui = Ui::open(size);
+    let clash = |name: &str, detail: &str| data::Adding { name: name.to_string().into(), folder: false, detail: detail.to_string().into() };
+    for (name, dialog) in dialogs {
+        ui.change(|ui| {
+            ui.visit(HARBOUR, Vec::new());
+            ui.adding_to = (HARBOUR, names(&["Drawings"]));
+            ui.adding = match &dialog {
+                Dialog::SameName => {
+                    ui.adding_to.1.clear();
+                    vec![clash("Soil report.docx", "1.1 MB"), clash("Fee proposal.xlsx", "90 KB")]
+                }
+                Dialog::NoSpace => vec![data::Adding { folder: true, ..clash("Site scans", "96 GB") }],
+                Dialog::AddFiles => ui.data.adding.clone(),
+                _ => Vec::new(),
+            };
+            if dialog == Dialog::DeleteInUse {
+                ui.selected = names(&["Soil report.docx"]);
+            }
+            ui.open(dialog.clone());
+        });
+        ui.save(&format!("{kind}-dialog-{name}"));
+    }
+}
+
+fn every_menu(size: (f32, f32), kind: &str) {
+    let mut ui = Ui::open(size);
+    let menus = [
+        ("file", MenuKind::Files, vec!["Soil report.docx"]),
+        ("cloud-file", MenuKind::Files, vec!["Site survey 2026.pdf"]),
+        ("folder", MenuKind::Files, vec!["Drawings"]),
+        ("several", MenuKind::Files, vec!["Drawings", "Soil report.docx"]),
+        ("space", MenuKind::Empty, vec![]),
+        ("library", MenuKind::Library(HARBOUR), vec![]),
+        ("label", MenuKind::Label, vec!["Soil report.docx"]),
+        ("one-label", MenuKind::OneLabel("Client".into()), vec![]),
+        ("account", MenuKind::Account, vec![]),
+        ("team", MenuKind::Team, vec![]),
+        ("person", MenuKind::Person("MO".into()), vec![]),
+    ];
+    for (name, menu, chosen) in menus {
+        ui.change(|ui| {
+            ui.visit(HARBOUR, Vec::new());
+            ui.selected = names(&chosen);
+            ui.open_menu_at(menu, 420., 180.);
+        });
+        ui.save(&format!("{kind}-menu-{name}"));
+    }
+    let (page, file) = (Sheet::Note("north-border".into()), Sheet::File("Planting plan v7.dwg".into()));
+    let menus = [
+        ("who", MenuKind::Who("LF".into()), Screen::Team),
+        ("who-away", MenuKind::Who("DW".into()), Screen::Team),
+        ("suggest", MenuKind::Suggest(0), Screen::Labels),
+        ("labelled", MenuKind::Labelled((HARBOUR, vec![]), "Soil report.docx".into()), Screen::Label("Client".into())),
+        ("note", MenuKind::Note("north-border".into()), Screen::Note("north-border".into())),
+        ("icons", MenuKind::Icons("north-border".into()), Screen::Note("north-border".into())),
+        ("status", MenuKind::Status("north-border".into()), Screen::Note("north-border".into())),
+        ("block", MenuKind::Block(page.clone(), 0), Screen::Note("north-border".into())),
+        ("turn-into", MenuKind::TurnInto(page.clone(), 0), Screen::Note("north-border".into())),
+        ("card", MenuKind::Card("tufted-sedge".into()), Screen::Note("planting-schedule".into())),
+        ("new-card", MenuKind::NewCard("planting-schedule".into()), Screen::Note("planting-schedule".into())),
+        ("board-who", MenuKind::BoardWho, Screen::Note("planting-schedule".into())),
+        ("board-sort", MenuKind::BoardSort, Screen::Note("planting-schedule".into())),
+        ("thread", MenuKind::Thread(2), Screen::Together("Planting plan v7.dwg".into())),
+        ("zoom", MenuKind::Zoom, Screen::Together("Planting plan v7.dwg".into())),
+        ("device", MenuKind::Device(1), Screen::Devices),
+        ("this-device", MenuKind::Device(0), Screen::Devices),
+        ("their-device", MenuKind::Device(4), Screen::Devices),
+    ];
+    for (name, menu, screen) in menus {
+        ui.change(|ui| {
+            ui.go(screen);
+            ui.open_menu_at(menu, 420., 180.);
+        });
+        ui.save(&format!("{kind}-menu-{name}"));
+    }
+    ui.change(|ui| {
+        ui.go(Screen::Together("Planting plan v7.dwg".into()));
+        assert!(!ui.threads(&file).is_empty());
+        ui.follow("MO".into());
+    });
+    ui.save(&format!("{kind}-following"));
+}
+
+fn every_palette(size: (f32, f32), kind: &str) {
+    let mut ui = Ui::open(size);
+    ui.change(|ui| {
+        ui.go(Screen::Library);
+        ui.selected = names(&["Planting plan v7.dwg"]);
+    });
+    for (name, words) in [("start", ""), ("results", "plan"), ("nothing", "zebra crossing")] {
+        ui.change(|ui| {
+            ui.open_command();
+            ui.fill("command", words, false);
+        });
+        ui.save(&format!("{kind}-palette-{name}"));
+    }
+    ui.change(Renao::open_command);
+    ui.press("enter");
+    ui.write("dr");
+    ui.save(&format!("{kind}-palette-move"));
+}
+
+#[test]
+fn screens_draw_wide() {
+    every_screen(WIDE, "wide");
+}
+
+#[test]
+fn screens_draw_small() {
+    every_screen(SMALL, "small");
+}
+
+#[test]
+fn views_draw_wide() {
+    every_view(WIDE, "wide");
+}
+
+#[test]
+fn views_draw_small() {
+    every_view(SMALL, "small");
+}
+
+#[test]
+fn dialogs_draw_wide() {
+    every_dialog(WIDE, "wide");
+}
+
+#[test]
+fn dialogs_draw_small() {
+    every_dialog(SMALL, "small");
+}
+
+#[test]
+fn menus_draw() {
+    every_menu(WIDE, "wide");
+}
+
+#[test]
+fn small_menus_draw() {
+    every_menu(SMALL, "small");
+}
+
+#[test]
+fn palettes_draw() {
+    every_palette(WIDE, "wide");
+}
+
+#[test]
+fn small_palettes_draw() {
+    every_palette(SMALL, "small");
+}
+
+#[test]
+fn moments_draw() {
+    for (size, kind) in [(WIDE, "wide"), (SMALL, "small")] {
+        for moment in ["quiet", "after-a-crash", "stuck", "arriving"] {
+            let mut ui = Ui::with(size, data::load_moment(moment));
+            ui.save(&format!("{kind}-{moment}-home"));
+            ui.change(|ui| ui.go(Screen::Syncing));
+            ui.save(&format!("{kind}-{moment}-syncing"));
+        }
+        let mut ui = Ui::with(size, data::load_moment("arriving"));
+        ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Planting plan v6.dwg".into()));
+        ui.save(&format!("{kind}-arriving-library"));
+    }
+}
+
+#[test]
+fn themes_draw() {
+    let mut ui = Ui::open(WIDE);
+    for i in 0..7 {
+        let light = i > 3;
+        ui.change(|ui| {
+            ui.look.mode = if light { Mode::Light } else { Mode::Dark };
+            if light { ui.look.light = i } else { ui.look.dark = i }
+            ui.go(Screen::Library);
+        });
+        ui.save(&format!("theme-{i}"));
+    }
+    colourful_screens(&mut ui, "theme-6");
+    ui.change(|ui| ui.go(Screen::Home));
+    ui.save("theme-6-home");
+    ui.change(|ui| ui.open(Dialog::Settings(Tab::Themes)));
+    ui.save("theme-6-settings");
+}
+
+#[test]
+fn themes_are_readable() {
+    for theme in crate::theme::built_in() {
+        let on_panel = |token| contrast(theme.colors.get(token), theme.colors.get(Token::Panel));
+        assert!(on_panel(Token::Ink) > 7., "{}: text", theme.name);
+        assert!(on_panel(Token::Mute) > 4.5, "{}: muted text", theme.name);
+        assert!(on_panel(Token::AccentInk) > 4.5, "{}: accent text", theme.name);
+    }
+}
+
+#[test]
+fn a_new_theme_is_saved_and_used() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| {
+        ui.look.mode = Mode::Dark;
+        ui.open(Dialog::NewTheme);
+        ui.fill("background", "101820", false);
+        ui.fill("accent", "E0A84A", false);
+        ui.fill("theme", "Night garden", false);
+    });
+    ui.press("enter");
+    ui.change(|ui| {
+        let theme = ui.look.theme(true);
+        assert_eq!(theme.name, "Night garden");
+        assert_eq!(theme.colors.get(Token::Bg), 0x101820);
+        assert_eq!(theme.colors.get(Token::Accent), 0xe0a84a);
+        assert_eq!(ui.dialog, Some(Dialog::Settings(Tab::Themes)));
+    });
+}
+
+#[test]
+fn folders_open_and_the_arrows_lead_back() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| {
+        ui.visit(HARBOUR, Vec::new());
+        ui.selected = names(&["Drawings"]);
+    });
+    ui.act(Act::Open);
+    assert_eq!(ui.change(|ui| ui.path.clone()), names(&["Drawings"]));
+    // The back arrow, then the forward arrow.
+    ui.click(272., 72.);
+    assert_eq!(ui.change(|ui| ui.path.clone()), names(&[]));
+    ui.click(302., 72.);
+    assert_eq!(ui.change(|ui| ui.path.clone()), names(&["Drawings"]));
+}
+
+#[test]
+fn a_new_folder_gets_its_name() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.visit(HARBOUR, Vec::new()));
+    ui.press("cmd-shift-n");
+    ui.write("Site visits");
+    ui.press("enter");
+    ui.change(|ui| {
+        assert_eq!(ui.selected, names(&["Site visits"]));
+        assert!(ui.naming.is_none() && ui.here().iter().any(|f| f.folder && f.name == "Site visits"));
+    });
+    // Escape leaves the old name alone.
+    ui.press("enter");
+    assert!(ui.change(|ui| ui.naming == Some(Naming::File("Site visits".into()))));
+    ui.write("Nope");
+    ui.press("escape");
+    assert!(ui.change(|ui| ui.naming.is_none() && ui.here().iter().any(|f| f.name == "Site visits")));
+}
+
+#[test]
+fn deleting_can_be_undone_and_put_back() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Soil report.docx".into()));
+    let before = ui.change(|ui| ui.library().files_count.clone());
+    ui.press("cmd-backspace");
+    // Two people are in it, so it asks first.
+    ui.change(|ui| {
+        assert_eq!(ui.dialog, Some(Dialog::DeleteInUse));
+        ui.answer();
+    });
+    ui.save("toast");
+    ui.change(|ui| {
+        assert!(ui.here().iter().all(|f| f.name != "Soil report.docx"));
+        assert_ne!(ui.library().files_count, before);
+        ui.undo();
+        assert!(ui.here().iter().any(|f| f.name == "Soil report.docx"));
+        assert_eq!(ui.library().files_count, before);
+        ui.selected = names(&["Soil report.docx"]);
+        ui.delete_chosen();
+        ui.go(Screen::Deleted);
+        ui.selected = names(&["Soil report.docx"]);
+        ui.put_back(None);
+        assert!(ui.library_at(HARBOUR).files.iter().any(|f| f.name == "Soil report.docx"));
+        assert!(ui.data.deleted.iter().all(|d| d.file.name != "Soil report.docx"));
+    });
+}
+
+#[test]
+fn the_message_goes_away_by_itself() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| {
+        ui.show((HARBOUR, Vec::new()), "Soil report.docx".into());
+        ui.delete_chosen();
+    });
+    ui.wait(4000);
+    assert!(ui.change(|ui| ui.toast.is_some()));
+    ui.wait(5000);
+    assert!(ui.change(|ui| ui.toast.is_none()));
+}
+
+#[test]
+fn a_file_is_dragged_into_a_folder() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.visit(HARBOUR, Vec::new()));
+    // Rows start below the header and the toolbar. Folders come first.
+    let y = |i: usize| 44. + 56. + 64. + 28. + 44. * i as f32 + 22.;
+    let shown = ui.change(|ui| ui.shown_names());
+    let folder = shown.iter().position(|n| n == "Drawings").unwrap();
+    let file = shown.iter().position(|n| n == "Soil report.docx").unwrap();
+    ui.down(MouseButton::Left, 330., y(file));
+    ui.drag(340., y(file) - 10.);
+    ui.drag(340., y(folder));
+    ui.save("dragging");
+    assert_eq!(ui.change(|ui| ui.over.clone()), Some((HARBOUR, names(&["Drawings"]))));
+    ui.let_go(340., y(folder));
+    ui.change(|ui| {
+        assert!(ui.here().iter().all(|f| f.name != "Soil report.docx"));
+        let drawings = ui.library().folder(&names(&["Drawings"])).unwrap();
+        assert!(drawings.iter().any(|f| f.name == "Soil report.docx"));
+    });
+}
+
+#[test]
+fn a_folder_cannot_move_into_itself() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| {
+        let (from, to) = ((HARBOUR, Vec::new()), (HARBOUR, names(&["Drawings", "Details"])));
+        ui.move_files(&from, &names(&["Drawings"]), &to, false);
+        assert!(ui.library().folder(&names(&["Drawings", "Details"])).is_some());
+        assert!(ui.toast.is_none());
+    });
+}
+
+fn hold(ui: &mut Ui, x: f32, y: f32) {
+    let position = point(px(x), px(y));
+    let paths = ExternalPaths([std::path::PathBuf::from("/nowhere/Bench quote.pdf")].into_iter().collect());
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }));
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+}
+
+#[test]
+fn files_from_other_apps_land_in_the_folder() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.visit(HARBOUR, names(&["Drawings"])));
+    hold(&mut ui, 500., 450.);
+    ui.save("drop-library");
+    let position = point(px(500.), px(450.));
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Submit { position }));
+    ui.change(|ui| {
+        assert!(ui.dropping.is_none());
+        let file = ui.here().iter().find(|f| f.name == "Bench quote.pdf").expect("the dropped file");
+        assert!(file.place.local && file.place.cloud);
+    });
+}
+
+#[test]
+fn holding_over_a_library_opens_it() {
+    let mut ui = Ui::open(WIDE);
+    hold(&mut ui, 420., 260.);
+    ui.save("drop-home");
+    assert!(ui.change(|ui| ui.dropping.as_ref().is_some_and(|d| d.inside.is_none())));
+    ui.wait(900);
+    assert_eq!(ui.change(|ui| ui.dropping.as_ref().and_then(|d| d.inside)), Some(HARBOUR));
+    ui.save("drop-home-folders");
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Exited));
+    assert!(ui.change(|ui| ui.dropping.is_none()));
+}
+
+#[test]
+fn adding_asks_about_names_and_space() {
+    let mut ui = Ui::open(WIDE);
+    let item = |name: &str, detail: &str| data::Adding {
+        name: name.to_string().into(),
+        folder: false,
+        detail: detail.to_string().into(),
+    };
+    ui.change(|ui| {
+        ui.visit(HARBOUR, Vec::new());
+        ui.adding_to = (HARBOUR, Vec::new());
+        ui.ticks = vec![true];
+        ui.adding = vec![item("Soil report.docx", "1.1 MB"), item("New.pdf", "2 MB")];
+        ui.add_files();
+        assert_eq!(ui.dialog, Some(Dialog::SameName));
+        assert!(ui.here().iter().any(|f| f.name == "New.pdf"));
+        ui.settle(1, false);
+        assert!(ui.dialog.is_none() && ui.here().iter().any(|f| f.name == "Soil report 2.docx"));
+        ui.ticks = vec![true];
+        ui.adding = vec![item("Scans.zip", "96 GB")];
+        ui.add_files();
+        assert_eq!(ui.dialog, Some(Dialog::NoSpace));
+        ui.ticks = vec![false];
+        ui.add_files();
+        let scans = ui.here().iter().find(|f| f.name == "Scans.zip").unwrap();
+        assert!(ui.dialog.is_none() && !scans.place.local);
+    });
+}
+
+#[test]
+fn the_palette_finds_and_moves() {
+    let mut ui = Ui::open(WIDE);
+    ui.press("cmd-k");
+    ui.write("money");
+    ui.press("enter");
+    assert!(ui.change(|ui| ui.command.is_none() && ui.library().name == "Money"));
+
+    ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Soil report.docx".into()));
+    // "Move to…" is the first thing on offer for a selected file.
+    ui.press("cmd-k enter");
+    ui.write("superseded");
+    ui.press("enter");
+    ui.change(|ui| {
+        let to = ui.library().folder(&names(&["Drawings", "Superseded"])).unwrap();
+        assert!(to.iter().any(|f| f.name == "Soil report.docx"));
+    });
+    ui.press("cmd-k");
+    ui.press("escape");
+    assert!(ui.change(|ui| ui.command.is_none()));
+}
+
+#[test]
+fn an_invite_starts_with_the_typed_email() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| {
+        ui.go(Screen::Team);
+        ui.fill("invite", "dana@example.com", false);
+    });
+    ui.press("enter");
+    ui.change(|ui| {
+        assert_eq!(ui.dialog, Some(Dialog::Invite));
+        assert_eq!(ui.invitees, names(&["dana@example.com"]));
+        assert_eq!(ui.typed("invite"), "");
+    });
+    ui.save("wide-dialog-invite-filled");
+}
+
+#[test]
+fn a_library_is_made() {
+    let mut ui = Ui::open(WIDE);
+    ui.act(Act::NewLibrary);
+    ui.write("Riverside Walk");
+    ui.press("enter");
+    assert!(ui.change(|ui| ui.dialog.is_none() && ui.library().name == "Riverside Walk" && ui.here().is_empty()));
+}
+
+#[test]
+fn stuck_uploads_go_on() {
+    let mut ui = Ui::with(WIDE, data::load_moment("stuck"));
+    ui.change(|ui| {
+        ui.open(Dialog::Find);
+        ui.unstick(data::Fix::Find, true);
+        assert!(ui.dialog.is_none() && ui.data.sync.stuck.len() == 2 && ui.data.sync.active.len() == 2);
+    });
+}
+
+#[test]
+fn sorting_keeps_folders_first() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| {
+        ui.visit(HARBOUR, Vec::new());
+        for (sort, _) in Sort::ALL {
+            for _ in 0..2 {
+                ui.sort_by(sort);
+                let folders: Vec<bool> = ui.sorted(ui.here()).iter().map(|f| f.folder).collect();
+                assert!(folders.is_sorted_by(|a, b| a >= b), "{sort:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn leaving_a_library_leaves_a_working_app() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.visit((1, 1), Vec::new()));
+    ui.act(Act::LeaveLibrary((1, 1)));
+    // Return doesn't answer. The button does.
+    ui.press("enter");
+    assert!(ui.change(|ui| ui.dialog.is_some()));
+    ui.change(Renao::answer);
+    assert!(ui.change(|ui| ui.screen == Screen::AllFiles && ui.data.groups[1].libraries.len() == 1));
+    ui.change(|ui| ui.go(Screen::Library));
+}
+
+#[test]
+fn right_click_opens_a_menu_and_escape_closes_it() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.visit(HARBOUR, Vec::new()));
+    ui.down(MouseButton::Right, 330., 214.);
+    assert!(ui.change(|ui| ui.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Files)));
+    ui.press("escape");
+    assert!(ui.change(|ui| ui.menu.is_none()));
+    ui.press("cmd-,");
+    assert_eq!(ui.change(|ui| ui.dialog.clone()), Some(Dialog::Settings(Tab::Themes)));
+    ui.press("escape");
+    assert!(ui.change(|ui| ui.dialog.is_none()));
+}
+
+#[test]
+fn signing_out_and_in() {
+    let mut ui = Ui::open(WIDE);
+    ui.act(Act::SignOut);
+    assert_eq!(ui.change(|ui| ui.dialog.clone()), Some(Dialog::SignOut));
+    ui.change(Renao::answer);
+    assert!(ui.change(|ui| ui.screen == Screen::SignIn));
+    ui.write("priya@example.com");
+    ui.press("enter");
+    ui.write("secret");
+    ui.save("wide-sign-in-filled");
+    ui.press("enter");
+    assert!(ui.change(|ui| ui.screen == Screen::Home));
+}
+
+fn open_a_select(ui: &mut Renao) {
+    ui.go(Screen::Search);
+    ui.open_menu = Some("search-place".into());
+}
+
+#[test]
+fn scrolling_closes_an_open_menu() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(open_a_select);
+    ui.save("select");
+    ui.scroll(800., 600., -80.);
+    assert_eq!(ui.change(|ui| ui.open_menu.clone()), None);
+}
+
+#[test]
+fn clicking_outside_only_closes_the_menu() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(open_a_select);
+    // "Home" in the sidebar is under the backdrop.
+    ui.click(80., 116.);
+    assert!(ui.change(|ui| ui.open_menu.is_none() && ui.screen == Screen::Search));
+    ui.click(80., 116.);
+    assert!(ui.change(|ui| ui.screen == Screen::Home));
+}
+
+#[test]
+fn the_toggle_hides_the_sidebar_or_peeks() {
+    let toggle = if crate::MAC { 94. } else { 26. };
+    let mut wide = Ui::open(WIDE);
+    assert!(!wide.change(|ui| ui.has_rail()));
+    wide.click(toggle, 22.);
+    assert!(wide.change(|ui| ui.has_rail()));
+    wide.save("collapsed");
+
+    let mut small = Ui::open(SMALL);
+    assert!(small.change(|ui| ui.has_rail() && !ui.peeking));
+    small.click(toggle, 22.);
+    assert!(small.change(|ui| ui.peeking));
+    small.save("peek");
+    small.click(700., 400.);
+    assert!(!small.change(|ui| ui.peeking));
+}
+
+/// Opens something with motion on, and checks it moves and then settles on the
+/// same picture as without motion.
+fn moves_then_settles(size: (f32, f32), name: &str, open: fn(&mut Renao)) {
+    let mut ui = Ui::open(size);
+    ui.change(open);
+    let still = ui.picture();
+
+    let mut ui = Ui::open(size);
+    ui.cx.update(|cx| cx.set_reduce_motion(false));
+    ui.change(open);
+    let first = ui.picture();
+    ui.save(&format!("{name}-0"));
+    ui.wait(60);
+    let middle = ui.picture();
+    ui.save(&format!("{name}-60"));
+    ui.wait(1000);
+    assert!(first != middle && middle != still, "{name} should move");
+    assert!(ui.picture() == still, "{name} should settle");
+}
+
+#[test]
+fn a_page_comes_in() {
+    moves_then_settles(WIDE, "enter-page", |ui| ui.go(Screen::Library));
+}
+
+#[test]
+fn a_menu_comes_in() {
+    moves_then_settles(WIDE, "enter-menu", open_a_select);
+}
+
+#[test]
+fn the_small_sidebar_slides_in() {
+    moves_then_settles(SMALL, "enter-peek", |ui| ui.peeking = true);
+}
+
+#[test]
+fn the_share_dialog_comes_in() {
+    moves_then_settles(WIDE, "enter-share", |ui| {
+        ui.go(Screen::Library);
+        ui.open(Dialog::Share(HARBOUR, "Harbour Park".into()));
+    });
+}
+
+#[test]
+fn the_palette_comes_in() {
+    moves_then_settles(WIDE, "enter-palette", Renao::open_command);
+}
+
+// ---- Notes, people and devices ----
+
+fn north_border() -> Sheet {
+    Sheet::Note("north-border".into())
+}
+
+fn open_note(ui: &mut Ui, id: &str) {
+    let id = SharedString::from(id.to_string());
+    ui.change(|ui| ui.go(Screen::Note(id)));
+}
+
+/// The open page's blocks as words.
+fn words(ui: &mut Ui, sheet: &Sheet) -> Vec<String> {
+    ui.change(|ui| ui.blocks(sheet).iter().map(|b| b.text.to_string()).collect())
+}
+
+#[test]
+fn a_note_is_made_and_written() {
+    let mut ui = Ui::open(WIDE);
+    ui.press("cmd-alt-n");
+    let id = ui.change(|ui| match &ui.screen {
+        Screen::Note(id) => id.clone(),
+        other => panic!("{other:?}"),
+    });
+    let sheet = Sheet::Note(id.clone());
+    ui.write("Hedge plan");
+    ui.press("enter");
+    ui.write("First line");
+    ui.press("enter");
+    ui.write("- one");
+    ui.press("enter");
+    ui.write("two");
+    ui.change(|ui| {
+        assert_eq!(ui.note_title(&id), "Hedge plan");
+        let blocks: Vec<_> = ui.blocks(&sheet).iter().map(|b| (b.kind, b.text.to_string())).collect();
+        assert_eq!(blocks, vec![
+            (BlockKind::Text, "First line".to_string()),
+            (BlockKind::Bullets, "one".to_string()),
+            (BlockKind::Bullets, "two".to_string()),
+        ]);
+    });
+    ui.save("wide-note-new");
+    ui.press("cmd-backspace backspace");
+    assert_eq!(words(&mut ui, &sheet).len(), 3, "an empty bullet turns into text first");
+    ui.press("cmd-z cmd-z cmd-z");
+    assert!(words(&mut ui, &sheet).len() >= 2);
+    // Writing somewhere else in the app isn't lost.
+    ui.change(|ui| ui.go(Screen::Home));
+    assert_eq!(ui.change(|ui| ui.note_title(&id)), "Hedge plan");
+}
+
+#[test]
+fn the_slash_menu_adds_blocks() {
+    let mut ui = Ui::open(WIDE);
+    open_note(&mut ui, "28-december");
+    let sheet = Sheet::Note("28-december".into());
+    let count = words(&mut ui, &sheet).len();
+    ui.change(|ui| ui.write_after(sheet.clone(), Line::Block(count - 1)));
+    ui.press("enter");
+    ui.write("/");
+    ui.save("wide-slash");
+    ui.write("to-do");
+    ui.press("enter");
+    ui.write("Buy sedge");
+    ui.change(|ui| {
+        let last = ui.blocks(&sheet).iter().find(|b| b.text == "Buy sedge").expect("the new block");
+        assert_eq!(last.kind, BlockKind::Todo);
+    });
+    // Words that match nothing stay words.
+    ui.press("enter");
+    ui.write("/zebra");
+    ui.press("enter");
+    assert!(words(&mut ui, &sheet).contains(&"/zebra".to_string()));
+}
+
+#[test]
+fn clicking_a_line_puts_the_caret_in_it() {
+    let mut ui = Ui::open(WIDE);
+    open_note(&mut ui, "north-border");
+    let before = words(&mut ui, &north_border());
+    ui.change(|ui| ui.write_at(north_border(), Line::Block(0), 0));
+    ui.write("Now ");
+    ui.save("wide-note-writing");
+    let after = words(&mut ui, &north_border());
+    assert_eq!(after[0], format!("Now {}", before[0]));
+    // Escape stops writing and stays on the page.
+    ui.press("escape");
+    ui.change(|ui| {
+        assert!(ui.writing.is_none());
+        assert_eq!(ui.screen, Screen::Note("north-border".into()));
+    });
+}
+
+#[test]
+fn blocks_change_move_and_go() {
+    let mut ui = Ui::open(WIDE);
+    open_note(&mut ui, "north-border");
+    let sheet = north_border();
+    let before = words(&mut ui, &sheet);
+    let at = ui.change(|ui| ui.blocks(&sheet).iter().position(|b| b.kind == BlockKind::Todo).unwrap());
+    ui.act(Act::Block(sheet.clone(), at, Edit::Into(BlockKind::Quote)));
+    assert_eq!(ui.change(|ui| ui.blocks(&sheet)[at].kind), BlockKind::Quote);
+    ui.act(Act::Block(sheet.clone(), at, Edit::Duplicate));
+    assert_eq!(words(&mut ui, &sheet).len(), before.len() + 1);
+    ui.act(Act::Block(sheet.clone(), at, Edit::Delete));
+    assert_eq!(words(&mut ui, &sheet), before);
+    ui.act(Act::Block(sheet.clone(), at, Edit::MoveTo("fee-ideas".into())));
+    assert_eq!(words(&mut ui, &sheet).len(), before.len() - 1);
+    assert!(words(&mut ui, &Sheet::Note("fee-ideas".into())).contains(&before[at]));
+    ui.act(Act::Block(sheet.clone(), at, Edit::Page));
+    ui.change(|ui| {
+        assert!(ui.data.notes.iter().filter(|n| n.parent.as_deref() == Some("north-border")).count() > 1);
+    });
+}
+
+#[test]
+fn a_note_is_deleted_and_put_back() {
+    let mut ui = Ui::open(WIDE);
+    open_note(&mut ui, "north-border");
+    let all = ui.change(|ui| ui.data.notes.len());
+    ui.press("cmd-backspace");
+    ui.change(|ui| {
+        assert_eq!(ui.dialog, Some(Dialog::DeleteNote("north-border".into())));
+        ui.answer();
+        assert!(ui.note_at("planting-schedule").is_none(), "the page inside goes too");
+        assert!(ui.data.notes.len() < all);
+        ui.go(Screen::Deleted);
+    });
+    ui.save("wide-deleted-note");
+    ui.change(|ui| {
+        ui.selected = names(&["North border"]);
+        ui.put_back(None);
+        assert_eq!(ui.data.notes.len(), all);
+        assert!(ui.note_at("tufted-sedge").is_some());
+        ui.delete_note(&"north-border".into());
+        ui.undo();
+        assert_eq!(ui.data.notes.len(), all);
+        assert!(ui.data.deleted.iter().all(|d| d.notes.is_empty()));
+    });
+}
+
+#[test]
+fn a_card_moves_between_stages() {
+    let mut ui = Ui::open(WIDE);
+    open_note(&mut ui, "planting-schedule");
+    let stages = ui.change(|ui| ui.note_at("planting-schedule").unwrap().stages.clone());
+    let last = stages.last().unwrap().name.clone();
+    ui.act(Act::CardStage("tufted-sedge".into(), last.clone()));
+    ui.change(|ui| assert_eq!(ui.note_at("tufted-sedge").unwrap().card.as_ref().unwrap().stage, last));
+    let all = ui.change(|ui| ui.data.notes.len());
+    ui.act(Act::NewCard("planting-schedule".into(), last));
+    ui.change(|ui| assert_eq!(ui.data.notes.len(), all + 1));
+    for view in ["Table", "Calendar"] {
+        ui.change(|ui| {
+            ui.go(Screen::Note("planting-schedule".into()));
+            ui.picks.insert("board-view".into(), view.into());
+        });
+        ui.save(&format!("wide-board-{view}"));
+    }
+    ui.change(|ui| {
+        ui.picks.remove("board-view");
+        ui.open_beside("siberian-iris".into());
+    });
+    ui.save("wide-board-beside");
+}
+
+#[test]
+fn a_page_cannot_move_into_itself() {
+    let mut ui = Ui::open(WIDE);
+    ui.act(Act::MoveNote("north-border".into(), Some("planting-schedule".into()), "Harbour Park".into()));
+    ui.change(|ui| assert_eq!(ui.note_at("north-border").unwrap().parent, None));
+    ui.act(Act::MoveNote("north-border".into(), None, "Private".into()));
+    ui.change(|ui| assert_eq!(ui.note_at("tufted-sedge").unwrap().space, "Private", "pages inside come along"));
+}
+
+#[test]
+fn a_file_goes_into_a_note() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Fee proposal.xlsx".into()));
+    ui.act(Act::AddToNote("site-visits".into()));
+    ui.change(|ui| {
+        let blocks = ui.blocks(&Sheet::Note("site-visits".into()));
+        assert!(blocks.iter().any(|b| b.kind == BlockKind::File && b.names.iter().any(|n| n == "Fee proposal.xlsx")));
+    });
+}
+
+#[test]
+fn people_are_followed_and_joined() {
+    let mut ui = Ui::open(WIDE);
+    ui.act(Act::Join("LF".into()));
+    ui.change(|ui| {
+        assert_eq!(ui.screen, Screen::Together("Soil report.docx".into()));
+        ui.follow("MO".into());
+        assert_eq!(ui.following.as_deref(), Some("MO"));
+    });
+    ui.save("wide-following");
+    ui.press("escape");
+    ui.change(|ui| {
+        assert!(ui.following.is_none());
+        // Someone who's away has nothing to follow.
+        ui.follow("DW".into());
+        assert!(ui.following.is_none());
+    });
+    ui.act(Act::Away);
+    ui.change(|ui| assert!(!ui.is_here(ui.person("PN"))));
+}
+
+#[test]
+fn a_document_is_edited_and_discussed() {
+    let mut ui = Ui::open(WIDE);
+    let sheet = Sheet::File("Soil report.docx".into());
+    ui.change(|ui| ui.open_together(&"Soil report.docx".into()));
+    ui.change(|ui| ui.write_after(sheet.clone(), Line::Block(0)));
+    ui.write(" Yes");
+    assert!(words(&mut ui, &sheet)[0].ends_with(" Yes"));
+    let count = ui.change(|ui| ui.threads(&sheet).len());
+    ui.press("cmd-shift-c");
+    ui.write("Is this right");
+    ui.save("wide-comment");
+    ui.press("enter");
+    ui.change(|ui| {
+        assert_eq!(ui.threads(&sheet).len(), count + 1);
+        assert!(ui.threads(&sheet).iter().any(|t| t.says.iter().any(|s| s.text == "Is this right")));
+    });
+    // A comment nobody wrote doesn't stay.
+    ui.change(|ui| ui.write_after(sheet.clone(), Line::Block(0)));
+    ui.press("cmd-shift-c");
+    ui.change(|ui| ui.go(Screen::Home));
+    ui.change(|ui| assert_eq!(ui.threads(&sheet).len(), count + 1));
+}
+
+#[test]
+fn a_mark_is_drawn_on_the_plan() {
+    let mut ui = Ui::open(WIDE);
+    let sheet = Sheet::File("Planting plan v7.dwg".into());
+    ui.change(|ui| ui.open_together(&"Planting plan v7.dwg".into()));
+    let count = ui.change(|ui| ui.threads(&sheet).len());
+    ui.down(MouseButton::Left, 420., 500.);
+    ui.drag(460., 520.);
+    ui.drag(500., 510.);
+    ui.let_go(500., 510.);
+    ui.write("Move this");
+    ui.press("enter");
+    ui.save("wide-marked");
+    ui.change(|ui| {
+        assert_eq!(ui.threads(&sheet).len(), count + 1);
+        ui.zoom = 0.75;
+    });
+    ui.save("wide-marking-small");
+}
+
+#[test]
+fn devices_connect_and_disconnect() {
+    let mut ui = Ui::open(WIDE);
+    let count = ui.change(|ui| ui.data.devices.len());
+    ui.act(Act::ConnectDevice);
+    ui.change(|ui| {
+        ui.connect_waiting();
+        assert_eq!(ui.data.devices.len(), count + 1);
+        assert_eq!(ui.data.devices[ui.device].name, "Site laptop");
+    });
+    ui.save("wide-connected");
+    ui.act(Act::ConnectDevice);
+    ui.save("wide-dialog-connect-nobody");
+    ui.change(|ui| ui.close_dialog());
+    let at = ui.change(|ui| ui.device);
+    ui.act(Act::Disconnect(at));
+    ui.change(|ui| {
+        ui.answer();
+        assert_eq!(ui.data.devices.len(), count);
+        ui.undo();
+        assert_eq!(ui.data.devices.len(), count + 1);
+    });
+    ui.act(Act::RenameDevice(1));
+    ui.save("wide-device-naming");
+    ui.press("cmd-a");
+    ui.write("Big screen");
+    ui.press("enter");
+    ui.change(|ui| assert_eq!(ui.data.devices[1].name, "Big screen"));
+    ui.act(Act::PauseDevice(1));
+    ui.save("wide-device-paused");
+}
+
+#[test]
+fn renaming_a_library_keeps_its_notes() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| {
+        ui.naming = Some(Naming::Library(HARBOUR));
+        ui.fill("naming", "Harbour Gardens", true);
+        ui.finish_naming();
+        assert_eq!(ui.note_at("north-border").unwrap().space, "Harbour Gardens");
+    });
+}
+
+fn label_files(ui: &mut Ui, label: &str) -> u32 {
+    ui.change(|ui| ui.data.labels.iter().find(|l| l.name == label).map_or(0, |l| l.files))
+}
+
+fn label_of(ui: &mut Ui, file: &str) -> SharedString {
+    ui.change(|ui| ui.everything().into_iter().find(|(_, f)| f.name == file).unwrap().1.label.clone())
+}
+
+#[test]
+fn labels_gather_files() {
+    let mut ui = Ui::open(WIDE);
+    let files = |ui: &mut Ui, label: &str| -> Vec<SharedString> {
+        ui.change(|ui| ui.labelled(label).iter().map(|(_, f)| f.name.clone()).collect())
+    };
+    // A label has the files of those inside it too.
+    let (client, approved) = (files(&mut ui, "Client"), files(&mut ui, "Approved"));
+    assert!(!approved.is_empty() && approved.iter().all(|f| client.contains(f)));
+    ui.change(|ui| assert_eq!(ui.label_color("Approved"), ui.label_color("Client")));
+
+    // Moving a file from one to another moves both counts.
+    let (before, finance) = (label_files(&mut ui, "Client"), label_files(&mut ui, "Finance"));
+    ui.change(|ui| {
+        ui.visit(HARBOUR, Vec::new());
+        ui.selected = names(&["Soil report.docx"]);
+    });
+    ui.act(Act::Label("Invoices".into()));
+    assert_eq!(label_of(&mut ui, "Soil report.docx"), "Invoices");
+    assert_eq!((label_files(&mut ui, "Client"), label_files(&mut ui, "Finance")), (before - 1, finance + 1));
+
+    // A suggestion, and changing one's mind.
+    ui.act(Act::Suggest(0, Some("Drafts".into())));
+    ui.change(|ui| {
+        assert_eq!(ui.data.unlabelled.len(), 3);
+        ui.undo();
+        assert_eq!(ui.data.unlabelled.len(), 4);
+    });
+}
+
+#[test]
+fn labels_are_made_changed_and_deleted() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.go(Screen::Label("Client".into())));
+    ui.act(Act::NewLabelIn("Client".into()));
+    ui.write("Sent");
+    ui.save("wide-dialog-label-typed");
+    ui.press("enter");
+    ui.change(|ui| assert_eq!(ui.outer_label("Sent").unwrap().name, "Client"));
+
+    // A new name goes along everywhere, and a taken one isn't accepted.
+    ui.act(Act::EditLabel("Client".into()));
+    ui.write("Finance");
+    ui.press("enter");
+    ui.change(|ui| assert!(ui.dialog.is_some()));
+    ui.press("cmd-a");
+    ui.write("Customer");
+    ui.press("enter");
+    ui.change(|ui| {
+        assert!(ui.dialog.is_none());
+        assert_eq!(ui.screen, Screen::Label("Customer".into()));
+        assert!(ui.data.rules.iter().any(|r| r.label == "Customer" && r.then == "Label it Customer"));
+        assert!(ui.data.labels.iter().all(|l| l.name != "Client"));
+    });
+    assert_eq!(label_of(&mut ui, "Soil report.docx"), "In review");
+
+    // Files of a label inside another go back to the outer one.
+    ui.act(Act::DeleteLabel("In review".into()));
+    assert_eq!(label_of(&mut ui, "Soil report.docx"), "Customer");
+    ui.act(Act::DeleteLabel("Customer".into()));
+    assert_eq!(label_of(&mut ui, "Soil report.docx"), "");
+    ui.change(|ui| {
+        assert_eq!(ui.screen, Screen::Labels);
+        assert!(ui.data.labels.iter().all(|l| l.name != "Approved"));
+        ui.undo();
+        assert!(ui.data.labels.iter().any(|l| l.name == "Approved"));
+    });
+    assert_eq!(label_of(&mut ui, "Soil report.docx"), "Customer");
+
+    // A label nothing has yet.
+    ui.act(Act::NewLabel);
+    ui.write("Planting");
+    ui.press("enter");
+    ui.save("wide-labels-four");
+    ui.act(Act::Go(Screen::Label("Planting".into())));
+    ui.save("wide-label-empty");
+}
+
+#[test]
+fn rules_are_added() {
+    let mut ui = Ui::open(WIDE);
+    let count = ui.change(|ui| ui.data.rules.len());
+    ui.act(Act::NewRule("Drafts".into()));
+    ui.press("enter");
+    ui.change(|ui| assert_eq!(ui.data.rules.len(), count, "it needs words first"));
+    ui.write("option");
+    ui.press("enter");
+    ui.change(|ui| {
+        let rule = ui.data.rules.last().unwrap();
+        assert_eq!((rule.when.as_ref(), rule.then.as_ref()), ("When a file name contains \"option\"", "Label it Drafts"));
+        ui.go(Screen::Labels);
+        ui.data.unlabelled.clear();
+    });
+    ui.save("wide-labels-done");
+    ui.act(Act::DeleteRule(count));
+    ui.change(|ui| assert_eq!(ui.data.rules.len(), count));
+}
+
+#[test]
+fn files_are_dropped_on_a_label() {
+    let mut ui = Ui::open(WIDE);
+    ui.change(|ui| ui.visit(HARBOUR, Vec::new()));
+    let count = label_files(&mut ui, "Finance");
+    // Soil report, from the list to Finance in the sidebar.
+    ui.down(MouseButton::Left, 340., 566.);
+    ui.drag(330., 570.);
+    ui.drag(90., 604.);
+    ui.save("wide-label-dragging");
+    ui.let_go(90., 604.);
+    assert_eq!(label_of(&mut ui, "Soil report.docx"), "Finance");
+    assert_eq!(label_files(&mut ui, "Finance"), count + 1);
+    ui.change(|ui| ui.undo());
+    assert_eq!(label_of(&mut ui, "Soil report.docx"), "In review");
+}
+
+#[test]
+fn adding_files_starts_empty() {
+    for (kind, size) in [("wide", WIDE), ("small", SMALL)] {
+        let mut ui = Ui::open(size);
+        ui.change(|ui| ui.open(Dialog::AddFiles));
+        ui.save(&format!("{kind}-dialog-add-empty"));
+    }
+}
+
+#[test]
+fn the_mouse_works_on_the_new_screens() {
+    let mut ui = Ui::open(WIDE);
+    open_note(&mut ui, "north-border");
+    // The end of "Swap the last eight grasses for sedge @Priya".
+    ui.click(860., 779.);
+    ui.write(" today");
+    assert!(words(&mut ui, &north_border()).iter().any(|w| w.ends_with("@Priya today")));
+    // Its box.
+    ui.click(450., 779.);
+    ui.change(|ui| {
+        let line = ui.blocks(&north_border()).iter().find(|b| b.text.starts_with("Swap")).unwrap();
+        assert!(line.on);
+    });
+    // Someone on the Team page.
+    ui.change(|ui| ui.go(Screen::Team));
+    ui.click(420., 472.);
+    ui.save("wide-who-from-team");
+    ui.change(|ui| assert_eq!(ui.menu.as_ref().map(|m| m.kind.clone()), Some(MenuKind::Who("LF".into()))));
+    ui.press("escape");
+    // A card dragged from Ordered to Planted.
+    open_note(&mut ui, "planting-schedule");
+    ui.down(MouseButton::Left, 640., 470.);
+    ui.drag(660., 474.);
+    ui.drag(1180., 330.);
+    ui.save("wide-card-dragging");
+    ui.let_go(1180., 330.);
+    ui.change(|ui| {
+        assert_eq!(ui.note_at("purple-moor-grass").unwrap().card.as_ref().unwrap().stage, "Planted");
+        assert_eq!(ui.screen, Screen::Note("planting-schedule".into()), "letting go doesn't open it");
+    });
+    // A device on the shelf, and its switch.
+    ui.change(|ui| ui.go(Screen::Devices));
+    ui.click(556., 290.);
+    assert_eq!(ui.change(|ui| ui.device), 1);
+    ui.click(1299., 209.);
+    assert!(ui.change(|ui| ui.data.devices[1].paused));
+}

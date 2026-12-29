@@ -1,0 +1,540 @@
+{
+  "online": true,
+  "team": { "name": "Studio team", "company": "Twofold" },
+  "user": "PN",
+  "people": [
+    { "id": "PN", "name": "Priya Nair", "email": "priya@example.com", "tone": "blue", "photo": "priya", "role": "Owner", "status": "Syncing 4 files",
+      "here": true, "about": "Here since 08:40, on this computer", "device": "MacBook Pro",
+      "open": [
+        { "sheet": { "file": "Soil report.docx" }, "what": "Editing Drainage" },
+        { "sheet": { "file": "Planting plan v7.dwg" }, "what": "Drawing by the pond" }
+      ] },
+    { "id": "LF", "name": "Lena Fischer", "email": "lena@example.com", "tone": "green", "photo": "lena", "role": "Can edit", "status": "Up to date",
+      "here": true, "about": "Here since 09:12, on a MacBook", "device": "MacBook",
+      "open": [
+        { "sheet": { "file": "Soil report.docx" }, "what": "Writing in Samples", "since": "14:02" },
+        { "sheet": { "note": "north-border" }, "what": "Writing in Before planting", "since": "14:20" },
+        { "sheet": { "note": "planting-schedule" }, "what": "Moving Tufted sedge", "since": "14:25", "card": "tufted-sedge" },
+        { "sheet": { "file": "Planting plan v7.dwg" }, "what": "Measuring the path", "since": "14:18", "at": [674, 352] }
+      ] },
+    { "id": "MO", "name": "Marcus Obi", "email": "marcus@example.com", "tone": "orange", "photo": "marcus", "role": "Can edit", "status": "Up to date",
+      "here": true, "about": "Here since 08:55, on the office PC", "device": "Office PC",
+      "open": [
+        { "sheet": { "file": "Planting plan v7.dwg" }, "what": "Marking the north border", "since": "14:16", "at": [740, 114] },
+        { "sheet": { "file": "Soil report.docx" }, "what": "Reading Drainage", "since": "14:19" },
+        { "sheet": { "note": "planting-schedule" }, "what": "Reading the board", "since": "14:22" }
+      ] },
+    { "id": "DW", "name": "Dana Whitlock", "email": "dana@example.com", "tone": "yellow", "photo": "dana", "role": "Can view", "status": "Last in Fee proposal.xlsx, 11:40", "about": "Away since 12:05" },
+    { "id": "TK", "name": "Tom Kessler", "email": "tom@example.com", "tone": "grey", "photo": "tom", "role": "Can view", "status": "Last in Site survey 2026.pdf, 18 December", "about": "Away since 18 December" },
+    { "id": "SR", "name": "Sam Reyes", "email": "sam@example.com", "tone": "orange", "photo": "sam", "role": "Can view", "status": "Hasn't opened a file yet", "about": "Joined yesterday" }
+  ],
+  "contacts": [],
+  "roles": ["Owner", "Can edit", "Can view"],
+  "storage": { "computer": { "used": 38, "total": 120 }, "cloud": { "used": 214, "total": 500 } },
+
+  "groups": [
+    {
+      "name": "My libraries",
+      "open": true,
+      "libraries": [
+        {
+          "name": "Harbour Park", "files_count": "214 files", "size": "24 GB", "syncing": 4, "local": true, "starred": true,
+          "latest": "You, today at 14:20",
+          "shared_with": ["LF", "MO"],
+          "files": [
+            { "name": "Drawings", "folder": true, "size": "18 files, 2.1 GB", "label": "Client", "changed": "Today, 14:20", "added_by": "PN", "local": true, "cloud": true, "starred": true,
+              "files": [
+                { "name": "Details", "folder": true, "size": "6 files, 71 MB", "label": "Client", "changed": "Today, 14:20", "added_by": "PN", "local": true, "cloud": true,
+                  "files": [
+                    { "name": "Bench detail.skp", "size": "33 MB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "local": true, "cloud": true },
+                    { "name": "Edging detail.dwg", "size": "7 MB", "label": "Client", "changed": "14 Dec", "added_by": "PN", "local": true, "cloud": true },
+                    { "name": "Handrail detail.dwg", "size": "8 MB", "label": "Client", "changed": "11 Dec", "added_by": "PN", "local": true, "cloud": true },
+                    { "name": "Planter detail.dwg", "size": "6 MB", "label": "Client", "changed": "11 Dec", "added_by": "LF", "local": true, "cloud": true },
+                    { "name": "Step detail.dwg", "size": "9 MB", "label": "Client", "changed": "Today, 14:20", "added_by": "PN", "local": true, "cloud": true },
+                    { "name": "Tree grille.pdf", "size": "8 MB", "label": "Client", "changed": "8 Dec", "added_by": "LF", "local": true, "cloud": true }
+                  ] },
+                { "name": "Superseded", "folder": true, "size": "5 files, 1.7 GB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "cloud": true,
+                  "files": [
+                    { "name": "Planting plan v3.dwg", "size": "310 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "cloud": true },
+                    { "name": "Planting plan v4.dwg", "size": "340 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "cloud": true },
+                    { "name": "Planting plan v5.dwg", "size": "380 MB", "label": "Drafts", "changed": "5 Dec", "added_by": "PN", "cloud": true },
+                    { "name": "Planting plan v6.dwg", "size": "46 MB", "label": "Approved", "changed": "12 Dec", "added_by": "LF", "cloud": true },
+                    { "name": "Site plan, first draft.dwg", "size": "640 MB", "label": "Drafts", "changed": "1 Dec", "added_by": "MO", "cloud": true }
+                  ] },
+                { "name": "Drainage layout.dwg", "size": "36 MB", "label": "Approved", "changed": "Today, 14:20", "added_by": "PN", "local": true, "cloud": true },
+                { "name": "Lighting layout.dwg", "size": "41 MB", "label": "In review", "changed": "14 Dec", "added_by": "PN", "local": true, "cloud": true },
+                { "name": "Paving setting-out.dwg", "size": "58 MB", "label": "Client", "changed": "Today, 14:20", "added_by": "PN", "local": true, "cloud": true, "starred": true },
+                { "name": "Section through lawn.dwg", "size": "29 MB", "label": "Client", "changed": "Today, 14:20", "added_by": "PN", "local": true, "cloud": true },
+                { "name": "Site plan.dwg", "size": "84 MB", "label": "Approved", "changed": "12 Dec", "added_by": "PN", "cloud": true },
+                { "name": "Tree pit detail.pdf", "size": "3.4 MB", "label": "Client", "changed": "8 Dec", "added_by": "LF", "local": true, "cloud": true },
+                { "name": "Walkway option A.dwg", "size": "46 MB", "label": "Drafts", "changed": "5 Dec", "added_by": "PN", "local": true }
+              ] },
+            { "name": "Soil report.docx", "size": "1.2 MB", "label": "In review", "changed": "Today, 14:05", "added_by": "PN", "local": true, "cloud": true },
+            { "name": "Planting plan v7.dwg", "size": "48 MB", "label": "In review", "changed": "Today, 14:02", "added_by": "PN", "local": true, "cloud": true, "uploading": 72, "starred": true },
+            { "name": "Site survey 2026.pdf", "size": "212 MB", "label": "Approved", "changed": "18 Dec", "added_by": "LF", "cloud": true },
+            { "name": "Contractor invoice 0418.pdf", "size": "340 KB", "label": "Invoices", "changed": "17 Dec", "added_by": "PN", "local": true, "cloud": true },
+            { "name": "Drone footage", "folder": true, "size": "6 files, 18.4 GB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "cloud": true,
+              "files": [
+                { "name": "Flight 1, north border.mp4", "size": "4.1 GB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "cloud": true },
+                { "name": "Flight 2, pond.mp4", "size": "3.6 GB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "cloud": true },
+                { "name": "Flight 3, whole park.mp4", "size": "5.8 GB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "cloud": true },
+                { "name": "Flight 4, car park.mp4", "size": "2.9 GB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "cloud": true },
+                { "name": "Stills.zip", "size": "2 GB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "cloud": true },
+                { "name": "Flight log.xlsx", "size": "40 KB", "label": "Client", "changed": "15 Dec", "added_by": "MO", "cloud": true }
+              ] },
+            { "name": "Night lighting sketch.psd", "size": "96 MB", "label": "Drafts", "changed": "14 Dec", "added_by": "PN", "local": true },
+            { "name": "Fee proposal.xlsx", "size": "88 KB", "label": "Finance", "changed": "9 Dec", "added_by": "PN", "local": true, "cloud": true, "starred": true },
+            { "name": "Reference photos", "folder": true, "size": "140 files, 3.6 GB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "cloud": true, "more": 124,
+              "files": [
+                { "name": "Lily pond.jpg", "size": "6.2 MB", "label": "Drafts", "changed": "Today, 14:02", "added_by": "PN", "local": true, "cloud": true, "about": "4032 by 3024" },
+                { "name": "Lime avenue.jpg", "size": "5.8 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "local": true, "cloud": true, "about": "4032 by 3024" },
+                { "name": "Long grasses.jpg", "size": "7.1 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "local": true, "cloud": true, "about": "4032 by 3024" },
+                { "name": "Street tree, October.jpg", "size": "6.6 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "local": true, "cloud": true, "about": "4032 by 3024" },
+                { "name": "Brick wall.jpg", "size": "5.1 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "local": true, "cloud": true, "about": "4032 by 3024" },
+                { "name": "Bench by the lawn.jpg", "size": "4.9 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "cloud": true, "about": "4032 by 3024" },
+                { "name": "Stepping stones.jpg", "size": "5.5 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "cloud": true, "about": "4032 by 3024" },
+                { "name": "Path stones.jpg", "size": "6.0 MB", "label": "Drafts", "changed": "2 Dec", "added_by": "PN", "cloud": true, "about": "4032 by 3024" },
+                { "name": "Site walk.mp4", "size": "820 MB", "label": "Drafts", "changed": "1 Dec", "added_by": "PN", "local": true, "cloud": true },
+                { "name": "Lamp ideas.psd", "size": "88 MB", "label": "Drafts", "changed": "1 Dec", "added_by": "PN", "local": true, "cloud": true },
+                { "name": "Photo credits.docx", "size": "24 KB", "label": "Drafts", "changed": "1 Dec", "added_by": "PN", "local": true, "cloud": true },
+                { "name": "Older photos.zip", "size": "1.1 GB", "label": "Drafts", "changed": "28 Nov", "added_by": "PN", "cloud": true },
+                { "name": "Grasses, close up.jpg", "size": "6.4 MB", "label": "Drafts", "changed": "28 Nov", "added_by": "PN", "cloud": true },
+                { "name": "Lily pads.jpg", "size": "5.9 MB", "label": "Drafts", "changed": "28 Nov", "added_by": "PN", "cloud": true },
+                { "name": "Avenue, spring.jpg", "size": "6.1 MB", "label": "Drafts", "changed": "28 Nov", "added_by": "PN", "cloud": true },
+                { "name": "Bricks, detail.jpg", "size": "4.4 MB", "label": "Drafts", "changed": "28 Nov", "added_by": "PN", "cloud": true }
+              ] }
+          ],
+          "history": [
+            { "day": 28, "who": "PN", "title": "Updated three drawings", "time": "14:20", "file": "Drawings" },
+            { "day": 28, "who": "PN", "title": "Merged two edits", "time": "14:05", "file": "Soil report.docx", "branch": "start" },
+            { "day": 28, "who": "PN", "title": "Replaced the north hedge", "time": "14:02", "file": "Planting plan v7.dwg", "branch": "through" },
+            { "day": 28, "who": "MO", "title": "Added compost advice", "time": "13:52", "file": "Soil report.docx", "branch": "commit" },
+            { "day": 28, "who": "PN", "title": "Noted the wet north border", "time": "13:40", "file": "Soil report.docx", "branch": "end" },
+            { "day": 18, "who": "LF", "title": "Added the site survey", "file": "Site survey 2026.pdf" },
+            { "day": 17, "who": "PN", "title": "Filed an invoice", "file": "Contractor invoice 0418.pdf" },
+            { "day": 15, "who": "MO", "title": "Added drone footage", "file": "Drone footage" },
+            { "day": 12, "who": "LF", "title": "Added benches", "file": "Planting plan v6.dwg", "tag": "Approved" },
+            { "day": 11, "who": "LF", "title": "Updated lab results", "file": "Soil report.docx" },
+            { "day": 9, "who": "PN", "title": "Changed the fee", "file": "Fee proposal.xlsx" },
+            { "day": 8, "who": "PN", "title": "Added acidity readings", "file": "Soil report.docx", "tag": "Sent to client" },
+            { "day": 5, "who": "PN", "title": "Added the pond and east path", "file": "Planting plan v5.dwg" },
+            { "day": 4, "who": "MO", "title": "Reworded the summary", "file": "Soil report.docx" },
+            { "day": 2, "who": "PN", "title": "Set the lawn and main path", "file": "Planting plan v4.dwg" }
+          ]
+        },
+        {
+          "name": "Plant library", "files_count": "1,120 files", "size": "61 GB", "starred": true, "latest": "You, 2 Dec", "more": 1115,
+          "shared_with": ["LF", "MO"],
+          "files": [
+            { "name": "Grasses", "folder": true, "size": "96 files, 5.2 GB", "label": "Client", "changed": "2 Dec", "added_by": "PN", "cloud": true, "more": 96 },
+            { "name": "Hedges", "folder": true, "size": "74 files, 4.1 GB", "label": "Client", "changed": "24 Nov", "added_by": "LF", "cloud": true, "more": 74 },
+            { "name": "Trees", "folder": true, "size": "210 files, 18 GB", "label": "Client", "changed": "24 Nov", "added_by": "PN", "cloud": true, "more": 210 },
+            { "name": "Damp border plants.xlsx", "size": "120 KB", "label": "Client", "changed": "2 Dec", "added_by": "PN", "cloud": true },
+            { "name": "Nursery contacts.docx", "size": "44 KB", "label": "Client", "changed": "12 Nov", "added_by": "LF", "cloud": true }
+          ]
+        },
+        { "name": "Personal", "files_count": "No files", "size": "nothing here yet", "local": true, "latest": "You, yesterday" }
+      ]
+    },
+    {
+      "name": "Studio team",
+      "libraries": [
+        {
+          "name": "Studio templates", "files_count": "36 files", "size": "210 MB", "local": true, "starred": true, "latest": "Lena, 28 Nov", "more": 35,
+          "shared_with": ["LF", "MO"],
+          "files": [
+            { "name": "Drawing sheet template.dwt", "size": "2.4 MB", "label": "Drafts", "changed": "28 Nov", "added_by": "LF", "local": true, "cloud": true, "starred": true }
+          ]
+        },
+        {
+          "name": "Money", "files_count": "58 files", "size": "94 MB", "local": true, "latest": "You, 9 Dec", "more": 56,
+          "shared_with": ["LF"],
+          "files": [
+            { "name": "Timesheet December.xlsx", "size": "64 KB", "label": "Finance", "changed": "Yesterday", "added_by": "PN", "local": true, "cloud": true, "starred": true },
+            { "name": "Contractor contacts.docx", "size": "40 KB", "label": "Client", "changed": "20 Nov", "added_by": "PN", "local": true, "cloud": true, "starred": true }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Shared with me",
+      "libraries": [
+        {
+          "name": "Old projects", "files_count": "2,310 files", "size": "118 GB", "latest": "Marcus, 14 Nov", "more": 2308,
+          "shared_with": ["LF", "MO"],
+          "files": [
+            { "name": "Canal Street", "folder": true, "size": "410 files, 22 GB", "label": "Client", "changed": "14 Nov", "added_by": "MO", "cloud": true, "more": 410 },
+            { "name": "School garden", "folder": true, "size": "265 files, 9.4 GB", "label": "Client", "changed": "3 Nov", "added_by": "MO", "cloud": true, "more": 265 }
+          ]
+        }
+      ]
+    }
+  ],
+
+  "calendar": { "date": "Monday 28 December", "month": "December", "short": "Dec", "today": 28, "days": 31, "first_weekday": 1 },
+
+  "versions": {
+    "Soil report.docx": {
+      "library": "Harbour Park",
+      "versions": [
+        { "id": "v7", "title": "Merged both edits", "branch": "start" },
+        { "id": "v6", "title": "Added compost advice", "branch": "commit" },
+        { "id": "v5", "title": "Noted the wet north border", "branch": "through" },
+        { "id": "v4", "title": "Updated lab results", "branch": "join" },
+        { "id": "v3", "title": "Added acidity readings", "tag": "Sent to client" },
+        { "id": "v2", "title": "Reworded the summary" },
+        { "id": "v1", "title": "Created the report" }
+      ],
+      "compare": ["Version 4 (previous)", "Version 3", "Version 2", "Version 1"],
+      "diff": [
+        { "kind": "heading", "text": "Summary" },
+        { "kind": "same", "text": "The site is suitable for planting, apart from the car park edge." },
+        { "kind": "heading", "text": "Topsoil" },
+        { "kind": "same", "text": "Topsoil depth is suitable for planting to 450 mm." },
+        { "kind": "removed", "text": "Samples were taken at six points across the park.", "mark": "six " },
+        { "kind": "added", "text": "Samples were taken at nine points across the park.", "mark": "nine " },
+        { "kind": "same", "text": "Acidity is neutral, between 6.5 and 7.1." },
+        { "kind": "added", "text": "Add 50 mm of compost before planting." },
+        { "kind": "heading", "text": "Drainage" },
+        { "kind": "removed", "text": "Water drains within one day of heavy rain.", "mark": "rain." },
+        { "kind": "added", "text": "Water drains within one day of heavy rain, except along the north border.", "mark": "rain, except along the north border." },
+        { "kind": "added", "text": "The north border stays wet for up to three days, so choose plants that tolerate it." }
+      ]
+    },
+    "Planting plan v7.dwg": {
+      "library": "Harbour Park",
+      "versions": [
+        { "id": "v7", "title": "Replaced the north hedge" },
+        { "id": "v6", "title": "Added benches", "tag": "Approved" },
+        { "id": "v5", "title": "Added the pond and east path" },
+        { "id": "v4", "title": "Set the lawn and main path" }
+      ],
+      "compare": ["Version 6 (previous)", "Version 5", "Version 4"],
+      "changes": [
+        { "kind": "removed", "text": "Hedge along the north border" },
+        { "kind": "added", "text": "Low grasses along the north border" },
+        { "kind": "removed", "text": "Two trees near the north border" },
+        { "kind": "added", "text": "Two trees south of the lawn" }
+      ]
+    }
+  },
+
+  "sync": {
+    "eta": "5 min",
+    "eta_long": "about 5 minutes left",
+    "conflict": {
+      "file": "Soil report.docx",
+      "who": ["PN", "MO"],
+      "when": "You at 13:40, Marcus at 13:52",
+      "title": "Soil report.docx was changed in two places",
+      "detail": "You edited it here at 13:40. Marcus Obi edited it on his laptop at 13:52.",
+      "actions": ["Keep mine", "Keep Marcus's", "Merge both"]
+    },
+    "active": [
+      { "name": "Planting plan v7.dwg", "up": true, "detail": "35 of 48 MB", "progress": 72, "time": "8 seconds" },
+      { "name": "Site survey 2026.pdf", "detail": "87 of 212 MB", "progress": 41, "time": "40 seconds" },
+      { "name": "Drawings", "folder": true, "up": true, "detail": "480 MB of 2.1 GB", "progress": 23, "time": "5 minutes" },
+      { "name": "Bench detail.skp", "detail": "29 of 33 MB", "progress": 88, "time": "2 seconds" }
+    ],
+    "finished": [
+      { "name": "Fee proposal.xlsx", "up": true, "detail": "88 KB", "progress": 100, "time": "14:31" },
+      { "name": "Tree schedule.xlsx", "detail": "112 KB", "progress": 100, "time": "14:26" },
+      { "name": "Paving samples", "folder": true, "up": true, "detail": "12 photos, 64 MB", "progress": 100, "time": "13:58" }
+    ]
+  },
+
+  "reviews": [
+    { "title": "Planting plan v7.dwg is waiting for approval", "detail": "Changes the north border. Version 6 was approved on 12 December", "who": ["PN"], "compare": { "label": "Compare 6 and 7", "file": "Planting plan v7.dwg" } }
+  ],
+
+  "offline": {
+    "total": "1,284 files",
+    "waiting": [
+      { "name": "Planting plan v7.dwg", "size": "48 MB", "note": "Edited 15:10" },
+      { "name": "Fee proposal.xlsx", "size": "88 KB", "note": "Edited 15:04" },
+      { "name": "Bench detail 2.skp", "size": "31 MB", "note": "Added 14:51" }
+    ],
+    "ready": [
+      { "name": "Drawings", "folder": true, "size": "18 files, 2.1 GB", "note": "Opened today" },
+      { "name": "Contractor invoice 0418.pdf", "size": "340 KB", "note": "Opened 17 Dec" },
+      { "name": "Soil report.docx", "size": "1.2 MB", "note": "Opened 11 Dec" }
+    ],
+    "missing": [
+      { "name": "Site survey 2026.pdf", "size": "212 MB", "queued": true },
+      { "name": "Drone footage", "folder": true, "size": "6 files, 18.4 GB" }
+    ]
+  },
+
+  "labels": [
+    { "name": "Client", "color": "#e8893a", "files": 486 },
+    { "name": "Approved", "files": 120 },
+    { "name": "In review", "files": 44 },
+    { "name": "Finance", "color": "#35a36f", "files": 152 },
+    { "name": "Invoices", "files": 97 },
+    { "name": "Drafts", "color": "#8b8d98", "files": 93 }
+  ],
+  "rules": [
+    { "when": "When a PDF contains \"invoice\"", "then": "Label it Finance and move it to Money", "label": "Finance", "on": true },
+    { "when": "When a file is added to Harbour Park", "then": "Label it Client", "label": "Client", "on": true },
+    { "when": "When a file name contains \"sketch\"", "then": "Label it Drafts", "label": "Drafts", "on": true },
+    { "when": "When a draft is untouched for 90 days", "then": "Keep it only in the cloud", "label": "Drafts" }
+  ],
+  "unlabelled": [
+    { "name": "Scan 0092.pdf", "place": "Money", "label": "Finance" },
+    { "name": "Paving options.pptx", "place": "Harbour Park", "label": "Client" },
+    { "name": "Untitled 4.psd", "place": "Personal", "label": "Drafts" },
+    { "name": "Site visit photos", "place": "Harbour Park", "folder": true, "label": "Client" }
+  ],
+
+  "shared": [
+    { "name": "Harbour Park", "files": "214 files", "local": true, "access": "Everyone", "latest": "Marcus edited Soil report.docx" },
+    { "name": "Studio templates", "files": "36 files", "local": true, "access": "Everyone", "latest": "Lena added a sheet template" },
+    { "name": "Money", "files": "58 files", "local": true, "access": "You and Lena", "latest": "You edited Fee proposal.xlsx" },
+    { "name": "Old projects", "files": "2,310 files", "access": "Everyone, view only", "latest": "No changes this month" }
+  ],
+
+  "search": {
+    "query": "planting",
+    "hits": [
+      { "name": "Planting plan v7.dwg", "text": "Harbour Park / Drawings", "local": true, "cloud": true, "uploading": 72, "label": "In review", "changed": "Today" },
+      { "name": "Planting plan v6 approved.pdf", "text": "Harbour Park / Issued", "local": true, "cloud": true, "label": "Approved", "changed": "12 Dec" },
+      { "name": "Meeting notes 12 Dec.docx", "text": "Dana asked for the planting along the north border to stay low.", "local": true, "cloud": true, "label": "Client", "changed": "12 Dec" },
+      { "name": "Soil report.docx", "text": "Topsoil depth is suitable for planting to 450 mm.", "local": true, "cloud": true, "label": "In review", "changed": "Today" },
+      { "name": "Nursery quote.pdf", "text": "Supply only, planting season delivery in March", "cloud": true, "label": "Finance", "changed": "4 Dec" },
+      { "name": "Autumn planting reference.jpg", "text": "Reference photos", "cloud": true, "label": "Drafts", "changed": "2 Dec" }
+    ]
+  },
+
+  "ask": {
+    "question": "Which planting plan did the client approve?",
+    "answer": [
+      { "text": "Dana Whitlock approved version 6 on 12 December.", "cites": [1, 2] },
+      { "text": "Version 7 is newer, but it changes the north border and has not been approved yet.", "cites": [3] }
+    ],
+    "open": { "label": "Open version 6", "file": "Planting plan v7.dwg", "version": 1 },
+    "compare": { "label": "Compare 6 and 7", "file": "Planting plan v7.dwg" },
+    "sources": [
+      { "name": "Meeting notes 12 Dec.docx", "text": "\"Dana is happy with v6. Issue it to the contractor.\"", "place": "Page 2" },
+      { "name": "Planting plan v6 approved.pdf", "text": "Signed in the title block, dated 12 December", "place": "Sheet 1" },
+      { "name": "Planting plan v7.dwg", "text": "Revision note: \"North border hedge replaced with low grasses. For client review.\"", "place": "Sheet 1" }
+    ]
+  },
+
+  "settings": {
+    "folders": [
+      { "name": "Projects", "path": "/Users/priya/Projects" },
+      { "name": "Documents", "path": "/Users/priya/Documents" }
+    ],
+    "limit": 120,
+    "keep_favourites": true,
+    "start": true,
+    "metered": true,
+    "speeds": ["No limit", "10 MB per second", "5 MB per second", "1 MB per second"],
+    "answers": true,
+    "only_here": false,
+    "ask_devices": true,
+    "show_devices": true,
+    "show_here": true
+  },
+
+  "home": {
+    "left_off": [
+      { "file": "Planting plan v7.dwg", "who": "PN", "what": "You replaced the north hedge, 14:02" },
+      { "file": "Soil report.docx", "who": "MO", "what": "Marcus added compost advice, 13:52" },
+      { "file": "Night lighting sketch.psd", "what": "Only on this computer" },
+      { "file": "Fee proposal.xlsx", "who": "LF", "what": "Lena filled in the hours, 17 Dec" }
+    ],
+    "away": [
+      { "file": "Soil report.docx", "what": "Added compost advice and a note on drainage", "edits": "2 edits", "who": "MO", "when": "13:52" },
+      { "file": "Site survey 2026.pdf", "what": "Added the site survey", "edits": "New", "who": "LF", "when": "18 Dec", "cloud_only": true },
+      { "file": "Fee proposal.xlsx", "what": "Filled in the hours for the planting plan", "edits": "1 edit", "who": "LF", "when": "17 Dec" },
+      { "file": "Bench detail.skp", "what": "Lowered the seat to 440 mm", "edits": "3 edits", "who": "MO", "when": "15 Dec" }
+    ],
+    "pinned": [
+      { "path": ["Harbour Park", "Drawings"], "detail": "18 files" },
+      { "path": ["Plant library"], "detail": "1,120 files" }
+    ]
+  },
+
+  "deleted": [
+    { "file": { "name": "Walkway option B.dwg", "size": "44 MB", "label": "Drafts", "changed": "20 Dec", "added_by": "PN", "cloud": true }, "from": ["Harbour Park", "Drawings"], "when": "You, 20 Dec", "days": 22 },
+    { "file": { "name": "Old plant list.xlsx", "size": "96 KB", "label": "Client", "changed": "14 Dec", "added_by": "LF", "cloud": true }, "from": ["Plant library"], "when": "Lena, 14 Dec", "days": 16 },
+    { "file": { "name": "Site photos 2024", "folder": true, "size": "212 files, 4.8 GB", "label": "Client", "changed": "1 Dec", "added_by": "MO", "cloud": true, "more": 212 }, "from": ["Harbour Park"], "when": "Marcus, 1 Dec", "days": 3 },
+    { "file": { "name": "Entrance sketch.psd", "size": "62 MB", "label": "Drafts", "changed": "29 Nov", "added_by": "PN", "cloud": true }, "from": ["Personal"], "when": "You, 29 Nov", "days": 1 }
+  ],
+
+  "adding": [
+    { "name": "Night photos", "folder": true, "detail": "24 files, 310 MB" },
+    { "name": "Bench detail v2.skp", "detail": "18 MB" },
+    { "name": "Paving quote.pdf", "detail": "1.1 MB" },
+    { "name": "Lamp schedule.xlsx", "detail": "64 KB" }
+  ],
+
+  "notes": [
+    {
+      "id": "north-border", "title": "North border", "icon": "sprout", "tone": "green", "space": "Harbour Park", "open": true,
+      "cover": "grasses", "edited": "just now", "shared_with": ["LF", "MO"],
+      "properties": [
+        { "icon": "circle-dot", "name": "Status", "value": { "status": "In progress" } },
+        { "icon": "user", "name": "Owner", "value": { "people": ["LF"] } },
+        { "icon": "calendar", "name": "Plant by", "value": { "text": "15 February 2027" } },
+        { "icon": "paperclip", "name": "Files", "value": { "files": ["Planting plan v7.dwg", "Soil report.docx"] } }
+      ],
+      "blocks": [
+        { "kind": "callout", "text": "There's clay at 40 cm, so the last eight metres stay wet. Keep the hedge line and change what grows along it." },
+        { "kind": "heading", "text": "Before planting" },
+        { "kind": "todo", "text": "Time how long the test pit holds water", "on": true },
+        { "kind": "todo", "text": "Swap the last eight grasses for sedge @Priya" },
+        { "kind": "todo", "text": "Order 6 m³ of compost @Marcus @8 January", "writer": "LF" },
+        { "kind": "toggle", "text": "What the lab said", "inside": "Heavy loam with a pH between 6.4 and 6.9. Clay from 40 cm down, and nothing that needs treating before planting." },
+        { "kind": "file", "names": ["Planting plan v7.dwg"] }
+      ],
+      "threads": [
+        { "on": "6 m³ of compost", "says": [
+          { "who": "MO", "time": "13:58", "text": "Is that for the border only, or the lawn edge as well?" },
+          { "who": "LF", "time": "14:06", "text": "Only the border. The lawn drains well." }
+        ] }
+      ]
+    },
+    {
+      "id": "planting-schedule", "title": "Planting schedule", "icon": "calendar", "tone": "orange", "space": "Harbour Park", "parent": "north-border",
+      "edited": "14:25", "shared_with": ["LF", "MO"],
+      "stages": [
+        { "name": "To order", "tone": "grey" },
+        { "name": "Ordered", "tone": "blue" },
+        { "name": "On site", "tone": "orange" },
+        { "name": "Planted", "tone": "green" }
+      ]
+    },
+    { "id": "siberian-iris", "title": "Siberian iris", "icon": "sprout", "tone": "blue", "space": "Harbour Park", "parent": "planting-schedule", "edited": "yesterday",
+      "card": { "stage": "To order", "amount": "30 plants", "date": "15 January", "who": "PN" },
+      "blocks": [{ "text": "Plant in groups of five at the wet end, half a metre apart." }] },
+    { "id": "marsh-marigold", "title": "Marsh marigold", "icon": "sprout", "tone": "yellow", "space": "Harbour Park", "parent": "planting-schedule", "edited": "yesterday",
+      "card": { "stage": "To order", "amount": "45 plants", "date": "15 January", "who": "LF" }, "blocks": [{ "text": "" }] },
+    { "id": "tufted-sedge", "title": "Tufted sedge", "icon": "sprout", "tone": "green", "space": "Harbour Park", "parent": "planting-schedule", "edited": "14:25", "cover": "grasses",
+      "card": { "stage": "Ordered", "amount": "40 plants", "date": "8 January", "who": "MO" },
+      "blocks": [{ "text": "Takes the place of the last eight grasses." }, { "kind": "todo", "text": "Ask the nursery to deliver to the north gate" }] },
+    { "id": "purple-moor-grass", "title": "Purple moor grass", "icon": "sprout", "tone": "green", "space": "Harbour Park", "parent": "planting-schedule", "edited": "21 December",
+      "card": { "stage": "Ordered", "amount": "24 plants", "date": "8 January", "who": "MO" }, "blocks": [{ "text": "" }] },
+    { "id": "stepping-stones", "title": "Stepping stones", "icon": "footprints", "tone": "blue", "space": "Harbour Park", "parent": "planting-schedule", "edited": "18 December", "cover": "steps",
+      "card": { "stage": "On site", "amount": "7 stones", "who": "PN" }, "blocks": [{ "text": "Stacked by the south gate, under the green sheet." }] },
+    { "id": "compost", "title": "Compost", "icon": "sprout", "tone": "orange", "space": "Harbour Park", "parent": "planting-schedule", "edited": "17 December",
+      "card": { "stage": "On site", "amount": "6 m³", "who": "MO" }, "blocks": [{ "text": "" }] },
+    { "id": "avenue-trees", "title": "Avenue trees", "icon": "sprout", "tone": "green", "space": "Harbour Park", "parent": "planting-schedule", "edited": "11 December", "cover": "avenue",
+      "card": { "stage": "Planted", "amount": "12 trees", "who": "LF" }, "blocks": [{ "text": "Staked and watered in on 11 December." }] },
+    { "id": "lavender", "title": "Lavender, south side", "icon": "sprout", "tone": "blue", "space": "Harbour Park", "parent": "planting-schedule", "edited": "9 December",
+      "card": { "stage": "Planted", "amount": "60 plants", "who": "DW" }, "blocks": [{ "text": "" }] },
+    {
+      "id": "site-visits", "title": "Site visits", "icon": "footprints", "tone": "blue", "space": "Harbour Park", "open": true, "edited": "14:28", "shared_with": ["LF", "MO"],
+      "blocks": [{ "text": "One page for each visit. Start with the weather, then what changed since last time." }]
+    },
+    {
+      "id": "28-december", "title": "Site visit, 28 December", "icon": "footprints", "tone": "blue", "space": "Harbour Park", "parent": "site-visits", "edited": "14:28", "shared_with": ["LF", "MO"],
+      "properties": [
+        { "icon": "clock", "name": "When", "value": { "text": "28 December 2026, 09:30" } },
+        { "icon": "users", "name": "Who went", "value": { "people": ["PN", "LF"] } }
+      ],
+      "blocks": [
+        { "text": "Dry, 6 °C. Paving by the gate has lifted 2 cm. The old bench can stay." },
+        { "kind": "photos", "names": ["Path stones.jpg", "Bench by the lawn.jpg", "Stepping stones.jpg"] },
+        { "text": "" }
+      ]
+    },
+    {
+      "id": "fee-ideas", "title": "Fee ideas", "icon": "lightbulb", "tone": "yellow", "space": "Private", "edited": "9 December",
+      "blocks": [
+        { "text": "Two ways to charge for the second phase." },
+        { "kind": "bullets", "text": "A fixed fee for the drawings, then hours on site" },
+        { "kind": "bullets", "text": "A share of the planting budget" }
+      ]
+    },
+    {
+      "id": "last-year", "title": "Hours last year", "icon": "clock", "tone": "grey", "space": "Private", "parent": "fee-ideas", "edited": "8 December",
+      "blocks": [{ "kind": "table", "rows": [["Project", "Hours", "Fee"], ["Canal Street", "210", "£14,700"], ["School garden", "164", "£9,800"]] }]
+    }
+  ],
+
+  "papers": [
+    {
+      "file": "Soil report.docx", "about": "Harbour Park, saved 14:24", "title": "Soil report", "subtitle": "Harbour Park, December 2026",
+      "foot": "Version 8 is saved when the last person leaves",
+      "blocks": [
+        { "text": "The soil is a heavy loam with a pH between 6.4 and 6.9. The north border stays wet after rain, with clay from 40 cm down." },
+        { "text": "Work 5 cm of compost into the top 20 cm of the north border before planting.", "by": "LF" },
+        { "kind": "subheading", "text": "Samples" },
+        { "text": "Six samples were taken on 4 December, two from each border and two from the lawn beside the pond.\nThe east border held water at", "writer": "LF" },
+        { "kind": "subheading", "text": "Drainage" },
+        { "text": "Water stood in the north test pit for nine hours. The east pit was dry within two." },
+        { "kind": "subheading", "text": "What to plant" },
+        { "text": "Choose plants that tolerate standing water for the north border. Sedge and purple moor grass both cope. Keep lavender to the south side, where the top 30 cm dries out by May." }
+      ],
+      "threads": [
+        { "on": "nine hours", "says": [
+          { "who": "MO", "time": "14:20", "text": "Was this after the storm on the 3rd? If so it reads worse than it is." },
+          { "who": "LF", "time": "14:23", "text": "Yes. I'll measure again on Friday." }
+        ] },
+        { "on": "heavy loam", "says": [
+          { "who": "DW", "time": "11:40", "text": "The lab calls it clay loam. Which one do we send?" }
+        ] }
+      ]
+    },
+    {
+      "file": "Planting plan v7.dwg", "about": "Harbour Park, 48 MB", "title": "Planting plan v7", "subtitle": "", "program": "AutoCAD",
+      "foot": "Marks stay with version 7. The drawing itself only changes in AutoCAD.",
+      "threads": [
+        { "says": [{ "who": "MO", "time": "14:16", "text": "Swap the last eight grasses for sedge. It stays wet along here." }],
+          "mark": { "shape": "loop", "at": [527, 63], "points": [[534, 67], [778, 123]], "label": "Sedge here, not grasses", "label_at": [516, 136] } },
+        { "says": [{ "who": "LF", "time": "14:19", "text": "Path to pond is 2.4 m. Is that enough for the mower?" }],
+          "mark": { "shape": "length", "at": [593, 261], "points": [[593, 280], [593, 316]], "label": "2.4 m", "label_at": [576, 326] } },
+        { "says": [{ "who": "PN", "time": "14:21", "text": "Turn the benches to face the water." }],
+          "mark": { "shape": "arrow", "at": [489, 333], "points": [[492, 321], [502, 290], [550, 288]] } }
+      ]
+    }
+  ],
+
+  "devices": [
+    { "name": "MacBook Pro", "kind": "laptop", "system": "macOS", "owner": "PN", "this": true, "connected": true, "detail": "Up to date", "synced": "Just now", "network": "Studio Wi-Fi", "since": "Today, 08:40", "added": "14 January 2025", "picture": "sketch",
+      "keeps": ["Harbour Park", "Studio templates", "Money"],
+      "latest": [{ "name": "Soil report.docx", "time": "14:24" }, { "name": "Drawings", "folder": true, "time": "14:20" }, { "name": "Tree schedule.xlsx", "time": "14:26" }] },
+    { "name": "Studio iMac", "kind": "desktop", "system": "macOS", "owner": "PN", "connected": true, "detail": "Up to date", "synced": "Just now", "network": "Same as this computer", "since": "Today, 08:51", "added": "3 March 2025", "picture": "pond",
+      "keeps": ["Harbour Park", "Studio templates"],
+      "latest": [{ "name": "Soil report.docx", "time": "14:24" }, { "name": "Drawings", "folder": true, "time": "14:20" }, { "name": "Fee proposal.xlsx", "time": "9 Dec" }] },
+    { "name": "Home PC", "kind": "tower", "system": "Windows", "owner": "PN", "detail": "2 files waiting for it", "synced": "26 December, 18:40", "network": "Not on a network", "since": "Not connected", "added": "20 June 2025",
+      "keeps": ["Harbour Park"],
+      "latest": [{ "name": "Fee proposal.xlsx", "time": "9 Dec" }] },
+    { "name": "Priya's phone", "kind": "phone", "system": "iOS", "owner": "PN", "connected": true, "detail": "Up to date", "synced": "2 minutes ago", "network": "Mobile", "since": "Today, 07:15", "added": "14 January 2025", "picture": "grasses",
+      "keeps": [],
+      "latest": [{ "name": "Lily pond.jpg", "time": "14:02" }] },
+    { "name": "Lena's MacBook", "kind": "laptop", "system": "macOS", "owner": "LF", "connected": true, "detail": "Up to date", "synced": "Just now", "network": "Same as this computer", "since": "Today, 09:12", "added": "2 February 2025" },
+    { "name": "Marcus's office PC", "kind": "tower", "system": "Windows", "owner": "MO", "connected": true, "detail": "Syncing 1 file", "synced": "Just now", "network": "Same as this computer", "since": "Today, 08:55", "added": "2 February 2025" },
+    { "name": "Dana's laptop", "kind": "laptop", "system": "Windows", "owner": "DW", "detail": "Up to date when it left", "synced": "Today, 12:05", "network": "Not on a network", "since": "Not connected", "added": "9 September 2025" }
+  ],
+  "waiting": { "name": "Site laptop", "kind": "laptop", "system": "Windows 11", "owner": "PN", "connected": true, "detail": "Getting 214 files", "synced": "Just now", "network": "Same as this computer", "since": "Just now", "added": "28 December 2026", "picture": "steps", "keeps": ["Harbour Park"] },
+  "code": "482917",
+  "code_until": "14:32",
+
+  "pictures": {
+    "Planting plan v7.dwg": "drawing",
+    "Planting plan v6.dwg": "drawing",
+    "Soil report.docx": "document",
+    "Night lighting sketch.psd": "sketch",
+    "Night lighting v2.psd": "sketch",
+    "Fee proposal.xlsx": "spreadsheet",
+    "Contractor invoice 0418.pdf": "invoice",
+    "Drawings": "drawings-stack",
+    "Reference photos": "photos-stack",
+    "Lily pond.jpg": "pond",
+    "Lily pads.jpg": "pond",
+    "Lime avenue.jpg": "avenue",
+    "Avenue, spring.jpg": "avenue",
+    "Long grasses.jpg": "grasses",
+    "Grasses, close up.jpg": "grasses",
+    "Street tree, October.jpg": "autumn",
+    "Brick wall.jpg": "brick",
+    "Bricks, detail.jpg": "brick",
+    "Bench by the lawn.jpg": "bench",
+    "Stepping stones.jpg": "steps",
+    "Path stones.jpg": "paving",
+    "Lamp ideas.psd": "sketch"
+  }
+}

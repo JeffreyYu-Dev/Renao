@@ -1,0 +1,100 @@
+{
+  "quiet": {
+    "quiet": true,
+    "sync": {
+      "eta": "",
+      "eta_long": "",
+      "active": [],
+      "finished": [
+        { "name": "Planting plan v7.dwg", "up": true, "detail": "48 MB", "progress": 100, "time": "15:12" },
+        { "name": "Site survey 2026.pdf", "detail": "212 MB", "progress": 100, "time": "15:08" },
+        { "name": "Fee proposal.xlsx", "up": true, "detail": "88 KB", "progress": 100, "time": "14:31" }
+      ]
+    }
+  },
+  "after-a-crash": {
+    "sync": {
+      "eta": "5 min",
+      "eta_long": "about 5 minutes left",
+      "notice": {
+        "title": "Twofold closed unexpectedly at 15:12",
+        "detail": "Nothing was lost. 3 uploads are continuing from where they stopped."
+      },
+      "active": [
+        { "name": "Planting plan v7.dwg", "up": true, "detail": "38 of 48 MB", "progress": 79, "before": 72, "time": "6 seconds" },
+        {
+          "name": "Drawings",
+          "folder": true,
+          "up": true,
+          "detail": "630 MB of 2.1 GB",
+          "progress": 30,
+          "before": 23,
+          "time": "5 minutes"
+        },
+        {
+          "name": "Bench detail 2.skp",
+          "up": true,
+          "detail": "31 MB",
+          "progress": 0,
+          "checking": true,
+          "time": "Finding what's left"
+        }
+      ],
+      "changed": [{ "name": "Fee proposal.xlsx", "up": true, "detail": "You edited it at 15:14", "progress": 0, "time": "1 second" }],
+      "finished": [
+        { "name": "Site survey 2026.pdf", "detail": "212 MB", "progress": 100, "time": "15:08" },
+        { "name": "Tree schedule.xlsx", "detail": "112 KB", "progress": 100, "time": "14:26" },
+        { "name": "Paving samples", "folder": true, "up": true, "detail": "12 photos, 64 MB", "progress": 100, "time": "13:58" }
+      ]
+    }
+  },
+  "stuck": {
+    "cloud": 498,
+    "sync": {
+      "eta": "1 min",
+      "eta_long": "about 40 seconds left",
+      "stuck": [
+        {
+          "name": "Time-lapse video",
+          "folder": true,
+          "reason": "There isn't enough cloud space",
+          "kept": "1.2 of 18.4 GB kept",
+          "progress": 7,
+          "fix": "space"
+        },
+        {
+          "name": "Night lighting sketch.psd",
+          "reason": "The file moved or was renamed",
+          "kept": "41 of 96 MB kept",
+          "progress": 43,
+          "fix": "find"
+        },
+        {
+          "name": "Contractor invoice 0418.pdf",
+          "reason": "Another app has it locked. Trying again in 30 seconds",
+          "short": "Locked by another app",
+          "kept": "0 of 340 KB kept",
+          "progress": 0,
+          "fix": "retry"
+        }
+      ],
+      "active": [{ "name": "Site survey 2026.pdf", "detail": "87 of 212 MB", "progress": 41, "time": "40 seconds" }],
+      "finished": [
+        { "name": "Planting plan v7.dwg", "up": true, "detail": "48 MB", "progress": 100, "time": "15:20" },
+        { "name": "Fee proposal.xlsx", "up": true, "detail": "88 KB", "progress": 100, "time": "15:14" },
+        { "name": "Tree schedule.xlsx", "detail": "112 KB", "progress": 100, "time": "14:26" }
+      ]
+    }
+  },
+  "arriving": {
+    "arriving": {
+      "Planting plan v7.dwg": {
+        "name": "Planting plan v6.dwg",
+        "size": "46 MB",
+        "title": "Version 7 is on its way",
+        "detail": "Priya's upload was interrupted and continues when Priya is back online. You have version 6 until all of version 7 arrives.",
+        "progress": 72
+      }
+    }
+  }
+}
