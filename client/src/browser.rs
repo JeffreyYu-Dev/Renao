@@ -213,7 +213,7 @@ impl Renao {
         let content = if narrow {
             col().child(page).children((!chosen.is_empty()).then(|| self.file_bar(&chosen, cx)))
         } else {
-            row().items_stretch().child(page).children((!chosen.is_empty()).then(|| self.side_panel(&chosen, cx)))
+            row().items_stretch().child(page).children((!chosen.is_empty()).then(|| self.side_panel(&chosen, window, cx)))
         };
         screen(header, content.flex_1().min_h_0())
     }
@@ -644,7 +644,7 @@ impl Renao {
             .child(actions.flex_none().gap_2())
     }
 
-    fn side_panel(&self, chosen: &[&File], cx: &mut Context<Self>) -> Stateful<Div> {
+    fn side_panel(&self, chosen: &[&File], window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let panel = col()
             .id("side-panel")
             .w(px(292.))
@@ -653,9 +653,16 @@ impl Renao {
             .p(px(20.))
             .gap(px(20.))
             .border_l_1()
-            .border_color(rgb(LINE));
+            .border_color(rgb(LINE))
+            // A click beside the name field saves the name, as it does in the list.
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                if this.naming.is_some() {
+                    this.finish_naming();
+                    cx.notify();
+                }
+            }));
         match chosen {
-            [file] => self.one_file(panel, file, cx),
+            [file] => self.one_file(panel, file, window, cx),
             _ => self.several_files(panel, chosen, cx),
         }
     }
@@ -691,7 +698,45 @@ impl Renao {
         section("Available on", 8.).flex_none().child(places)
     }
 
-    fn one_file(&self, panel: Stateful<Div>, file: &File, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The file's name in the panel. A click turns it into a field.
+    fn panel_name(&self, file: &File, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.naming == Some(Naming::Details(file.name.clone())) {
+            // Pulled out by its own padding, so the words stay where they were.
+            return self.name_field(window, cx).h(px(26.)).ml(px(-9.)).mt(px(-5.)).mb(px(-3.)).into_any_element();
+        }
+        row()
+            .id("panel-name")
+            .group("panel-name")
+            .min_w_0()
+            .gap(px(6.))
+            .cursor_pointer()
+            .aria_label("Rename")
+            .tooltip(tip("Rename"))
+            .child(heading(file.name.clone()))
+            .child(div().flex_none().invisible().group_hover("panel-name", |s| s.visible()).child(icon("pencil", 13., MUTE)))
+            .on_click(Self::on(cx, Self::rename_in_details))
+            .into_any_element()
+    }
+
+    /// The file's label in the panel. A click opens the labels to pick from.
+    fn panel_label(&self, file: &File, cx: &mut Context<Self>) -> Stateful<Div> {
+        let pill = if file.label.is_empty() {
+            tag("Add label", None).flex_row_reverse().pl(px(6.)).child(icon("plus", 12., MUTE))
+        } else {
+            self.label_tag(&file.label).pr(px(6.)).child(icon("chevron-down", 12., MUTE))
+        };
+        pill.id("panel-label")
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(HOVER)).border_color(rgb(LINE2)))
+            .aria_label("Change label")
+            .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_menu_at(MenuKind::Label, f32::from(e.position().x) - 24., f32::from(e.position().y) + 14.);
+                cx.notify();
+            }))
+    }
+
+    fn one_file(&self, panel: Stateful<Div>, file: &File, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let detail = |label: &'static str, value: AnyElement| {
             row().h(px(24.)).child(note(label).w(px(84.))).child(value)
         };
@@ -734,16 +779,15 @@ impl Renao {
                     .flex_none()
                     .gap_3()
                     .child(self.thumb(&file.name, file.folder, true))
-                    .child(col().min_w_0().child(heading(file.name.clone())).child(note(about))),
+                    .child(col().flex_1().min_w_0().child(self.panel_name(file, window, cx)).child(note(about))),
             )
             .children(file.arriving.as_ref().map(arriving))
             .children(self.open_now(file, cx))
-            .child(self.available_on(&[file], cx))
             .child(
                 section("Details", 8.).flex_none().child(
                     col()
                         .gap(px(5.))
-                        .child(detail("Label", self.label_tag(&file.label).into_any_element()))
+                        .child(detail("Label", self.panel_label(file, cx).into_any_element()))
                         .child(detail("Changed", text(NOTE, INK, file.changed.clone()).into_any_element()))
                         .child(detail(
                             "Added by",
@@ -752,6 +796,7 @@ impl Renao {
                 ),
             )
             .when(!people.is_empty(), |d| d.child(section("Shared with", 8.).flex_none().children(people)))
+            .child(self.available_on(&[file], cx))
             .child(buttons.flex_none().gap_2())
     }
 

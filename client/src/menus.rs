@@ -631,7 +631,13 @@ impl Renao {
                     Some(if you { remove.off() } else { remove }),
                 ]
             }
-            MenuKind::Label => return (176., self.label_items()),
+            MenuKind::Label => {
+                let mut items = self.label_items();
+                if self.chosen().iter().any(|f| !f.label.is_empty()) {
+                    items.push(Some(item("x", "Remove label", Act::Label(SharedString::default()))));
+                }
+                return (176., items);
+            }
             MenuKind::Account => {
                 let pause = if self.data.sync.paused { "Resume syncing" } else { "Pause syncing" };
                 vec![

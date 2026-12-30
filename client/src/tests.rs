@@ -1383,3 +1383,48 @@ fn the_mouse_works_on_the_new_screens() {
     ui.click(1299., 209.);
     assert!(ui.change(|ui| ui.data.devices[1].paused));
 }
+
+#[test]
+fn details_are_changed_in_the_panel() {
+    let mut ui = Ui::open(WIDE);
+    let details = || (HARBOUR, names(&["Drawings", "Details"]));
+    ui.change(|ui| ui.show(details(), "Bench detail.skp".into()));
+    ui.save("wide-details");
+
+    // The label opens every label there is, and takes a new one.
+    let label = (1190., 216.);
+    ui.click(label.0, label.1);
+    ui.save("wide-details-label");
+    ui.change(|ui| assert_eq!(ui.menu.as_ref().map(|m| m.kind.clone()), Some(MenuKind::Label)));
+    ui.act(Act::NewLabelFor);
+    ui.write("Joinery");
+    ui.press("enter");
+    assert_eq!(label_of(&mut ui, "Bench detail.skp"), "Joinery");
+    ui.change(|ui| ui.toast = None);
+    ui.save("wide-details-new-label");
+    ui.act(Act::Label(SharedString::default()));
+    assert_eq!(label_of(&mut ui, "Bench detail.skp"), "");
+    ui.save("wide-details-no-label");
+    ui.click(label.0, label.1);
+    ui.change(|ui| assert_eq!(ui.menu.as_ref().map(|m| m.kind.clone()), Some(MenuKind::Label)));
+    ui.press("escape");
+
+    // The name is typed over in the panel. Escape keeps the old one.
+    let name = (1150., 130.);
+    ui.click(name.0, name.1);
+    ui.change(|ui| assert!(ui.naming == Some(Naming::Details("Bench detail.skp".into()))));
+    ui.save("wide-details-naming");
+    ui.write("Nope");
+    ui.press("escape");
+    ui.change(|ui| assert_eq!(ui.selected, names(&["Bench detail.skp"])));
+    ui.click(name.0, name.1);
+    ui.write("Oak bench.skp");
+    // A click elsewhere in the panel saves it.
+    ui.click(1200., 780.);
+    ui.change(|ui| {
+        assert!(ui.naming.is_none());
+        assert_eq!(ui.selected, names(&["Oak bench.skp"]));
+        assert!(ui.here().iter().any(|f| f.name == "Oak bench.skp"));
+    });
+    ui.save("wide-details-renamed");
+}

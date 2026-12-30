@@ -338,6 +338,14 @@ impl Renao {
         }
     }
 
+    /// Like `rename_chosen`, but typed in the panel instead of the list.
+    pub fn rename_in_details(&mut self) {
+        self.rename_chosen();
+        if let Some(Naming::File(name)) = self.naming.take() {
+            self.naming = Some(Naming::Details(name));
+        }
+    }
+
     pub fn finish_naming(&mut self) {
         let Some(naming) = self.naming.take() else { return };
         let name = self.typed("naming").to_string();
@@ -356,7 +364,7 @@ impl Renao {
                 }
                 self.selected = made;
             }
-            Naming::File(old) if old != name => {
+            Naming::File(old) | Naming::Details(old) if old != name => {
                 let name = free_name(self.here(), &name);
                 for file in self.here_mut().iter_mut().filter(|f| f.name == old) {
                     file.name = name.clone();
@@ -374,7 +382,7 @@ impl Renao {
                     device.name = name.into();
                 }
             }
-            Naming::File(_) => {}
+            Naming::File(_) | Naming::Details(_) => {}
         }
     }
 

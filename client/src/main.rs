@@ -140,6 +140,8 @@ const INPUTS: [&str; 20] = [
 enum Naming {
     Folder { with_chosen: bool },
     File(SharedString),
+    /// The selected file, in the panel beside the list.
+    Details(SharedString),
     Library((usize, usize)),
     Device(usize),
 }
