@@ -64,18 +64,18 @@ func (lk looker) at(ctx context.Context, paths []string, visit func(listing) err
 		if only, ok := strings.CutSuffix(p, "/"); ok {
 			dir, name = only, "" // no folder has that name
 		}
-		within[dir] = append(within[dir], name)
+		within[dir] = append(within[dir], spelling(name))
 	}
 	names := map[string][]string{} // the same, but only in folders that are there
 	for dir, list := range within {
-		if w.has(dir) {
-			names[dir] = append(names[dir], list...)
-			continue
+		real, there := w.find(dir)
+		if !there {
+			list = nil
 		}
-		for !w.has(dir) {
+		for ; !there; real, there = w.find(dir) {
 			dir = parent(dir)
 		}
-		names[dir] = append(names[dir], "")
+		names[real] = append(names[real], list...)
 	}
 	w.listed = map[string]bool{}
 	// A folder comes before those in it. So if one was listed already, all of it was.
@@ -88,7 +88,7 @@ func (lk looker) at(ctx context.Context, paths []string, visit func(listing) err
 			return err
 		}
 		for _, name := range folders {
-			if slices.Contains(names[dir], name) {
+			if slices.Contains(names[dir], spelling(name)) {
 				if err := w.everything(path.Join(dir, name)); err != nil {
 					return err
 				}
@@ -103,8 +103,9 @@ type walk struct {
 	looker
 	ctx    context.Context
 	visit  func(listing) error
-	drive  bool            // root is a whole drive
-	listed map[string]bool // unless nil, because no folder can come twice
+	drive  bool                // root is a whole drive
+	listed map[string]bool     // unless nil, because no folder can come twice
+	names  map[string][]string // what's in the folders where find needed that
 
 	// elsewhere says whether a folder is on another drive than root. Those aren't
 	// listed, because unplugging one would look like deleting what's on it.
@@ -130,6 +131,7 @@ func newWalk(ctx context.Context, lk looker, visit func(listing) error) (*walk, 
 		ctx:       ctx,
 		visit:     visit,
 		drive:     system(above).Dev != device,
+		names:     map[string][]string{},
 		elsewhere: func(info fs.FileInfo) bool { return system(info).Dev != device },
 	}, nil
 }
@@ -175,17 +177,26 @@ func (w *walk) list(dir string) (folders []string, err error) {
 }
 
 func (w *walk) read(dir string) (l listing, folders []string, err error) {
-	list, err := os.ReadDir(filepath.Join(w.root, dir))
+	// Everything is asked of the opened folder. By path, its files would seem gone if
+	// it's renamed meanwhile.
+	folder, err := os.OpenRoot(filepath.Join(w.root, dir))
+	if err != nil {
+		if info, now := os.Lstat(filepath.Join(w.root, dir)); now == nil && !info.IsDir() {
+			err = syscall.ENOTDIR
+		}
+		return listing{}, nil, err
+	}
+	defer folder.Close()
+	names, err := namesIn(folder)
 	if err != nil {
 		return listing{}, nil, err
 	}
-	l = listing{dir: dir, entries: make(map[string]entry, len(list))}
-	for _, item := range list {
-		name := item.Name()
+	l = listing{dir: dir, entries: make(map[string]entry, len(names))}
+	for _, name := range names {
 		if w.ignores(dir, name) {
 			continue
 		}
-		info, err := item.Info()
+		info, err := folder.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -226,27 +237,65 @@ func (w *walk) file(info fs.FileInfo) entry {
 	}
 }
 
-// has says whether dir is a folder to look in, by exactly this name.
-func (w *walk) has(dir string) bool {
+// find returns dir as its folders spell it, if it's a folder to look in. Other capitals
+// make it another folder, but another way to write an accent doesn't.
+func (w *walk) find(dir string) (real string, there bool) {
 	if dir == "" {
-		return true
+		return "", true
 	}
-	above := ""
 	for name := range strings.SplitSeq(dir, "/") {
-		if w.ignores(above, name) {
-			return false
+		if w.ignores(real, name) {
+			return "", false
 		}
-		above = path.Join(above, name)
+		if spellings(name) {
+			if name, there = w.spelled(real, name); !there {
+				return "", false
+			}
+		}
+		real = path.Join(real, name)
 	}
-	full := filepath.Join(w.root, dir)
-	if real, err := realPath(full); err != nil || real != full {
+	full := filepath.Join(w.root, real)
+	if p, err := realPath(full); err != nil || spelling(p) != spelling(full) {
 		// One that's closed exists too, and list will say that it can't be read.
 		if !errors.Is(err, fs.ErrPermission) {
-			return false
+			return "", false
 		}
 	}
 	info, err := os.Lstat(full)
-	return err == nil && info.IsDir() && !w.elsewhere(info)
+	return real, err == nil && info.IsDir() && !w.elsewhere(info)
+}
+
+// spelled returns name as dir spells it.
+func (w *walk) spelled(dir, name string) (string, bool) {
+	names, known := w.names[dir]
+	if !known {
+		folder, err := os.OpenRoot(filepath.Join(w.root, dir))
+		if err != nil {
+			return name, errors.Is(err, fs.ErrPermission)
+		}
+		defer folder.Close()
+		if names, err = namesIn(folder); err != nil {
+			return name, errors.Is(err, fs.ErrPermission)
+		}
+		w.names[dir] = names
+	}
+	i := slices.IndexFunc(names, func(n string) bool { return spelling(n) == spelling(name) })
+	if i < 0 {
+		return "", false
+	}
+	return names[i], true
+}
+
+// namesIn returns the names of what's in folder, in order.
+func namesIn(folder *os.Root) ([]string, error) {
+	f, err := folder.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	slices.Sort(names)
+	return names, err
 }
 
 func (w *walk) ignores(dir, name string) bool {

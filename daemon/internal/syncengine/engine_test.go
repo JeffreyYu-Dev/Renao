@@ -464,6 +464,19 @@ func TestStoppedDuringLook(t *testing.T) {
 	})
 }
 
+// Once the system says that the folder went away, a look can't be trusted, even if the
+// folder is back already.
+func TestAwayAndBackDuringLook(t *testing.T) {
+	e, _ := halfway(t, 3, func(e *engine) {
+		gone := make(chan struct{})
+		close(gone)
+		e.gone = gone
+	})
+	if _, err := e.look(t.Context(), nil, true); err != errAway {
+		t.Errorf("got %v, want errAway", err)
+	}
+}
+
 func TestState(t *testing.T) {
 	db := newDatabase(t)
 	folder := newFolder(t, db)

@@ -61,6 +61,9 @@ the row goes. Moved and then edited is edited, and `moved_from` keeps the first 
 "Perhaps", because some programs touch a file without changing it. Piece 3 hashes it, and
 drops the change if the contents are the same.
 
+Names are compared as the folder spells them. A Mac can write an accent in two ways, and on some
+drives its events use another one than the folder does.
+
 **Renames** look like one file gone and one new. A new file is saved as added at once. At the
 end of the look, a missing file with the same inode, size and time as an added one has moved
 there, and keeps its history. The new half may also come from an earlier look. If a move is
@@ -91,7 +94,8 @@ everything every 10 minutes instead.
 The disk notes when a file last changed in any way. A file is ready once that's 2 seconds ago.
 If it isn't, look again after 2 seconds, and wait twice as long each time. A file that's still
 changing after 5 minutes, such as a log, is taken as it is. Piece 3 notices if it changes while
-it's being read.
+it's being read. macOS says nothing about a file that a program keeps open, so after that, its growth
+is only seen once it's closed, or at the next look at everything.
 
 ### When deletes don't count
 
@@ -100,8 +104,9 @@ Mistaking a problem for "everything was deleted" is the worst thing sync can do.
 - **The marker.** Choosing a folder makes a hidden `.renao` folder in it, with a random id
   that's also in the database. If the marker is missing or has another id, the folder is
   *away*: nothing in it counts as deleted. This covers unplugged drives, and the empty
-  folder Linux leaves in their place. If somebody deleted the marker, choosing the folder again
-  makes a new one. A folder where it can't be made, such as a read-only one, can't be chosen.
+  folder Linux leaves in their place. If somebody deleted the marker, the folder
+  has to be removed and chosen again, which starts its list anew. It isn't remade by itself,
+  because it can't be told apart from the empty folder that a drive leaves. A folder where it can't be made, such as a read-only one, can't be chosen.
 - **Folders that can't be read.** Everything the table has below them stays as it was.
 - **A look that's cut short.** Deletes only count once everything was listed.
 - **Another drive inside the folder.** It isn't looked into, because unplugging it would look like

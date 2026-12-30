@@ -200,6 +200,9 @@ func (q *queue) finish(again []string, now time.Time) {
 		if end := w.since.Add(q.longest); w.due.After(end) {
 			w.due = end
 		}
+		if soon := now.Add(q.quiet); w.due.Before(soon) { // or it would look without rest
+			w.due = soon
+		}
 		if added, ok := q.added[path]; ok { // or it would be looked at too early
 			w.file = added.file
 			delete(q.added, path)

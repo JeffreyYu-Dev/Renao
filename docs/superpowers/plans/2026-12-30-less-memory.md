@@ -2,6 +2,10 @@
 
 For a new chat. The owner approved the three changes below on 2026-12-30. No UI work.
 
+**Done on 2026-12-30.** The three changes left 100,000 files at 32 MB after copying them in, because the library for
+macOS's events remembered every file. With our own watcher it's 19 MB. The owner is fine with up to about 75 MB if it
+goes down again. The numbers are in `daemon/README.md`.
+
 **Goal:** the daemon stays under 15 MB when idle, also after looking at 100,000 files and after they're copied in.
 
 **Where things are:** branch `notice-changes`, not pushed. Piece 1 of file sync (`2026-12-30-notice-changes.md`,

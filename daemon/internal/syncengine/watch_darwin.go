@@ -30,7 +30,9 @@ func newWatcher(root string, q *queue) (*watcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	events, err := newEventStream(root, func(path string, flags uint32) { note(q, root, path, flags, time.Now()) })
+	events, err := newEventStream(root, func(path string, flags uint32) {
+		note(q, spelling(root), spelling(path), flags, time.Now())
+	})
 	if err != nil {
 		folder.close()
 		return nil, err

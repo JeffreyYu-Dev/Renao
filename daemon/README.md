@@ -105,6 +105,10 @@ the daemon is off, so it also looks at everything when it starts and every 6 hou
 - **The marker.** Choosing a folder puts a hidden `.renao` in it, with an id that's also
   in the database. Without it, the folder is away, such as on a drive that isn't
   connected, and nothing in it counts as deleted. It's checked before each save.
+- **Accents.** A Mac can write é in two ways, and events may use another one than the
+  folder. Compare names with `spelling`, and save them as the folder spells them.
+- **Files that stay open.** macOS only sends an event once they're closed. A log that
+  never closes is seen when everything is looked at.
 - **What isn't synced:** links, sockets and devices, names that aren't valid text, and
   other drives inside the folder. `renao status` counts them. `.renao` and what macOS
   keeps at the top of a drive (`.Trashes` and such) are left out without counting.

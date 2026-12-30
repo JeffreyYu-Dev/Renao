@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"context"
+	"maps"
 	"path"
 	"slices"
 )
@@ -25,7 +26,7 @@ type comparison struct {
 	check func() error // whether what was listed can be trusted. Asked before each save
 	batch int
 
-	gone  []int64
+	gone  map[int64]bool // the ids of files that weren't there
 	again []string       // paths to look at again once they're quiet
 	busy  map[int64]bool // the inodes of new files that are busy
 
@@ -39,7 +40,15 @@ func (c *comparison) add(ctx context.Context, l listing) error {
 		return err
 	}
 	d := compare(files, l)
-	c.gone = append(c.gone, d.gone...)
+	if c.gone == nil {
+		c.gone = map[int64]bool{}
+	}
+	for _, f := range files {
+		delete(c.gone, f.ID) // the folder above said that this one was gone, and now it's back
+	}
+	for _, id := range d.gone {
+		c.gone[id] = true
+	}
 	if len(d.busy) > maxBusy {
 		d.busy = []string{l.dir + "/"}
 	}
@@ -61,7 +70,9 @@ func (c *comparison) add(ctx context.Context, l listing) error {
 			if err != nil {
 				return err
 			}
-			c.gone = append(c.gone, ids...)
+			for _, id := range ids {
+				c.gone[id] = true
+			}
 		}
 	}
 	c.waiting.save = append(c.waiting.save, d.save...)
@@ -82,9 +93,7 @@ func (c *comparison) finish(ctx context.Context) error {
 	if err := c.save(ctx); err != nil {
 		return err
 	}
-	slices.Sort(c.gone)
-	c.gone = slices.Compact(c.gone)
-	for ids := range slices.Chunk(c.gone, c.batch) {
+	for ids := range slices.Chunk(slices.Sorted(maps.Keys(c.gone)), c.batch) {
 		files, err := c.index.files(ctx, ids)
 		if err != nil {
 			return err
@@ -112,7 +121,7 @@ func (c *comparison) leave(f File, twins []File, taken map[int64]bool) {
 		return
 	}
 	for _, twin := range twins {
-		if _, gone := slices.BinarySearch(c.gone, twin.ID); !gone && !taken[twin.ID] {
+		if !c.gone[twin.ID] && !taken[twin.ID] {
 			taken[twin.ID] = true
 			c.waiting.remove = append(c.waiting.remove, twin.ID)
 			c.waiting.save = append(c.waiting.save, move(f, twin.Path))

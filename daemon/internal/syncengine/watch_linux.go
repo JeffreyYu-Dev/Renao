@@ -3,6 +3,7 @@ package syncengine
 import (
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -31,16 +32,25 @@ type watcher struct {
 
 	mu    sync.Mutex
 	dirs  map[int32]string // by the number that events have
-	limit bool             // Linux watches no more folders
+	limit bool             // some folders aren't watched
 	away  bool             // gone is closed
 }
 
 func newWatcher(root string, q *queue) (*watcher, error) {
+	// It may be a link, and those aren't watched.
+	root, err := realPath(root)
+	if err != nil {
+		return nil, err
+	}
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
 		return nil, os.NewSyscallError("inotify_init1", err)
 	}
 	w := &watcher{root: root, file: os.NewFile(uintptr(fd), "inotify"), queue: q, gone: make(chan struct{}), dirs: map[int32]string{}}
+	if err := w.watch(""); err != nil {
+		w.close()
+		return nil, err
+	}
 	go w.run()
 	return w, nil
 }
@@ -50,26 +60,39 @@ func (w *watcher) close() { w.file.Close() }
 // add watches dir. Call it before listing dir, so that nothing can happen in between.
 // A folder that was renamed keeps its number, and gets its new path.
 func (w *watcher) add(dir string) {
+	err := w.watch(dir)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case err == nil || errors.Is(err, os.ErrClosed) || w.limit:
+	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP):
+		// Listing it fails too, and says why.
+	case errors.Is(err, unix.ENOSPC):
+		w.limit = true
+		slog.Warn("too many folders to watch them all. Raise fs.inotify.max_user_watches", "folder", w.root)
+	default:
+		w.limit = true
+		slog.Error("watch a folder", "folder", filepath.Join(w.root, dir), "err", err)
+	}
+}
+
+func (w *watcher) watch(dir string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	raw, err := w.file.SyscallConn()
 	if err != nil {
-		return
+		return os.ErrClosed
 	}
 	var number int
 	if ctrl := raw.Control(func(fd uintptr) {
 		number, err = unix.InotifyAddWatch(int(fd), filepath.Join(w.root, dir), watched)
 	}); ctrl != nil {
-		return // it's closed
+		return os.ErrClosed
 	}
-	switch {
-	case err == nil:
+	if err == nil {
 		w.dirs[int32(number)] = dir
-	case errors.Is(err, unix.ENOSPC) && !w.limit:
-		w.limit = true
-		slog.Warn("too many folders to watch them all. Raise fs.inotify.max_user_watches", "folder", w.root)
 	}
-	// Otherwise listing it fails too, and says why.
+	return err
 }
 
 // complete says whether all of the folder is being watched.

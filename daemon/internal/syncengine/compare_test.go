@@ -272,3 +272,20 @@ func TestManyBusy(t *testing.T) {
 		t.Errorf("got %d paths, want %q", len(c.again), want)
 	}
 }
+
+// A folder can be back when it's listed itself, although the one above said it's gone.
+func TestBackInTheSameLook(t *testing.T) {
+	x := newIndex(t, newDatabase(t), "/x")
+	apply(t, x, update{save: []File{{1, "d/a", stat(1), None, ""}, {2, "d/b", stat(2), None, ""}}})
+	c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
+	for _, l := range []listing{{dir: ""}, {dir: "d", entries: map[string]entry{"a": {stat: stat(1)}}}} {
+		if err := c.add(t.Context(), l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.finish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := x.all(t.Context())
+	expectFiles(t, got, err, File{1, "d/a", stat(1), None, ""}, File{2, "d/b", stat(2), Deleted, ""})
+}

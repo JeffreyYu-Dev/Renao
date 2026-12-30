@@ -1,15 +1,19 @@
 package syncengine
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestNote(t *testing.T) {
@@ -119,21 +123,27 @@ func TestWithin(t *testing.T) {
 	}
 }
 
-// A drive can be back before the next check that the folder is there, with other files.
-func TestDriveEjected(t *testing.T) {
-	hdiutil := func(args ...string) {
-		t.Helper()
-		if out, err := exec.Command("hdiutil", args...).CombinedOutput(); err != nil {
-			t.Fatalf("hdiutil %s: %v: %s", args[0], err, out)
-		}
-	}
+// newDrive makes a disk image and connects it.
+func newDrive(t *testing.T, system string) (drive string) {
+	t.Helper()
 	image, drive := filepath.Join(t.TempDir(), "image.dmg"), t.TempDir()
-	hdiutil("create", "-size", "10m", "-fs", "HFS+", "-volname", "Renao test", image)
-	hdiutil("attach", "-nobrowse", "-mountpoint", drive, image)
+	hdiutil(t, "create", "-size", "20m", "-fs", system, "-volname", "RENAOTEST", image)
+	hdiutil(t, "attach", "-nobrowse", "-mountpoint", drive, image)
 	t.Cleanup(func() { exec.Command("hdiutil", "detach", "-force", drive).Run() })
+	return drive
+}
 
-	db := newDatabase(t)
-	folder := Folder{Path: filepath.Join(drive, "folder")}
+func hdiutil(t *testing.T, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("hdiutil", args...).CombinedOutput(); err != nil {
+		t.Fatalf("hdiutil %s: %v: %s", args[0], err, out)
+	}
+}
+
+// folderOn is newFolder on a drive.
+func folderOn(t *testing.T, db *sql.DB, drive, name string) Folder {
+	t.Helper()
+	folder := Folder{Path: filepath.Join(drive, name)}
 	if err := os.Mkdir(folder.Path, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +152,69 @@ func TestDriveEjected(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder.ID = newIndex(t, db, folder.Path).folder
-	s := startSlowEngine(t, db, folder)
-	hdiutil("detach", drive) // without force, so it fails if the engine holds on to it
+	return folder
+}
+
+// A drive can be back before the next check that the folder is there, with other files.
+func TestDriveEjected(t *testing.T) {
+	drive := newDrive(t, "HFS+")
+	db := newDatabase(t)
+	s := startSlowEngine(t, db, folderOn(t, db, drive, "folder"))
+	hdiutil(t, "detach", drive) // without force, so it fails if the engine holds on to it
 	eventually(t, "away", func() bool { return s.phase() == Away })
+}
+
+// A Mac can write an accent in two ways, and events may use another one than the folder.
+func TestAccents(t *testing.T) {
+	for _, system := range []string{"APFS", "HFS+", "ExFAT", "MS-DOS"} {
+		t.Run(system, func(t *testing.T) {
+			t.Parallel()
+			drive := newDrive(t, system)
+			db := newDatabase(t)
+			folder := folderOn(t, db, drive, "Bu\u0308cher")
+			x := index{db, folder.ID}
+			write(t, folder.Path, "plain/b", "caf\u00e9/a", "re\u0301sume\u0301/deep/c")
+			startEngine(t, db, folder)
+			// there compares the table with the folder, however it writes accents.
+			there := func(want ...string) {
+				t.Helper()
+				var got []string
+				for range 1000 {
+					files, err := x.all(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					got = nil
+					for _, f := range files {
+						if strings.HasPrefix(path.Base(f.Path), "._") {
+							continue // macOS puts them beside files on drives that can't keep tags
+						}
+						got = append(got, string(f.Change)+" "+norm.NFC.String(f.Path))
+					}
+					if slices.Sort(got); slices.Equal(got, want) {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				t.Fatalf("got %q, want %q", got, want)
+			}
+			there("added caf\u00e9/a", "added plain/b", "added r\u00e9sum\u00e9/deep/c")
+			agree(t, db)
+
+			rename(t, folder.Path, "plain", "nai\u0308ve")
+			there("moved na\u00efve/b", "none caf\u00e9/a", "none r\u00e9sum\u00e9/deep/c")
+			agree(t, db)
+			if err := os.WriteFile(filepath.Join(folder.Path, "caf\u00e9/a"), []byte("something longer"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			there("edited caf\u00e9/a", "none na\u00efve/b", "none r\u00e9sum\u00e9/deep/c")
+			agree(t, db)
+
+			write(t, drive, "u\u0308ber/deep/f")
+			if err := os.Rename(filepath.Join(drive, "u\u0308ber"), filepath.Join(folder.Path, "\u00fcber")); err != nil {
+				t.Fatal(err)
+			}
+			there("added \u00fcber/deep/f", "none caf\u00e9/a", "none na\u00efve/b", "none r\u00e9sum\u00e9/deep/c")
+		})
+	}
 }

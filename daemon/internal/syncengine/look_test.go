@@ -297,3 +297,24 @@ func TestLooksOneFolderAtATime(t *testing.T) {
 		t.Errorf("got %v, want it to stop", err)
 	}
 }
+
+// A folder that's renamed while it's listed still has its files.
+func TestRenamedWhileListed(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "d/a/x", "d/b", "d/c")
+	var l look
+	w, err := newWalk(t.Context(), looker{root: root}, l.add(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.elsewhere = func(info fs.FileInfo) bool { // is asked about a, before b and c are looked at
+		if info.Name() == "a" {
+			rename(t, root, "d", "away")
+		}
+		return false
+	}
+	if _, err := w.list("d"); err != nil {
+		t.Fatal(err)
+	}
+	expectFound(t, l, nil, "d:", "d:a/", "d:b", "d:c")
+}

@@ -3,6 +3,7 @@ package syncengine
 import (
 	"encoding/binary"
 	"fmt"
+	"os"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -65,5 +66,27 @@ func TestRootGone(t *testing.T) {
 		default:
 			t.Errorf("%#x: not gone", mask)
 		}
+	}
+}
+
+// The chosen folder may be a link to where the files are.
+func TestFolderIsALink(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	link := folder.Path + " link"
+	if err := os.Symlink(folder.Path, link); err != nil {
+		t.Fatal(err)
+	}
+	folder.Path = link
+	s := startSlowEngine(t, db, folder)
+	write(t, link, "top")
+	expectChanges(t, index{db, folder.ID}, "added top")
+	remove(t, link+"/..", "folder")
+	eventually(t, "away", func() bool { return s.phase() == Away })
+}
+
+func TestNoEvents(t *testing.T) {
+	if _, err := newWatcher(t.TempDir()+"/missing", newTestQueue()); err == nil {
+		t.Error("it watches a folder that isn't there")
 	}
 }

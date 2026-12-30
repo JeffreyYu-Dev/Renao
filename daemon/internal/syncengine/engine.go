@@ -71,7 +71,8 @@ type engine struct {
 	times  timing
 	report func(State)
 	batch  int
-	looked func() // for tests, whenever what was found is about to be used
+	gone   <-chan struct{} // closed when the folder goes away. Nil without a watcher
+	looked func()          // for tests, whenever what was found is about to be used
 
 	looker  looker
 	queue   *queue
@@ -122,7 +123,7 @@ func (e *engine) sync(ctx context.Context) {
 	e.report(e.state)
 	e.queue = newQueue(e.times.quiet, e.times.longest)
 	// First, so that nothing can happen between looking and watching.
-	var gone <-chan struct{}
+	e.gone = nil
 	watcher, err := newWatcher(e.folder.Path, e.queue)
 	if err != nil {
 		slog.Error("no events, looking now and then", "folder", e.folder.Path, "err", err)
@@ -131,7 +132,7 @@ func (e *engine) sync(ctx context.Context) {
 		defer watcher.close()
 		slog.Info("watching", "folder", e.folder.Path)
 		e.looker.listing = watcher.add
-		gone = watcher.gone
+		e.gone = watcher.gone
 	}
 
 	marker := time.NewTicker(e.times.marker)
@@ -143,7 +144,7 @@ func (e *engine) sync(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-gone:
+		case <-e.gone:
 			return // even if it's back already, because the watcher stays behind
 		case <-marker.C:
 			if !hasMarker(e.folder.Path, e.folder.Marker) {
@@ -232,6 +233,11 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 // here returns errAway if the folder isn't there. Then what was found may be wrong.
 func (e *engine) here() error {
 	e.looked()
+	select {
+	case <-e.gone:
+		return errAway // even if it's back already
+	default:
+	}
 	if !hasMarker(e.folder.Path, e.folder.Marker) {
 		return errAway
 	}

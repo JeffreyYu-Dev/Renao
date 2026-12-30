@@ -236,3 +236,20 @@ func TestBusyAndAddedWhileLooking(t *testing.T) {
 		q.finish([]string{"log"}, at(seconds))
 	}
 }
+
+// A file that has waited for the longest time still doesn't keep the daemon busy.
+func TestAlwaysRests(t *testing.T) {
+	q := newTestQueue()
+	q.addFile("log", at(0))
+	for range 40 {
+		next, ok := q.next()
+		if !ok {
+			t.Fatal("it's forgotten")
+		}
+		expectTake(t, q, next, "log")
+		q.finish([]string{"log"}, next)
+		if after, _ := q.next(); after.Before(next.Add(2 * time.Second)) {
+			t.Fatalf("after %v, it looks again in %v", next.Sub(start), after.Sub(next))
+		}
+	}
+}
