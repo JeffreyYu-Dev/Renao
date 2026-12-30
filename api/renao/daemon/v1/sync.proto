@@ -1,0 +1,71 @@
+// What syncs on this computer, and how far it is.
+//
+// Add fields and calls freely, but never reuse or renumber them: an app and a
+// daemon of different ages have to understand each other.
+
+syntax = "proto3";
+
+package renao.daemon.v1;
+
+option go_package = "daemon/internal/api/daemonv1";
+
+service SyncService {
+  // Sends each folder's state, then sends them again on each change, at most 4 times
+  // a second.
+  rpc WatchSync(WatchSyncRequest) returns (stream WatchSyncResponse);
+
+  // Lists what hasn't been uploaded yet, in parts, then ends.
+  rpc ListChanges(ListChangesRequest) returns (stream ListChangesResponse);
+}
+
+message WatchSyncRequest {}
+
+message WatchSyncResponse {
+  // Without those inside another one, which sync as part of that.
+  repeated FolderSync folders = 1;
+}
+
+message FolderSync {
+  // The full path.
+  string path = 1;
+  FolderPhase phase = 2;
+  // Files that have to be uploaded.
+  int64 changes = 3;
+  // Links and other things that can't sync.
+  int64 skipped = 4;
+  // Folders inside it that the daemon isn't allowed to read.
+  int64 unreadable = 5;
+}
+
+enum FolderPhase {
+  FOLDER_PHASE_UNSPECIFIED = 0;
+  // At everything, for the first time since the daemon started or the folder came back.
+  FOLDER_PHASE_LOOKING = 1;
+  FOLDER_PHASE_WATCHING = 2;
+  // It isn't there, such as on a drive that isn't connected.
+  FOLDER_PHASE_AWAY = 3;
+}
+
+message ListChangesRequest {}
+
+message ListChangesResponse {
+  // The full path.
+  string folder = 1;
+  repeated FileChange changes = 2;
+}
+
+message FileChange {
+  // Inside the folder, with /.
+  string path = 1;
+  ChangeKind kind = 2;
+  // Where it was, if it was moved. An edited or deleted file may have been moved too.
+  string moved_from = 3;
+}
+
+enum ChangeKind {
+  CHANGE_KIND_UNSPECIFIED = 0;
+  CHANGE_KIND_ADDED = 1;
+  CHANGE_KIND_EDITED = 2;
+  CHANGE_KIND_MOVED = 3;
+  CHANGE_KIND_DELETED = 4;
+}

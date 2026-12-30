@@ -34,6 +34,30 @@ type fakeDaemon struct {
 	provider daemonv1.Provider
 	ended    bool
 	sessions []*daemonv1.Session
+	sync     *fakeSync // nil in an older daemon
+}
+
+type fakeSync struct {
+	daemonv1.UnimplementedSyncServiceServer
+	folders []*daemonv1.FolderSync
+	changes []*daemonv1.ListChangesResponse
+}
+
+func (f *fakeSync) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
+	if err := stream.Send(&daemonv1.WatchSyncResponse{Folders: f.folders}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
+func (f *fakeSync) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.ServerStreamingServer[daemonv1.ListChangesResponse]) error {
+	for _, part := range f.changes {
+		if err := stream.Send(part); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *fakeDaemon) StartSignIn(_ context.Context, req *daemonv1.StartSignInRequest) (*daemonv1.StartSignInResponse, error) {
@@ -76,6 +100,9 @@ func try(t *testing.T, fake *fakeDaemon, args ...string) (printed, opened string
 	}
 	srv := grpc.NewServer()
 	daemonv1.RegisterSessionServiceServer(srv, fake)
+	if fake.sync != nil {
+		daemonv1.RegisterSyncServiceServer(srv, fake.sync)
+	}
 	go srv.Serve(l)
 	t.Cleanup(srv.Stop)
 
@@ -130,6 +157,62 @@ func TestStatus(t *testing.T) {
 		if err != nil || printed != test.want {
 			t.Errorf("%v: got %q, %v, want %q", test.session, printed, err, test.want)
 		}
+	}
+}
+
+func TestStatusOfFolders(t *testing.T) {
+	const (
+		looking  = daemonv1.FolderPhase_FOLDER_PHASE_LOOKING
+		watching = daemonv1.FolderPhase_FOLDER_PHASE_WATCHING
+		away     = daemonv1.FolderPhase_FOLDER_PHASE_AWAY
+	)
+	fake := &fakeDaemon{sessions: []*daemonv1.Session{signedIn}, sync: &fakeSync{folders: []*daemonv1.FolderSync{
+		{Path: "/Users/ada/Documents", Phase: watching, Changes: 3, Skipped: 2},
+		{Path: "/Users/ada/Projects", Phase: watching, Unreadable: 1},
+		{Path: "/Users/ada/Desktop", Phase: watching, Changes: 1, Skipped: 1, Unreadable: 2},
+		{Path: "/Volumes/USB/Photos", Phase: away, Changes: 5},
+		{Path: "/Users/ada/Music", Phase: looking},
+	}}}
+	const want = `Signed in as Ada (ada@example.com)
+/Users/ada/Documents: 3 changes to upload, 2 not synced
+/Users/ada/Projects: nothing to upload, 1 folder can't be read
+/Users/ada/Desktop: 1 change to upload, 1 not synced, 2 folders can't be read
+/Volumes/USB/Photos: not connected
+/Users/ada/Music: looking for changes
+`
+	if printed, _, err := try(t, fake, "status"); err != nil || printed != want {
+		t.Errorf("got %q, %v, want %q", printed, err, want)
+	}
+}
+
+func TestChanges(t *testing.T) {
+	const (
+		added   = daemonv1.ChangeKind_CHANGE_KIND_ADDED
+		edited  = daemonv1.ChangeKind_CHANGE_KIND_EDITED
+		moved   = daemonv1.ChangeKind_CHANGE_KIND_MOVED
+		deleted = daemonv1.ChangeKind_CHANGE_KIND_DELETED
+	)
+	fake := &fakeDaemon{sync: &fakeSync{changes: []*daemonv1.ListChangesResponse{
+		{Folder: "/a", Changes: []*daemonv1.FileChange{{Path: "notes/plan.txt", Kind: added}, {Path: "b.txt", Kind: moved, MovedFrom: "old/b.txt"}}},
+		{Folder: "/a", Changes: []*daemonv1.FileChange{{Path: "c", Kind: edited}}},
+		{Folder: "/b c", Changes: []*daemonv1.FileChange{{Path: "tricky\n\x1b[31m", Kind: deleted}}},
+	}}}
+	const want = `/a
+  added    notes/plan.txt
+  moved    b.txt, from old/b.txt
+  edited   c
+/b c
+  deleted  "tricky\n\x1b[31m"
+`
+	if printed, _, err := try(t, fake, "changes"); err != nil || printed != want {
+		t.Errorf("got %q, %v, want %q", printed, err, want)
+	}
+	if printed, _, err := try(t, &fakeDaemon{sync: &fakeSync{}}, "changes"); err != nil || printed != "Nothing to upload\n" {
+		t.Errorf("without changes: got %q, %v", printed, err)
+	}
+	_, _, err := try(t, &fakeDaemon{}, "changes")
+	if err == nil || err.Error() != "The daemon is too old for this. Update it." {
+		t.Errorf("an older daemon: got %v", err)
 	}
 }
 

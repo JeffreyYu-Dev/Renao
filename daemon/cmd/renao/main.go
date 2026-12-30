@@ -28,7 +28,8 @@ const usage = `usage: renao <command>
 
   login [github|google]  sign in with your browser (github if not given)
   logout                 sign this computer out
-  status                 show who is signed in
+  status                 show who is signed in, and how the folders are
+  changes                list what has to be uploaded
 
 The daemon has to be running. RENAO_SOCKET is where it is, if not in the usual
 place.`
@@ -63,7 +64,11 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 	case "logout":
 		err = logout(ctx, client, out)
 	case "status":
-		err = showStatus(ctx, client, out)
+		if err = showStatus(ctx, client, out); err == nil {
+			err = showFolders(ctx, daemonv1.NewSyncServiceClient(conn), out)
+		}
+	case "changes":
+		err = showChanges(ctx, daemonv1.NewSyncServiceClient(conn), out)
 	case "help", "-h", "--help":
 		fmt.Fprintln(out, usage)
 	default:

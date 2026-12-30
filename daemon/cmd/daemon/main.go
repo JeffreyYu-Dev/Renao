@@ -87,7 +87,7 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
-	srv := api.NewServer(account, chosen)
+	srv := api.NewServer(account, chosen, group)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
 
