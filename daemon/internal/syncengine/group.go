@@ -1,0 +1,161 @@
+package syncengine
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"sync"
+	"time"
+)
+
+const (
+	// reportEvery is the least time between two reports to someone who watches.
+	reportEvery = 250 * time.Millisecond
+	// changesAtOnce is how many changes are read from the table at a time.
+	changesAtOnce = 500
+)
+
+// Group syncs all chosen folders. It's safe for concurrent use.
+type Group struct {
+	db    *sql.DB
+	times timing
+
+	mu      sync.Mutex
+	states  []State       // nil until the folders are known
+	changed chan struct{} // closed and replaced at every change
+}
+
+// NewGroup returns a Group that remembers files in db.
+func NewGroup(db *sql.DB) *Group {
+	return &Group{db: db, times: usual, changed: make(chan struct{})}
+}
+
+// Run syncs whichever folders came last, until the channel closes.
+func (g *Group) Run(ctx context.Context, folders <-chan []Folder) {
+	running := map[Folder]func(){} // and how to stop them
+	for list := range folders {
+		for folder, stop := range running {
+			if !slices.Contains(list, folder) {
+				stop()
+				delete(running, folder)
+			}
+		}
+		g.arrange(list)
+		for _, folder := range list {
+			if running[folder] == nil {
+				running[folder] = g.start(ctx, folder)
+			}
+		}
+	}
+	for _, stop := range running {
+		stop()
+	}
+}
+
+// start runs an engine. stop returns once it's done.
+func (g *Group) start(ctx context.Context, folder Folder) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		newEngine(g.db, folder, g.times, g.report).run(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// arrange puts the states in the order of folders, and forgets others.
+func (g *Group) arrange(folders []Folder) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	states := make([]State, len(folders))
+	for i, folder := range folders {
+		states[i] = State{Folder: folder}
+		if at := g.at(folder); at >= 0 {
+			states[i] = g.states[at]
+		}
+	}
+	g.states = states
+	g.tell()
+}
+
+func (g *Group) report(state State) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if at := g.at(state.Folder); at >= 0 {
+		g.states[at] = state
+		g.tell()
+	}
+}
+
+func (g *Group) at(folder Folder) int {
+	return slices.IndexFunc(g.states, func(s State) bool { return s.Folder == folder })
+}
+
+func (g *Group) tell() {
+	close(g.changed)
+	g.changed = make(chan struct{})
+}
+
+func (g *Group) current() ([]State, <-chan struct{}) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.states), g.changed
+}
+
+// Watch sends the state of each folder, and sends them again whenever one changes,
+// but not too often. A slow reader misses what happened in between, but always gets
+// the latest. The channel closes when ctx ends.
+func (g *Group) Watch(ctx context.Context) <-chan []State {
+	out := make(chan []State)
+	go func() {
+		defer close(out)
+		for {
+			states, changed := g.current()
+			if states != nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-changed:
+					continue
+				case out <- states:
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(reportEvery):
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-changed:
+			}
+		}
+	}()
+	return out
+}
+
+// Changes calls each with what has to be uploaded, some files of one folder at a time.
+func (g *Group) Changes(ctx context.Context, each func(folder string, files []File) error) error {
+	states, _ := g.current()
+	for _, state := range states {
+		x := index{db: g.db, folder: state.Folder.ID}
+		for after := (File{}); ; {
+			files, err := x.changed(ctx, after, changesAtOnce)
+			if err != nil {
+				return err
+			}
+			if len(files) == 0 {
+				break
+			}
+			if err := each(state.Folder.Path, files); err != nil {
+				return err
+			}
+			after = files[len(files)-1]
+		}
+	}
+	return nil
+}

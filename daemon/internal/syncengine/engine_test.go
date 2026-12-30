@@ -1,30 +1,357 @@
 package syncengine
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
-func TestNewNeedsFolder(t *testing.T) {
-	if _, err := New(filepath.Join(t.TempDir(), "missing")); err == nil {
-		t.Error("a missing folder was accepted")
-	}
+var fast = timing{
+	quiet:      200 * time.Millisecond,
+	longest:    time.Minute,
+	marker:     20 * time.Millisecond,
+	everything: time.Hour, // events have to be enough
+	unwatched:  time.Hour,
 }
 
-func TestProcess(t *testing.T) {
-	folder := t.TempDir()
-	engine, err := New(folder)
+// newFolder makes a folder with a marker, and adds it to db.
+func newFolder(t *testing.T, db *sql.DB) Folder {
+	t.Helper()
+	folder := Folder{Path: filepath.Join(t.TempDir(), "folder")}
+	if err := os.Mkdir(folder.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker, err := MakeMarker(folder.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(folder, "file")
-	if err := os.WriteFile(file, make([]byte, 3*maxChunkSize), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{file, folder, filepath.Join(folder, "deleted")} {
-		if err := engine.process(path); err != nil {
-			t.Errorf("process(%s): %v", path, err)
+	folder.Marker = marker
+	folder.ID = newIndex(t, db, folder.Path).folder
+	return folder
+}
+
+// states is what an engine reported.
+type states struct {
+	mu   sync.Mutex
+	last State
+}
+
+func (s *states) report(state State) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last = state
+}
+
+func (s *states) phase() Phase {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.last.Phase
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never happened: ", what)
 		}
 	}
+}
+
+// startEngine runs an engine until stop, and returns once it has looked at everything.
+func startEngine(t *testing.T, db *sql.DB, folder Folder) (s *states, stop func()) {
+	t.Helper()
+	s = &states{}
+	e := newEngine(db, folder, fast, s.report)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.run(ctx)
+	}()
+	stop = func() { cancel(); <-done }
+	t.Cleanup(stop)
+	eventually(t, "the first look", func() bool { return s.phase() == Watching })
+	return s, stop
+}
+
+// changes lists what changed, such as "moved b from a".
+func changes(t *testing.T, x index) map[string]bool {
+	t.Helper()
+	files, err := x.all(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]bool{}
+	for _, f := range files {
+		if f.Change == None {
+			continue
+		}
+		line := string(f.Change) + " " + f.Path
+		if f.MovedFrom != "" {
+			line += " from " + f.MovedFrom
+		}
+		all[line] = true
+	}
+	return all
+}
+
+func expectChanges(t *testing.T, x index, want ...string) {
+	t.Helper()
+	wanted := map[string]bool{}
+	for _, line := range want {
+		wanted[line] = true
+	}
+	var got map[string]bool
+	for range 1000 {
+		if got = changes(t, x); maps.Equal(got, wanted) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("got %v, want %v", got, wanted)
+}
+
+// agree makes everything count as uploaded.
+func agree(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if _, err := db.Exec(`
+		DELETE FROM files WHERE change = 'deleted';
+		UPDATE files SET change = 'none', moved_from = ''`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func remove(t *testing.T, root, name string) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// change does one of everything. It needs the files in changeNeeds.
+func change(t *testing.T, root string) (want []string) {
+	t.Helper()
+	write(t, root, "add", "new/deep/add")
+	if err := os.WriteFile(filepath.Join(root, "edit"), []byte("something longer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "script"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rename(t, root, "move", "moved")
+	rename(t, root, "old", "renamed")
+	remove(t, root, "delete")
+	return []string{"added add", "added new/deep/add", "edited edit", "edited script", "moved moved from move",
+		"moved renamed/deep/file from old/deep/file", "deleted delete"}
+}
+
+var changeNeeds = []string{"keep", "edit", "script", "move", "delete", "old/deep/file"}
+
+func TestNoticesWhileRunning(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	startEngine(t, db, folder)
+	write(t, folder.Path, changeNeeds...)
+	expectChanges(t, x, "added keep", "added edit", "added script", "added move", "added delete", "added old/deep/file")
+	agree(t, db)
+	expectChanges(t, x, change(t, folder.Path)...)
+}
+
+func TestNoticesWhileStopped(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	write(t, folder.Path, changeNeeds...)
+	_, stop := startEngine(t, db, folder)
+	expectChanges(t, x, "added keep", "added edit", "added script", "added move", "added delete", "added old/deep/file")
+	stop()
+	agree(t, db)
+	want := change(t, folder.Path)
+	startEngine(t, db, folder)
+	expectChanges(t, x, want...)
+}
+
+// Another folder takes the place of one, with other files deep inside.
+func TestFolderSwapped(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	write(t, folder.Path, "app/lib/one", "next/lib/two")
+	startEngine(t, db, folder)
+	expectChanges(t, x, "added app/lib/one", "added next/lib/two")
+	agree(t, db)
+	rename(t, folder.Path, "app", "before")
+	rename(t, folder.Path, "next", "app")
+	expectChanges(t, x, "moved before/lib/one from app/lib/one", "moved app/lib/two from next/lib/two")
+}
+
+func TestCopyIsOneChange(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	startEngine(t, db, folder)
+	f, err := os.Create(filepath.Join(folder.Path, "big"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	last := time.Now()
+	for range 40 {
+		if time.Since(last) >= fast.quiet {
+			t.Skip("this computer is too busy to keep writing")
+		}
+		if got := changes(t, x); len(got) > 0 {
+			t.Fatalf("too early: %v", got)
+		}
+		if _, err := f.Write(bytes.Repeat([]byte("x"), 1000)); err != nil {
+			t.Fatal(err)
+		}
+		last = time.Now()
+		time.Sleep(fast.quiet / 10)
+	}
+	expectChanges(t, x, "added big")
+	files, err := x.all(t.Context())
+	if err != nil || files[0].Stat.Size != 40_000 {
+		t.Errorf("got %+v, %v", files, err)
+	}
+}
+
+// A log that never rests is taken as it is after a while.
+func TestAlwaysChanging(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	times := fast
+	times.quiet, times.longest = 50*time.Millisecond, 300*time.Millisecond
+	ctx, stop := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	defer running.Wait()
+	defer stop()
+	running.Go(func() {
+		for i := 0; ctx.Err() == nil; i++ {
+			os.WriteFile(filepath.Join(folder.Path, "log"), fmt.Append(nil, i), 0o600)
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+	running.Go(func() { newEngine(db, folder, times, func(State) {}).run(ctx) })
+	expectChanges(t, index{db, folder.ID}, "added log")
+}
+
+func TestManyFiles(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	startEngine(t, db, folder)
+	const files = 20_000
+	var writing sync.WaitGroup
+	for d := range 20 {
+		writing.Go(func() {
+			dir := filepath.Join(folder.Path, fmt.Sprint(d))
+			os.Mkdir(dir, 0o700)
+			for i := range files / 20 {
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), []byte("x"), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	writing.Wait()
+	eventually(t, "all files", func() bool {
+		n, err := x.count(t.Context())
+		return err == nil && n == files
+	})
+}
+
+func TestAway(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	write(t, folder.Path, "a", "d/b")
+	s, _ := startEngine(t, db, folder)
+	expectChanges(t, x, "added a", "added d/b")
+	agree(t, db)
+
+	drive := folder.Path + " on a drive"
+	if err := os.Rename(folder.Path, drive); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "away", func() bool { return s.phase() == Away })
+	if err := os.Mkdir(folder.Path, 0o700); err != nil { // as Linux leaves one
+		t.Fatal(err)
+	}
+	time.Sleep(5 * fast.marker)
+	if s.phase() != Away || len(changes(t, x)) > 0 {
+		t.Errorf("an empty folder took its place: phase %v, changes %v", s.phase(), changes(t, x))
+	}
+	remove(t, folder.Path, "")
+	write(t, drive, "c")
+	if err := os.Rename(drive, folder.Path); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "back", func() bool { return s.phase() == Watching })
+	expectChanges(t, x, "added c")
+	write(t, folder.Path, "later")
+	expectChanges(t, x, "added c", "added later")
+}
+
+func TestAwayDuringLook(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	apply(t, x, update{save: []File{{0, "a", stat(1), None, ""}}})
+	e := newEngine(db, folder, fast, func(State) {})
+	e.looked = func() { remove(t, folder.Path, hidden) }
+	if _, err := e.look(t.Context(), nil, true); err != errAway {
+		t.Errorf("got %v, want errAway", err)
+	}
+	if got := changes(t, x); len(got) > 0 {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestState(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	write(t, folder.Path, "a", "d/b", "closed/c")
+	link := filepath.Join(folder.Path, "d", "link")
+	if err := os.Symlink("b", link); err != nil {
+		t.Fatal(err)
+	}
+	closed := filepath.Join(folder.Path, "closed")
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(closed, 0o700) })
+	want := State{Folder: folder, Phase: Watching, Changes: 2, Skipped: 1, Unreadable: 1}
+	if os.Getuid() == 0 {
+		want.Changes, want.Unreadable = 3, 0
+	}
+	s, _ := startEngine(t, db, folder)
+	is := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.last == want
+	}
+	eventually(t, fmt.Sprintf("%+v", want), is)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	want.Skipped = 0
+	eventually(t, "the link is gone", is)
+
+	if err := os.Symlink("b", link); err != nil {
+		t.Fatal(err)
+	}
+	want.Skipped = 1
+	eventually(t, "the link is back", is)
+	remove(t, folder.Path, "d")
+	want.Skipped, want.Changes = 0, want.Changes-1
+	eventually(t, "its folder is gone", is)
 }

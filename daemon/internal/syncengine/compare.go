@@ -172,3 +172,12 @@ func (l look) find(p string) (entry, presence) {
 		dir, rest = path.Join(dir, name), below
 	}
 }
+
+// settles says whether it's known how things are in dir: it was listed, or it's gone.
+func (l look) settles(dir string) bool {
+	if _, listed := l.dirs[dir]; listed || dir == "" {
+		return listed
+	}
+	_, where := l.find(dir + "/.") // no file has that name
+	return where == missing
+}

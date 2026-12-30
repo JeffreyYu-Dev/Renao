@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path"
+	"slices"
 )
 
 // index is the table with the files of one folder.
@@ -39,12 +40,11 @@ func (x index) in(ctx context.Context, dirs, deep []string) ([]File, error) {
 			return x.all(ctx)
 		}
 		// 0 comes right after /, so between them is everything that starts with dir/.
-		err := add(selectFiles+`AND (dir = ? OR dir > ? AND dir < ?)`, x.folder, dir, dir+"/", dir+"0")
-		if err != nil {
+		if err := add(selectFiles+`AND dir > ? AND dir < ?`, x.folder, dir+"/", dir+"0"); err != nil {
 			return nil, err
 		}
 	}
-	for _, dir := range dirs {
+	for _, dir := range slices.Concat(dirs, deep) {
 		if err := add(selectFiles+`AND dir = ?`, x.folder, dir); err != nil {
 			return nil, err
 		}

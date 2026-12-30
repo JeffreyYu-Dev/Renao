@@ -21,19 +21,26 @@ const hidden = ".renao"
 // systemFolders are what macOS keeps at the top of a drive.
 var systemFolders = []string{".Trashes", ".Spotlight-V100", ".fseventsd"}
 
-// lookAll lists everything in root. A file is busy if it changed less than quiet ago.
-func lookAll(ctx context.Context, root string, quiet time.Duration) (look, error) {
-	w, err := newWalk(ctx, root, quiet)
+// looker lists what's in a folder.
+type looker struct {
+	root    string
+	quiet   time.Duration    // a file is busy if it changed less than this ago
+	listing func(dir string) // is told about each folder before it's listed, unless nil
+}
+
+// all lists everything.
+func (lk looker) all(ctx context.Context) (look, error) {
+	w, err := newWalk(ctx, lk)
 	if err != nil {
 		return look{}, err
 	}
 	return w.look, w.everything("")
 }
 
-// lookAt lists the folder that each path is in. If the path is a folder itself, it
-// also lists everything in that, because all of it may be new.
-func lookAt(ctx context.Context, root string, paths []string, quiet time.Duration) (look, error) {
-	w, err := newWalk(ctx, root, quiet)
+// at lists the folder that each path is in. If the path is a folder itself, it also
+// lists everything in that, because all of it may be new.
+func (lk looker) at(ctx context.Context, paths []string) (look, error) {
+	w, err := newWalk(ctx, lk)
 	if err != nil {
 		return look{}, err
 	}
@@ -60,11 +67,10 @@ func lookAt(ctx context.Context, root string, paths []string, quiet time.Duratio
 // walk is a look that's under way.
 type walk struct {
 	look
-	ctx    context.Context
-	root   string
-	drive  bool // root is a whole drive
-	before time.Time
-	now    time.Time
+	looker
+	ctx   context.Context
+	drive bool // root is a whole drive
+	now   time.Time
 
 	// elsewhere says whether a folder is on another drive than root. Those aren't
 	// listed, because unplugging one would look like deleting what's on it.
@@ -72,27 +78,26 @@ type walk struct {
 	left      map[string]bool // folders that aren't listed for that reason
 }
 
-func newWalk(ctx context.Context, root string, quiet time.Duration) (*walk, error) {
-	root, err := realPath(root)
+func newWalk(ctx context.Context, lk looker) (*walk, error) {
+	var err error
+	if lk.root, err = realPath(lk.root); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(lk.root)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(root)
+	above, err := os.Lstat(filepath.Dir(lk.root))
 	if err != nil {
 		return nil, err
 	}
-	above, err := os.Lstat(filepath.Dir(root))
-	if err != nil {
-		return nil, err
-	}
-	now, device := time.Now(), system(info).Dev
+	device := system(info).Dev
 	return &walk{
 		look:      look{dirs: map[string]map[string]entry{}, skipped: map[string]int{}},
+		looker:    lk,
 		ctx:       ctx,
-		root:      root,
 		drive:     system(above).Dev != device,
-		before:    now.Add(-quiet),
-		now:       now,
+		now:       time.Now(),
 		elsewhere: func(info fs.FileInfo) bool { return system(info).Dev != device },
 		left:      map[string]bool{},
 	}, nil
@@ -123,6 +128,9 @@ func (w *walk) list(dir string) error {
 	}
 	if _, done := w.dirs[dir]; done || slices.Contains(w.unreadable, dir) {
 		return nil
+	}
+	if w.listing != nil {
+		w.listing(dir)
 	}
 	entries, skipped, err := w.read(dir)
 	switch {
@@ -182,7 +190,7 @@ func (w *walk) file(info fs.FileInfo) entry {
 	changed := changedAt(s)
 	return entry{
 		// A clock that was set back would make a file busy for long.
-		busy: changed.After(w.before) && !changed.After(w.now),
+		busy: changed.After(w.now.Add(-w.quiet)) && !changed.After(w.now),
 		stat: Stat{
 			Size:       info.Size(),
 			ModifiedNS: info.ModTime().UnixNano(),

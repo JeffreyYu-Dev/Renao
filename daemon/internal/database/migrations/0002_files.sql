@@ -1,5 +1,14 @@
--- What the hidden marker in the folder says. An unplugged drive has none.
-ALTER TABLE folders ADD COLUMN marker TEXT NOT NULL DEFAULT '';
+-- Ids are never used twice, so that nothing about one folder can end up at another.
+-- The marker is what the hidden one in the folder says. An unplugged drive has none.
+CREATE TABLE new_folders (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    path     TEXT NOT NULL UNIQUE,
+    position INTEGER NOT NULL,
+    marker   TEXT NOT NULL DEFAULT ''
+) STRICT;
+INSERT INTO new_folders (id, path, position) SELECT id, path, position FROM folders;
+DROP TABLE folders;
+ALTER TABLE new_folders RENAME TO folders;
 
 -- What each file looked like when the daemon last looked, and what happened to it
 -- since the server last knew it.

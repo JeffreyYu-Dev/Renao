@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"io/fs"
-	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,9 +17,11 @@ import (
 
 	"daemon/internal/api/daemonv1"
 	"daemon/internal/config"
+	"daemon/internal/database"
 	"daemon/internal/folders"
 	"daemon/internal/session"
 	"daemon/internal/socket"
+	"daemon/internal/syncengine"
 )
 
 // emptyStore is a keychain without a token.
@@ -127,67 +126,60 @@ func TestRemembersChosenFolders(t *testing.T) {
 }
 
 func TestSyncsChosenFolders(t *testing.T) {
-	var log lockedBuffer
-	before := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
-	t.Cleanup(func() { slog.SetDefault(before) })
-
-	a, b := realDir(t), realDir(t)
-	chosen := make(chan folders.Status)
-	go syncFolders(t.Context(), chosen)
-	// changed writes a file until the engine for its folder notices.
-	changed := func(folder string) bool {
-		file := filepath.Join(folder, rand.Text())
-		for range 20 {
-			if err := os.WriteFile(file, []byte(rand.Text()), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			time.Sleep(50 * time.Millisecond)
-			if strings.Contains(log.String(), "msg=changed path="+file) {
-				return true
-			}
-		}
-		return false
-	}
-
-	chosen <- folders.Status{Folders: []folders.Folder{{Path: a}}}
-	if !changed(a) {
-		t.Error("the first folder isn't syncing")
-	}
-	chosen <- folders.Status{Folders: []folders.Folder{{Path: b}}}
-	if !changed(b) {
-		t.Error("the new folder isn't syncing")
-	}
-	if changed(a) {
-		t.Error("the old folder still is")
-	}
-}
-
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
-}
-
-// realDir is t.TempDir without links, as it shows up in the log.
-func realDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
+	db, err := database.Open(t.Context(), filepath.Join(t.TempDir(), "renao.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dir
+	defer db.Close()
+	chosen, err := folders.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := syncengine.NewGroup(db)
+	var syncing sync.WaitGroup
+	defer syncing.Wait()
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	syncing.Go(func() { group.Run(ctx, roots(chosen.Watch(ctx))) })
+
+	a, b := t.TempDir(), t.TempDir()
+	inner := filepath.Join(a, "inner") // syncs as part of a
+	for _, dir := range []string{a, b, inner} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct{ set, want []string }{
+		{[]string{a, inner}, []string{a + "/file", inner + "/file"}},
+		{[]string{b}, []string{b + "/file"}},
+		{nil, nil},
+	} {
+		if err := chosen.Set(step.set); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for range 200 {
+			got = nil
+			if err := group.Changes(ctx, func(folder string, files []syncengine.File) error {
+				for _, file := range files {
+					got = append(got, filepath.Join(folder, file.Path))
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if slices.Equal(got, step.want) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !slices.Equal(got, step.want) {
+			t.Errorf("chose %q: got %q, want %q", step.set, got, step.want)
+		}
+	}
 }
 
 func TestStopsWhileWatched(t *testing.T) {

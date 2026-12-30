@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
+	"sync"
 	"syscall"
 
 	"google.golang.org/grpc"
@@ -77,7 +77,13 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if err != nil {
 		return err
 	}
-	go syncFolders(ctx, chosen.Watch(ctx))
+	group := syncengine.NewGroup(db)
+	// It has to be done before the database closes.
+	var syncing sync.WaitGroup
+	defer syncing.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	syncing.Go(func() { group.Run(ctx, roots(chosen.Watch(ctx))) })
 
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
@@ -92,38 +98,18 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	return nil
 }
 
-// syncFolders syncs whichever folders are chosen until ctx ends.
-func syncFolders(ctx context.Context, chosen <-chan folders.Status) {
-	syncing := map[string]context.CancelFunc{}
-	for status := range chosen {
-		var roots []string
-		for _, folder := range status.Roots() {
-			roots = append(roots, folder.Path)
-		}
-		for folder, stop := range syncing {
-			if !slices.Contains(roots, folder) {
-				stop()
-				delete(syncing, folder)
+// roots tells the sync engine which folders to sync, until chosen closes.
+func roots(chosen <-chan folders.Status) <-chan []syncengine.Folder {
+	out := make(chan []syncengine.Folder)
+	go func() {
+		defer close(out)
+		for status := range chosen {
+			var list []syncengine.Folder
+			for _, folder := range status.Roots() {
+				list = append(list, syncengine.Folder(folder))
 			}
+			out <- list
 		}
-		for _, folder := range roots {
-			if syncing[folder] == nil {
-				ctx, stop := context.WithCancel(ctx)
-				syncing[folder] = stop
-				go syncFolder(ctx, folder)
-			}
-		}
-	}
-}
-
-// syncFolder syncs until ctx ends. A problem with the folder is only logged, so
-// that signing in keeps working.
-func syncFolder(ctx context.Context, folder string) {
-	engine, err := syncengine.New(folder)
-	if err == nil {
-		err = engine.Run(ctx)
-	}
-	if err != nil {
-		slog.Error("not syncing", "err", err)
-	}
+	}()
+	return out
 }
