@@ -1,6 +1,10 @@
 mod blocks;
 mod browser;
 mod command;
+// The sign-in screen will use this. Until then, only its tests do.
+#[cfg(unix)]
+#[allow(dead_code)]
+mod daemon;
 mod data;
 mod devices;
 mod dialogs;
