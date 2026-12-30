@@ -52,6 +52,7 @@ func testConfig(dir string) config.Config {
 		ServerURL:   &url.URL{Scheme: "http", Host: "127.0.0.1:1"},
 		SyncFolder:  filepath.Join(dir, "missing"),
 		FoldersFile: filepath.Join(dir, "folders.json"),
+		Database:    filepath.Join(dir, "renao.db"),
 	}
 }
 

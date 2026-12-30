@@ -42,6 +42,7 @@ sign-in again.
 | `cmd/renao`              | The command line. It only uses the API                  |
 | `internal/syncengine`    | Watches one folder. `cmd/daemon` runs one for each      |
 | `internal/folders`       | Which folders sync on this computer                     |
+| `internal/database`      | Opens the SQLite database and updates its tables        |
 | `internal/session`       | Who's signed in, their name and picture, the tokens and the keychain |
 | `internal/api`           | Translates between the contract and the features        |
 | `internal/api/daemonv1`  | Made from the contract. Don't edit it                   |
@@ -64,6 +65,19 @@ Rules that keep each part easy to replace:
 - Push changes in a stream. Don't poll.
 - Give a feature its own process only if it's heavy or likely to crash, such as
   indexing files. The daemon starts it, and the app still talks only to the daemon.
+
+## The database
+
+The daemon keeps what it has to remember in SQLite, in `renao.db` beside the socket on
+a Mac and in `~/.config/renao` on Linux. Only the daemon opens it. The app asks the
+daemon.
+
+To change the tables, add the next numbered file to `internal/database/migrations`.
+It runs when the daemon starts. Never change, remove or reorder one that others may
+have run. A damaged database is renamed to `renao.db.damaged-<time>`, and the daemon
+starts with an empty one.
+
+Tokens stay in the keychain, not here.
 
 ## Add something to the API
 
@@ -89,6 +103,7 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | Daemon before the API        | 4.1 MB  |                       |
 | Daemon with someone watching | 5.4 MB  | none                  |
 | Daemon with set-up added     | 5.0 MB  | 0.01 s                |
+| Daemon with its database     | 5.6 MB  | none                  |
 
 Keep it under 15 MB. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a
 1360 × 860 window.

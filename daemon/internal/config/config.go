@@ -19,6 +19,8 @@ type Config struct {
 	SyncFolder string // RENAO_SYNC_FOLDER
 	// FoldersFile is where the chosen folders are kept.
 	FoldersFile string
+	// Database is the file where the daemon keeps what it has to remember.
+	Database string
 }
 
 // Load reads the settings.
@@ -41,7 +43,12 @@ func Load() (Config, error) {
 	if runtime.GOOS == "darwin" {
 		name = "Renao"
 	}
-	return Config{ServerURL: server, SyncFolder: folder, FoldersFile: filepath.Join(dir, name, "folders.json")}, nil
+	return Config{
+		ServerURL:   server,
+		SyncFolder:  folder,
+		FoldersFile: filepath.Join(dir, name, "folders.json"),
+		Database:    filepath.Join(dir, name, "renao.db"),
+	}, nil
 }
 
 // parseServerURL refuses plain http, which would show tokens to the network,

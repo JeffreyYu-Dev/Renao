@@ -16,6 +16,7 @@ import (
 
 	"daemon/internal/api"
 	"daemon/internal/config"
+	"daemon/internal/database"
 	"daemon/internal/folders"
 	"daemon/internal/session"
 	"daemon/internal/socket"
@@ -61,6 +62,13 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if err != nil {
 		return err
 	}
+	defer listener.Close()
+	// After the socket, so that only one daemon uses the database.
+	db, err := database.Open(ctx, cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	var first []string
 	if cfg.SyncFolder != "" {
 		first = append(first, cfg.SyncFolder)
