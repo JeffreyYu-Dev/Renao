@@ -60,7 +60,8 @@ type fakeServer struct {
 	refreshes int
 	ended     []string
 	requests  int
-	down      bool // answers everything with a 503
+	down      bool   // answers everything with a 503
+	replaced  func() // called when a refresh token is replaced, before the reply
 }
 
 func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +93,9 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.refreshes++
+		if f.replaced != nil {
+			f.replaced()
+		}
 		reply(f.valid + "+")
 	case "/auth/logout":
 		f.ended = append(f.ended, body["refresh_token"])
@@ -255,5 +259,38 @@ func TestSignOutOffline(t *testing.T) {
 	}
 	if err := client.SignOut(t.Context()); err == nil || store.token != "" {
 		t.Errorf("SignOut = %v, stored %q, want an error and no token", err, store.token)
+	}
+}
+
+// The clock that measures time spent running can stop while the computer sleeps,
+// so an access token may have expired without the Client knowing.
+func TestAccessTokenExpiredEarly(t *testing.T) {
+	client, _, store := newTestClient(t, "r")
+	if _, err := client.AccessToken(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if client.expires != client.expires.Round(0) {
+		t.Error("the expiry should go by the time of day")
+	}
+
+	client.access = "expired"
+	user, err := client.Me(t.Context())
+	if err != nil || user.Name != "Ada" || store.token != "r++" {
+		t.Errorf("Me = %+v, %v, stored %q, want a refresh", user, err, store.token)
+	}
+}
+
+// The server replaces the token even if nobody waits for the reply any more. Then
+// losing the new one would end the session.
+func TestRefreshOutlivesCaller(t *testing.T) {
+	client, fake, store := newTestClient(t, "r")
+	ctx, cancel := context.WithCancel(t.Context())
+	fake.replaced = func() {
+		cancel()
+		time.Sleep(20 * time.Millisecond) // for the client to notice
+	}
+	client.AccessToken(ctx)
+	if store.token != "r+" {
+		t.Errorf("stored %q, want the new token", store.token)
 	}
 }

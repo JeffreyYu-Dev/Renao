@@ -125,7 +125,8 @@ message Session {
     SignedIn signed_in = 3;
     Unavailable unavailable = 4;
   }
-  // Why the last sign-in didn't finish. Cleared when another one starts.
+  // Why the last sign-in didn't finish. Cleared by the next one, and by signing
+  // out.
   SignInFailure failure = 5;
 }
 

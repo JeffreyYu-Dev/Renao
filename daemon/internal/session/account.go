@@ -259,16 +259,17 @@ func (a *Account) check(ctx context.Context) {
 // learn records what the server said. If something changed since it was asked,
 // the answer may be out of date, and is dropped.
 func (a *Account) learn(asked <-chan struct{}, session Status) {
-	a.update(func() {
-		if a.changed != asked {
-			return
-		}
-		if session.State == Unavailable {
-			session.User = a.session.User
-		}
-		session.Failure = a.session.Failure
-		a.session = session
-	})
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.changed != asked {
+		return
+	}
+	if session.State == Unavailable {
+		session.User = a.session.User
+	}
+	session.Failure = a.session.Failure
+	a.session = session
+	a.wake()
 }
 
 // update makes a change and wakes up everyone who watches.
@@ -276,6 +277,11 @@ func (a *Account) update(change func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	change()
+	a.wake()
+}
+
+// wake tells everyone who watches to look again. The caller holds a.mu.
+func (a *Account) wake() {
 	close(a.changed)
 	a.changed = make(chan struct{})
 }

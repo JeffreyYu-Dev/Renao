@@ -51,7 +51,7 @@ func Path() (string, error)                    // RENAO_SOCKET, or the default
 func Listen(path string) (net.Listener, error) // folder 0700 if new, socket 0600
 ```
 
-- [ ] **Write the tests**
+- [x] **Write the tests**
   - `TestPath`: `RENAO_SOCKET=/tmp/x.sock` gives that. Without it, macOS gives
     `$HOME/Library/Application Support/Renao/daemon.sock`. Linux gives
     `$XDG_RUNTIME_DIR/renao/daemon.sock`, or `$HOME/.config/renao/daemon.sock`
@@ -64,11 +64,11 @@ func Listen(path string) (net.Listener, error) // folder 0700 if new, socket 060
     accepts connections.
   - `TestListenKeepsOtherFiles`: an ordinary file at the path gives an error, and
     its contents are unchanged.
-- [ ] **Run them, and see them fail:** `cd daemon && go test -race ./internal/socket`
-- [ ] **Implement it.** Don't change the permissions of a folder that already
+- [x] **Run them, and see them fail:** `cd daemon && go test -race ./internal/socket`
+- [x] **Implement it.** Don't change the permissions of a folder that already
   exists, since `RENAO_SOCKET` may point into `/tmp`. If the path is too long, say so.
-- [ ] **Run them again:** `ok daemon/internal/socket`
-- [ ] **Commit:** `Add the daemon's local socket`
+- [x] **Run them again:** `ok daemon/internal/socket`
+- [x] **Commit:** `Add the daemon's local socket`
 
 ### Task 2: Who's signed in
 
@@ -103,7 +103,7 @@ func (a *Account) AccessToken(ctx context.Context) (string, error)
 func (a *Account) Close() // ends any sign-in and every Watch
 ```
 
-- [ ] **Write the tests**
+- [x] **Write the tests**
   - `TestAccountSignIn`: a watcher sees `SignedOut`, `SigningIn`, then `SignedIn`
     with `ada@example.com`. Cancel the context given to `StartSignIn` as soon as it
     returns, before the browser answers.
@@ -128,15 +128,15 @@ func (a *Account) Close() // ends any sign-in and every Watch
     watcher gets `SignedOut`.
   - `TestAccountSlowWatcher`: a watcher that doesn't read holds nobody up, and then
     reads the newest status.
-- [ ] **Run them, and see them fail:** `go test -race ./internal/session`
-- [ ] **Implement it.** Three things the tests can't fully pin down:
+- [x] **Run them, and see them fail:** `go test -race ./internal/session`
+- [x] **Implement it.** Three things the tests can't fully pin down:
   - A sign-in runs in its own goroutine, on a context that belongs to the `Account`.
     `SignIn`'s `open` callback hands the address back to `StartSignIn`.
   - `StartSignIn` and `SignOut` cancel a running sign-in and wait for it to end
     before going on.
   - A check with the server only counts if nothing changed the status meanwhile.
-- [ ] **Run them again,** with the old ones: `ok daemon/internal/session`
-- [ ] **Commit:** `Keep track of who's signed in`
+- [x] **Run them again,** with the old ones: `ok daemon/internal/session`
+- [x] **Commit:** `Keep track of who's signed in`
 
 ### Task 3: The contract and the API
 
@@ -160,12 +160,12 @@ type Session interface {
 func NewServer(s Session) *grpc.Server
 ```
 
-- [ ] **Write the contract.** Copy it from the design, and add
+- [x] **Write the contract.** Copy it from the design, and add
   `option go_package = "daemon/internal/api/daemonv1";`. `generate.sh` works from any
   folder, stops on errors, and calls `protoc` with `module=daemon` for both Go plugins.
-- [ ] **Generate:** `./api/generate.sh && cd daemon && go build ./...`. Running it
+- [x] **Generate:** `./api/generate.sh && cd daemon && go build ./...`. Running it
   twice changes nothing.
-- [ ] **Write the tests,** with a fake `Session` and real gRPC over a socket
+- [x] **Write the tests,** with a fake `Session` and real gRPC over a socket
   - `TestStartSignIn`: GitHub and Google reach the fake as `github` and `google`, and
     its address comes back. An unspecified or unknown provider is `InvalidArgument`
     and never reaches it.
@@ -176,11 +176,11 @@ func NewServer(s Session) *grpc.Server
     without those words.
   - `TestPanic`: a panic in a call, and one in a stream, arrive as `Internal`. The
     next call works.
-- [ ] **Run them, and see them fail:** `go test -race ./internal/api`
-- [ ] **Implement it.** `api.go` has `NewServer` and the panic and error handling
+- [x] **Run them, and see them fail:** `go test -race ./internal/api`
+- [x] **Implement it.** `api.go` has `NewServer` and the panic and error handling
   that every service shares. `session.go` has only the session calls.
-- [ ] **Run them again:** `ok daemon/internal/api`
-- [ ] **Commit:** `Add the daemon's gRPC API for sign-in`
+- [x] **Run them again:** `ok daemon/internal/api`
+- [x] **Commit:** `Add the daemon's gRPC API for sign-in`
 
 ### Task 4: The two programs
 
@@ -192,7 +192,7 @@ func NewServer(s Session) *grpc.Server
 **Produces:** `daemon`, which takes no commands, and
 `renao login [github|google]`, `renao logout` and `renao status`.
 
-- [ ] **Write the tests**
+- [x] **Write the tests**
   - Daemon, through `run(ctx, cfg config.Config, store session.Store, socketPath string) error`:
     - `TestMissingFolder`: with a sync folder that doesn't exist, `WatchSession`
       still answers.
@@ -206,16 +206,16 @@ func NewServer(s Session) *grpc.Server
       `Signed in as Ada (ada@example.com)`. A cancelled sign-in is an error that says so.
     - `TestStatus`: prints that same line, or `Not signed in`, or that it can't check.
     - `TestNotRunning`: the error is `the daemon isn't running. Start it with: daemon`.
-- [ ] **Run them, and see them fail:** `go test -race ./cmd/...`
-- [ ] **Implement them**
+- [x] **Run them, and see them fail:** `go test -race ./cmd/...`
+- [x] **Implement them**
   - `daemon` listens first, so a second one stops at once. It runs the engine in a
     goroutine and logs its error. It stops with `Stop`, because `GracefulStop` waits
     for watchers. `daemon login` gives an error that names `renao login`.
   - `openBrowser` moves to `cmd/renao`, and still prints the address too.
   - `renao` connects with a dialer (`grpc.WithContextDialer`), because the macOS path
     has a space in it.
-- [ ] **Run everything:** `go vet ./... && go test -race ./...`
-- [ ] **Commit:** `Run the API in the daemon, and add the renao command`
+- [x] **Run everything:** `go vet ./... && go test -race ./...`
+- [x] **Commit:** `Run the API in the daemon, and add the renao command`
 
 ### Task 5: The app's side
 
@@ -244,12 +244,12 @@ impl Daemon {
 }
 ```
 
-- [ ] **Set up the build.** Dependencies: `tonic` without default features, plus
+- [x] **Set up the build.** Dependencies: `tonic` without default features, plus
   `codegen` and `channel`; `tonic-prost`, `prost`, `tokio`, `hyper-util` and `tower`,
   with only the features used. `tonic-prost-build` is a build dependency. `build.rs`
   does nothing off Unix, and puts `#[cfg(test)]` on the generated server, which only
   the tests use. Check: `cargo build --locked` has no new warnings.
-- [ ] **Write the tests** in `daemon.rs`, with a fake server in a short `/tmp` folder
+- [x] **Write the tests** in `daemon.rs`, with a fake server in a short `/tmp` folder
   - `socket_path_matches_the_daemon`: the same cases as `TestPath` in Task 1.
   - `reads_every_state`: each state and failure becomes its Rust value.
   - `signs_in_and_out`: the address and the result come back.
@@ -257,32 +257,33 @@ impl Daemon {
     stopping it gives `NotRunning`, and starting it again gives `SignedIn`.
   - `stops_when_nobody_watches`: dropping the receiver ends the stream on the server.
   - `works_outside_tokio`: the calls finish on GPUI's executor, or any that isn't tokio's.
-- [ ] **Run them, and see them fail:** `cd client && cargo test daemon::`
-- [ ] **Implement it.** One thread with a `current_thread` runtime, started by the
+- [x] **Run them, and see them fail:** `cd client && cargo test daemon::`
+- [x] **Implement it.** One thread with a `current_thread` runtime, started by the
   first call. Results come back over `tokio::sync` channels, which work with any
   executor. The first retry wait is a field, 1 second by default, doubling to 30.
   Put `#[allow(dead_code)]` on the `mod` line, with a comment that the sign-in screen
   will use it.
-- [ ] **Run everything:** `cargo test`. All the interface tests still pass.
-- [ ] **Commit:** `Let the app talk to the daemon`
+- [x] **Run everything:** `cargo test`. All the interface tests still pass.
+- [x] **Commit:** `Let the app talk to the daemon`
 
 ### Task 6: Measure, document, and try it for real
 
 **Files:** create `daemon/README.md`. Change `CLAUDE.md`.
 
-- [ ] **Measure** a release build (`go build -ldflags="-s -w"`) on an empty folder,
+- [x] **Measure** a release build (`go build -ldflags="-s -w"`) on an empty folder,
   with a `WatchSession` open: `footprint <pid>`, and `ps -o time=` a minute apart.
   Expected: under 15 MB, and the same CPU time. If not, stop and report it.
-- [ ] **Measure the app** as in the design. Expected: still about 93 MB, with 55 MB
+- [x] **Measure the app** as in the design. Expected: still about 93 MB, with 55 MB
   of it `IOSurface`.
-- [ ] **Write `daemon/README.md`:** running both programs, the settings with
+- [x] **Write `daemon/README.md`:** running both programs, the settings with
   `RENAO_SOCKET`, the parts and their rules, "Add something to the API" with the five
   steps from the design, the numbers, and how to measure them again.
-- [ ] **Add to `CLAUDE.md`,** after the introduction: a short "The app and the daemon"
+- [x] **Add to `CLAUDE.md`,** after the introduction: a short "The app and the daemon"
   section. All contact goes through `api/`, file watching is the daemon's core,
   everything else is a feature beside it, and `daemon/README.md` has the steps. Add
   `daemon.rs` to the table of UI code, and `protoc` to "Checking it".
 - [ ] **Try it for real** with the local server and keychain: `renao status`,
   `login`, `status`, `logout`. Then stop the server and run `status`. The person has to
-  finish the sign-in in their own browser.
-- [ ] **Commit:** `Document the daemon and its API`
+  finish the sign-in in their own browser. Done so far: `status`, and `login` as far as
+  GitHub's page, then cancelled.
+- [x] **Commit:** `Document the daemon and its API`

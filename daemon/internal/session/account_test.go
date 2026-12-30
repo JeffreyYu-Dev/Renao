@@ -231,17 +231,10 @@ func TestAccountUnavailable(t *testing.T) {
 
 			// Someone who was known before is still known.
 			set(fake, store, true)
-			account.client.forget()
+			account.client.forget(account.client.access)
 			expect(t, account.Watch(t.Context()), Status{State: Unavailable, User: ada})
 		})
 	}
-}
-
-// forget drops the access token, so the next one comes from the store.
-func (c *Client) forget() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.access = ""
 }
 
 func TestAccountUnreachable(t *testing.T) {
@@ -283,7 +276,7 @@ func TestAccountEndedElsewhere(t *testing.T) {
 	fake.mu.Lock()
 	fake.valid = "someone else"
 	fake.mu.Unlock()
-	account.client.forget()
+	account.client.forget(account.client.access)
 	if _, err := account.AccessToken(t.Context()); !errors.Is(err, ErrSignedOut) {
 		t.Errorf("AccessToken: got %v, want ErrSignedOut", err)
 	}
@@ -322,5 +315,18 @@ func TestAccountClose(t *testing.T) {
 		case <-deadline:
 			t.Fatal("Close didn't end Watch")
 		}
+	}
+}
+
+// An answer that comes too late is dropped, but the one after it still counts.
+func TestAccountLateAnswer(t *testing.T) {
+	account, _, _ := newTestAccount(t, "")
+	_, early := account.status()
+	account.update(func() {})
+	_, now := account.status()
+	account.learn(early, Status{State: SignedOut})
+	account.learn(now, Status{State: SignedIn, User: ada})
+	if got, _ := account.status(); got != (Status{State: SignedIn, User: ada}) {
+		t.Errorf("got %+v, want the newer answer", got)
 	}
 }

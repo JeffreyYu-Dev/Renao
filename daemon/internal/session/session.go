@@ -114,10 +114,28 @@ func (c *Client) Me(ctx context.Context) (User, error) {
 		return User{}, err
 	}
 	var user User
-	if err := c.call(ctx, http.MethodGet, "/me", token, nil, &user); err != nil {
+	err = c.call(ctx, http.MethodGet, "/me", token, nil, &user)
+	if errors.Is(err, ErrSignedOut) {
+		// Maybe only the access token has ended. A new one settles it.
+		c.forget(token)
+		if token, err = c.AccessToken(ctx); err != nil {
+			return User{}, err
+		}
+		err = c.call(ctx, http.MethodGet, "/me", token, nil, &user)
+	}
+	if err != nil {
 		return User{}, fmt.Errorf("get user: %w", err)
 	}
 	return user, nil
+}
+
+// forget makes the next AccessToken get a new one, if access is still in use.
+func (c *Client) forget(access string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.access == access {
+		c.access = ""
+	}
 }
 
 // SignOut ends the session, here and on the server. If the server can't be
@@ -140,7 +158,10 @@ func (c *Client) SignOut(ctx context.Context) error {
 	return nil
 }
 
+// refresh swaps the refresh token for new tokens. It goes on if ctx ends, because
+// the old token stops working even if nobody gets the new one.
 func (c *Client) refresh(ctx context.Context, token string) (tokens, error) {
+	ctx = context.WithoutCancel(ctx)
 	var t tokens
 	if err := c.call(ctx, http.MethodPost, "/auth/refresh", "", map[string]string{"refresh_token": token}, &t); err != nil {
 		return tokens{}, fmt.Errorf("refresh session: %w", err)
@@ -173,7 +194,8 @@ func (c *Client) keep(t tokens) error {
 		return fmt.Errorf("save session: %w", err)
 	}
 	c.access = t.Access
-	c.expires = time.Now().Add(time.Duration(t.ExpiresIn) * time.Second)
+	// Round drops the running time, which can stop while the computer sleeps.
+	c.expires = time.Now().Round(0).Add(time.Duration(t.ExpiresIn) * time.Second)
 	return nil
 }
 
