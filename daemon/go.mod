@@ -3,7 +3,6 @@ module daemon
 go 1.27.4
 
 require (
-	github.com/rjeczalik/notify v0.9.3
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0

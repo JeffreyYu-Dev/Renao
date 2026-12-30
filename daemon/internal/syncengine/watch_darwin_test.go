@@ -1,24 +1,105 @@
 package syncengine
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
-
-	"github.com/rjeczalik/notify"
+	"time"
 )
 
-func TestLost(t *testing.T) {
-	for _, event := range lostEvents {
-		if !lost(event) {
-			t.Errorf("%v doesn't count as lost", event)
+func TestNote(t *testing.T) {
+	for _, test := range []struct {
+		name, path string
+		flags      uint32
+		want       []string // a file is seen by its folder here
+	}{
+		{"a file", "/r/d/a", itemIsFile | itemCreated, []string{"d/"}},
+		{"a file is touched", "/r/d/a", itemIsFile | itemInodeMetaMod, []string{"d/"}},
+		{"a folder", "/r/d", itemIsDir | itemRenamed, []string{"d"}},
+		{"a folder took a file's place", "/r/d", itemIsDir | itemIsFile | itemCreated, []string{"d"}},
+		{"nobody knows what it is", "/r/d", itemRemoved, []string{"d"}},
+		{"only a file's tags", "/r/d/a", itemIsFile | itemXattrMod, nil},
+		{"only a folder's times", "/r/d", itemIsDir | itemInodeMetaMod, nil},
+		{"ours", "/r/d/" + hidden + "/x", itemIsFile | itemCreated, nil},
+	} {
+		q := newTestQueue()
+		q.folders = true
+		note(q, "/r", test.path, test.flags, at(0))
+		if test.want == nil {
+			if _, ok := q.next(); ok {
+				t.Errorf("%s: it's looked at", test.name)
+			}
+			continue
+		}
+		t.Run(test.name, func(t *testing.T) { expectTake(t, q, at(2), test.want...) })
+	}
+	for name, flags := range map[string]uint32{"must scan": mustScanSubDirs, "user": userDropped, "kernel": kernelDropped, "outside": itemCreated} {
+		q := newTestQueue()
+		path := "/r/a"
+		if name == "outside" {
+			path = "/elsewhere"
+		}
+		note(q, "/r", path, flags, at(0))
+		if _, all := q.take(at(2)); !all {
+			t.Errorf("%s: events may be lost, and not everything is looked at", name)
 		}
 	}
-	for _, event := range []notify.Event{notify.Create, notify.Remove, notify.Write, notify.Rename} {
-		if lost(event) {
-			t.Errorf("%v counts as lost", event)
+}
+
+// Whoever watches for months mustn't remember every file that ever came by.
+func TestWatcherForgets(t *testing.T) {
+	root := t.TempDir()
+	q := newQueue(time.Millisecond, time.Minute)
+	w, err := newWatcher(root, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	// come makes files and waits until the watcher has told about them.
+	come := func(name string, files int) uint64 {
+		for i := range files {
+			write(t, root, fmt.Sprint(name, strings.Repeat("-", 200), i))
 		}
+		last := fmt.Sprint(name, " is the last")
+		write(t, root, last)
+		eventually(t, last, func() bool {
+			paths, all := q.take(time.Now())
+			q.finish(nil, time.Now())
+			return all || slices.Contains(paths, last) || slices.Contains(paths, "/")
+		})
+		time.Sleep(200 * time.Millisecond)
+		q.take(time.Now())
+		q.finish(nil, time.Now())
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := come("first", 100)
+	if after := come("many", 10_000); after > before+500_000 {
+		t.Errorf("%d KB more after 10,000 files", (after-before)/1000)
+	}
+}
+
+// Closing while events come mustn't crash.
+func TestCloseWhileBusy(t *testing.T) {
+	root := t.TempDir()
+	for i := range 20 {
+		w, err := newWatcher(root, newTestQueue())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j := range 50 {
+			write(t, root, fmt.Sprint(i, "-", j))
+		}
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		w.close()
 	}
 }
 

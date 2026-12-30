@@ -1,28 +1,23 @@
 package syncengine
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/rjeczalik/notify"
 )
 
-// eventBuffer is how many events can wait. The library drops those that don't fit.
-const eventBuffer = 1024
-
-// lostEvents say that others were lost. The library keeps them to itself unless it's
-// asked for them.
-var lostEvents = []notify.Event{
-	notify.FSEventsMustScanSubDirs, notify.FSEventsUserDropped, notify.FSEventsKernelDropped,
-}
+const (
+	// lostEvents say that others were lost.
+	lostEvents = mustScanSubDirs | userDropped | kernelDropped
+	// fileChanged and folderChanged say that there's something to look at.
+	fileChanged   = folderChanged | itemModified | itemInodeMetaMod
+	folderChanged = itemCreated | itemRemoved | itemRenamed | itemChangeOwner
+)
 
 // watcher tells a queue about whatever changes in a folder.
 type watcher struct {
 	*rootWatcher
-	events chan notify.EventInfo
-	done   chan struct{}
+	events *eventStream
 }
 
 func newWatcher(root string, q *queue) (*watcher, error) {
@@ -35,42 +30,33 @@ func newWatcher(root string, q *queue) (*watcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &watcher{rootWatcher: folder, events: make(chan notify.EventInfo, eventBuffer), done: make(chan struct{})}
-	kinds := append([]notify.Event{notify.All, notify.FSEventsChangeOwner}, lostEvents...)
-	if err := notify.Watch(filepath.Join(root, "..."), w.events, kinds...); err != nil {
+	events, err := newEventStream(root, func(path string, flags uint32) { note(q, root, path, flags, time.Now()) })
+	if err != nil {
 		folder.close()
 		return nil, err
 	}
-	go w.run(root, q)
-	return w, nil
-}
-
-// run does nothing but fill the queue, so that the buffer rarely fills up.
-func (w *watcher) run(root string, q *queue) {
-	for {
-		select {
-		case <-w.done:
-			return
-		case event := <-w.events:
-			full := len(w.events) >= eventBuffer-1
-			p, inside := within(root, event.Path())
-			switch {
-			case full || !inside || lost(event.Event()):
-				q.addAll(time.Now())
-			case slices.Contains(strings.Split(p, "/"), hidden):
-			case isFile(event):
-				q.addFile(p, time.Now())
-			default:
-				q.add(p, time.Now())
-			}
-		}
-	}
+	return &watcher{folder, events}, nil
 }
 
 func (w *watcher) close() {
-	notify.Stop(w.events)
-	close(w.done)
+	w.events.close()
 	w.rootWatcher.close()
+}
+
+// note puts what an event says in the queue.
+func note(q *queue, root, path string, flags uint32, now time.Time) {
+	p, inside := within(root, path)
+	// macOS joins events, so one can be about a file and the folder that took its place.
+	file := flags&itemIsFile != 0 && flags&itemIsDir == 0
+	switch {
+	case flags&lostEvents != 0 || !inside:
+		q.addAll(now)
+	case slices.Contains(strings.Split(p, "/"), hidden):
+	case file && flags&fileChanged != 0:
+		q.addFile(p, now)
+	case !file && flags&folderChanged != 0:
+		q.add(p, now)
+	}
 }
 
 // add does nothing, because macOS watches everything in a folder at once.
@@ -78,12 +64,3 @@ func (w *watcher) add(string) {}
 
 // complete says whether all of the folder is being watched.
 func (w *watcher) complete() bool { return true }
-
-func lost(event notify.Event) bool { return slices.Contains(lostEvents, event) }
-
-// isFile says whether an event is certainly about a file. macOS joins events, so one can
-// be about a file and the folder that took its place.
-func isFile(event notify.EventInfo) bool {
-	e, ok := event.Sys().(*notify.FSEvent)
-	return ok && e.Flags&uint32(notify.FSEventsIsFile) != 0 && e.Flags&uint32(notify.FSEventsIsDir) == 0
-}

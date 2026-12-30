@@ -220,6 +220,22 @@ func TestFolderSwappedInACrowd(t *testing.T) {
 	expectChanges(t, x, want...)
 }
 
+// Only the time says that a file changed, such as after unpacking an older one.
+func TestTouched(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	write(t, folder.Path, "a")
+	startEngine(t, db, folder)
+	expectChanges(t, x, "added a")
+	agree(t, db)
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(folder.Path, "a"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	expectChanges(t, x, "edited a")
+}
+
 func TestCopyIsOneChange(t *testing.T) {
 	db := newDatabase(t)
 	folder := newFolder(t, db)
