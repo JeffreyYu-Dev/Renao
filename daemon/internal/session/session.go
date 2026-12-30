@@ -24,6 +24,10 @@ const (
 // ErrSignedOut means this computer isn't signed in, or its session was ended.
 var ErrSignedOut = errors.New("not signed in")
 
+// ErrServerNotTold means this computer is signed out, but the server still has
+// the session.
+var ErrServerNotTold = errors.New("signed out here, but the server still has the session")
+
 // Store keeps the refresh token between runs. Load returns ErrSignedOut if there
 // is no token.
 type Store interface {
@@ -44,6 +48,8 @@ type Client struct {
 	server *url.URL
 	store  Store
 	http   *http.Client
+	// loginTimeout is how long SignIn waits for the browser.
+	loginTimeout time.Duration
 
 	mu      sync.Mutex
 	access  string
@@ -52,7 +58,12 @@ type Client struct {
 
 // New returns a Client for the server at the given URL.
 func New(server *url.URL, store Store) *Client {
-	return &Client{server: server, store: store, http: &http.Client{Timeout: requestTimeout}}
+	return &Client{
+		server:       server,
+		store:        store,
+		http:         &http.Client{Timeout: requestTimeout},
+		loginTimeout: 5 * time.Minute,
+	}
 }
 
 type tokens struct {
@@ -110,7 +121,7 @@ func (c *Client) Me(ctx context.Context) (User, error) {
 }
 
 // SignOut ends the session, here and on the server. If the server can't be
-// reached it still forgets the session here, and returns an error.
+// reached it still forgets the session here, and returns ErrServerNotTold.
 func (c *Client) SignOut(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -124,7 +135,7 @@ func (c *Client) SignOut(ctx context.Context) error {
 		return fmt.Errorf("forget session: %w", err)
 	}
 	if serverErr != nil {
-		return fmt.Errorf("signed out here, but the server still has the session: %w", serverErr)
+		return fmt.Errorf("%w: %w", ErrServerNotTold, serverErr)
 	}
 	return nil
 }

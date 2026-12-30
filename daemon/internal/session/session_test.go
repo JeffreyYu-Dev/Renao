@@ -17,14 +17,18 @@ import (
 )
 
 type memoryStore struct {
-	mu    sync.Mutex
-	token string
-	fail  error
+	mu      sync.Mutex
+	token   string
+	fail    error
+	loadErr error
 }
 
 func (s *memoryStore) Load() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return "", s.loadErr
+	}
 	if s.token == "" {
 		return "", ErrSignedOut
 	}
@@ -55,11 +59,18 @@ type fakeServer struct {
 	valid     string // the refresh token that works
 	refreshes int
 	ended     []string
+	requests  int
+	down      bool // answers everything with a 503
 }
 
 func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.requests++
+	if f.down {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	var body map[string]string
 	if r.Method == http.MethodPost {
 		json.NewDecoder(r.Body).Decode(&body)

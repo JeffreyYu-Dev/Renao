@@ -15,13 +15,18 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const loginTimeout = 5 * time.Minute
+// Why SignIn didn't finish, when it's up to the person.
+var (
+	ErrCancelled        = errors.New("sign-in was cancelled")
+	ErrEmailNotVerified = errors.New("verify your email first")
+	ErrTimedOut         = errors.New("sign-in took too long")
+)
 
 // SignIn signs this computer in through the browser. open shows the person a
 // URL. The server sends the browser back to a port that only this computer can
 // reach, with a code that only this Client can use.
 func (c *Client) SignIn(ctx context.Context, provider string, open func(url string) error) error {
-	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.loginTimeout)
 	defer cancel()
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -53,15 +58,18 @@ func (c *Client) SignIn(ctx context.Context, provider string, open func(url stri
 	var answer url.Values
 	select {
 	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return ErrTimedOut
+		}
 		return fmt.Errorf("wait for browser: %w", ctx.Err())
 	case answer = <-answers:
 	}
 	switch reason := answer.Get("error"); reason {
 	case "":
 	case "access_denied":
-		return errors.New("sign-in was cancelled")
+		return ErrCancelled
 	case "unverified_email":
-		return fmt.Errorf("verify your email with %s first", provider)
+		return fmt.Errorf("%s: %w", provider, ErrEmailNotVerified)
 	default:
 		return fmt.Errorf("sign-in failed: %q", reason)
 	}
