@@ -201,3 +201,38 @@ func TestFolderGone(t *testing.T) {
 	files, err := x.all(t.Context())
 	expectFiles(t, files, err)
 }
+
+// Looking files up by id mustn't read the whole table, because it happens for each batch.
+func TestLookingUpIsQuick(t *testing.T) {
+	db := newDatabase(t)
+	for name, test := range map[string]struct {
+		query string
+		args  []any
+		want  []string // how each table is searched
+	}{
+		"by id": {selectByID, []any{1, "[1]"}, []string{"SEARCH files USING INTEGER PRIMARY KEY (rowid=?)"}},
+		"twins": {selectTwins, []any{"[1]", 1}, []string{"SEARCH f USING INTEGER PRIMARY KEY (rowid=?)",
+			"SEARCH twin USING INDEX files_added (folder_id=? AND inode=?)"}},
+	} {
+		rows, err := db.Query("EXPLAIN QUERY PLAN "+test.query, test.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var step string
+			if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, step)
+		}
+		rows.Close()
+		for _, want := range test.want {
+			if !slices.Contains(plan, want) {
+				t.Errorf("%s: got %q, want %q", name, plan, want)
+			}
+		}
+	}
+}

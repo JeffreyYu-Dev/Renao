@@ -3,6 +3,7 @@ package syncengine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path"
 	"strings"
@@ -14,33 +15,63 @@ type index struct {
 	folder int64
 }
 
-const selectFiles = `
-	SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from
-	FROM files WHERE folder_id = ? `
+const (
+	selectFiles = `
+		SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from
+		FROM files WHERE folder_id = ? `
+
+	// The + keeps SQLite from going through all files of the folder.
+	selectByID = `
+		SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from
+		FROM files WHERE +folder_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY id`
+
+	// Cross joins, so that it starts with the ids and not with all added files.
+	selectTwins = `
+		SELECT f.id, twin.id, twin.dir, twin.name
+		FROM json_each(?) AS ids CROSS JOIN files AS f ON f.id = ids.value CROSS JOIN files AS twin
+			ON twin.change = 'added' AND twin.folder_id = f.folder_id AND twin.inode = f.inode AND twin.id <> f.id
+			AND twin.size = f.size AND twin.modified_ns = f.modified_ns AND twin.executable = f.executable
+		WHERE f.folder_id = ? ORDER BY twin.id`
+)
 
 // in returns the files directly in dir.
 func (x index) in(ctx context.Context, dir string) ([]File, error) {
 	return x.query(ctx, selectFiles+`AND dir = ?`, x.folder, dir)
 }
 
-// file returns the one with this id.
-func (x index) file(ctx context.Context, id int64) (File, error) {
-	files, err := x.query(ctx, selectFiles+`AND id = ?`, x.folder, id)
-	if err == nil && len(files) == 0 {
-		err = sql.ErrNoRows
-	}
-	if err != nil {
-		return File{}, err
-	}
-	return files[0], nil
+// files returns those with these ids.
+func (x index) files(ctx context.Context, ids []int64) ([]File, error) {
+	return x.query(ctx, selectByID, x.folder, list(ids))
 }
 
-// added returns the added files that look like this. That's the same file under
-// another name.
-func (x index) added(ctx context.Context, stat Stat) ([]File, error) {
-	return x.query(ctx, selectFiles+`AND change = 'added'
-		AND inode = ? AND size = ? AND modified_ns = ? AND executable = ? ORDER BY id`,
-		x.folder, stat.Inode, stat.Size, stat.ModifiedNS, stat.Executable)
+// twins returns, for each of these ids, the added files that look the same. That's the
+// same file under another name.
+func (x index) twins(ctx context.Context, ids []int64) (map[int64][]File, error) {
+	rows, err := x.db.QueryContext(ctx, selectTwins, list(ids), x.folder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	twins := map[int64][]File{}
+	for rows.Next() {
+		var (
+			id        int64
+			twin      File
+			dir, name string
+		)
+		if err := rows.Scan(&id, &twin.ID, &dir, &name); err != nil {
+			return nil, err
+		}
+		twin.Path = path.Join(dir, name)
+		twins[id] = append(twins[id], twin)
+	}
+	return twins, rows.Err()
+}
+
+// list returns ids as json_each reads them.
+func list(ids []int64) string {
+	text, _ := json.Marshal(ids) // numbers always work
+	return string(text)
 }
 
 // folders returns the names of the folders in dir that have files, some of them twice.

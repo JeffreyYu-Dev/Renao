@@ -29,8 +29,7 @@ type comparison struct {
 	again []string       // paths to look at again once they're quiet
 	busy  map[int64]bool // the inodes of new files that are busy
 
-	waiting update         // what's still to be saved
-	taken   map[int64]bool // the files in waiting.remove
+	waiting update // what's still to be saved
 }
 
 // add compares one folder. A folder that never comes says nothing about its files.
@@ -85,49 +84,47 @@ func (c *comparison) finish(ctx context.Context) error {
 	}
 	slices.Sort(c.gone)
 	c.gone = slices.Compact(c.gone)
-	c.taken = map[int64]bool{}
-	for _, id := range c.gone {
-		if err := c.leave(ctx, id); err != nil {
+	for ids := range slices.Chunk(c.gone, c.batch) {
+		files, err := c.index.files(ctx, ids)
+		if err != nil {
 			return err
 		}
-		if len(c.waiting.save)+len(c.waiting.remove) >= c.batch {
-			if err := c.save(ctx); err != nil {
-				return err
-			}
+		twins, err := c.index.twins(ctx, ids)
+		if err != nil {
+			return err
+		}
+		taken := map[int64]bool{}
+		for _, f := range files {
+			c.leave(f, twins[f.ID], taken)
+		}
+		if err := c.save(ctx); err != nil {
+			return err
 		}
 	}
-	return c.save(ctx)
+	return nil
 }
 
-// leave works out where a missing file went.
-func (c *comparison) leave(ctx context.Context, id int64) error {
-	f, err := c.index.file(ctx, id)
-	if err != nil {
-		return err
-	}
+// leave works out where a missing file went. It moved to one of its twins, unless
+// that's missing too or taken by another.
+func (c *comparison) leave(f File, twins []File, taken map[int64]bool) {
 	if c.busy[f.Stat.Inode] { // a rename also makes a file busy
 		c.again = append(c.again, f.Path)
-		return nil
+		return
 	}
-	added, err := c.index.added(ctx, f.Stat)
-	if err != nil {
-		return err
-	}
-	for _, a := range added {
-		if _, gone := slices.BinarySearch(c.gone, a.ID); !gone && !c.taken[a.ID] {
-			c.taken[a.ID] = true
-			c.waiting.remove = append(c.waiting.remove, a.ID)
-			c.waiting.save = append(c.waiting.save, move(f, a.Path))
-			return nil
+	for _, twin := range twins {
+		if _, gone := slices.BinarySearch(c.gone, twin.ID); !gone && !taken[twin.ID] {
+			taken[twin.ID] = true
+			c.waiting.remove = append(c.waiting.remove, twin.ID)
+			c.waiting.save = append(c.waiting.save, move(f, twin.Path))
+			return
 		}
 	}
 	if f.Change == Added {
 		c.waiting.remove = append(c.waiting.remove, f.ID)
-		return nil
+		return
 	}
 	f.Change = Deleted
 	c.waiting.save = append(c.waiting.save, f)
-	return nil
 }
 
 // save saves what waits.
@@ -142,6 +139,5 @@ func (c *comparison) save(ctx context.Context) error {
 		return err
 	}
 	c.waiting = update{}
-	clear(c.taken)
 	return nil
 }
