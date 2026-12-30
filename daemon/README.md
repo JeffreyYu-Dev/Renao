@@ -1,6 +1,6 @@
 # Daemon
 
-Watches and syncs a folder in the background. That's its core. Everything else,
+Watches and syncs folders in the background. That's its core. Everything else,
 such as signing in, is a feature beside it. The app and the `renao` command
 control it over a local socket, like Docker's app and command control its engine.
 
@@ -16,8 +16,12 @@ Signing in needs the server. See `../server/README.md`.
 | Setting             | What it is        | If not set                 |
 | ------------------- | ----------------- | -------------------------- |
 | `RENAO_SERVER_URL`  | The server        | `http://localhost:8080`    |
-| `RENAO_SYNC_FOLDER` | The folder        | `~/Documents/sync-folder`  |
+| `RENAO_SYNC_FOLDER` | A folder to sync until some are chosen in the app | Nothing |
 | `RENAO_SOCKET`      | The local socket  | See `internal/socket`      |
+
+The chosen folders are in `folders.json`, in `~/Library/Application Support/Renao` on
+a Mac and `~/.config/renao` on Linux. Delete it to see the steps after a first
+sign-in again.
 
 ## Test it
 
@@ -28,6 +32,7 @@ Signing in needs the server. See `../server/README.md`.
     app ────────┐
                 ├─ gRPC, local socket ─→ daemon ─┬─ api
     renao login ┘                                ├─ session ─→ server
+                                                 ├─ folders
                                                  └─ syncengine (the core)
 
 | Part                     | What it does                                            |
@@ -35,8 +40,9 @@ Signing in needs the server. See `../server/README.md`.
 | `../api`                 | The contract between the daemon and everyone else       |
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
-| `internal/syncengine`    | Watches the folder                                      |
-| `internal/session`       | Who's signed in, the tokens and the keychain            |
+| `internal/syncengine`    | Watches one folder. `cmd/daemon` runs one for each      |
+| `internal/folders`       | Which folders sync on this computer                     |
+| `internal/session`       | Who's signed in, their name and picture, the tokens and the keychain |
 | `internal/api`           | Translates between the contract and the features        |
 | `internal/api/daemonv1`  | Made from the contract. Don't edit it                   |
 | `internal/socket`        | Where the socket is, and opening it                     |
@@ -82,6 +88,7 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | ---------------------------- | ------- | --------------------- |
 | Daemon before the API        | 4.1 MB  |                       |
 | Daemon with someone watching | 5.4 MB  | none                  |
+| Daemon with set-up added     | 5.0 MB  | 0.01 s                |
 
 Keep it under 15 MB. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a
 1360 × 860 window.

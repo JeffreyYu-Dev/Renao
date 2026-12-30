@@ -1,4 +1,4 @@
-// Command daemon syncs a folder on this computer in the background. The app and
+// Command daemon syncs folders on this computer in the background. The app and
 // the renao command control it over a local socket.
 package main
 
@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"google.golang.org/grpc"
 
 	"daemon/internal/api"
 	"daemon/internal/config"
+	"daemon/internal/folders"
 	"daemon/internal/session"
 	"daemon/internal/socket"
 	"daemon/internal/syncengine"
@@ -25,7 +27,7 @@ const usage = `usage: daemon
 Runs until it's stopped. To sign in or out, use renao.
 
 RENAO_SERVER_URL is the server, http://localhost:8080 if not set.
-RENAO_SYNC_FOLDER is the folder, ~/Documents/sync-folder if not set.
+RENAO_SYNC_FOLDER is a folder to sync until some are chosen in the app.
 RENAO_SOCKET is where other programs reach the daemon.`
 
 func main() {
@@ -59,11 +61,16 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if err != nil {
 		return err
 	}
-	go syncFolder(ctx, cfg.SyncFolder)
+	var first []string
+	if cfg.SyncFolder != "" {
+		first = append(first, cfg.SyncFolder)
+	}
+	chosen := folders.Open(cfg.FoldersFile, first...)
+	go syncFolders(ctx, chosen.Watch(ctx))
 
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
-	srv := api.NewServer(account)
+	srv := api.NewServer(account, chosen)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
 
@@ -72,6 +79,27 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 		return fmt.Errorf("serve the API: %w", err)
 	}
 	return nil
+}
+
+// syncFolders syncs whichever folders are chosen until ctx ends.
+func syncFolders(ctx context.Context, chosen <-chan folders.Status) {
+	syncing := map[string]context.CancelFunc{}
+	for status := range chosen {
+		roots := status.Roots()
+		for folder, stop := range syncing {
+			if !slices.Contains(roots, folder) {
+				stop()
+				delete(syncing, folder)
+			}
+		}
+		for _, folder := range roots {
+			if syncing[folder] == nil {
+				ctx, stop := context.WithCancel(ctx)
+				syncing[folder] = stop
+				go syncFolder(ctx, folder)
+			}
+		}
+	}
 }
 
 // syncFolder syncs until ctx ends. A problem with the folder is only logged, so

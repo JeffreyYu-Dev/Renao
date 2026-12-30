@@ -9,12 +9,16 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // Config is the daemon's settings.
 type Config struct {
-	ServerURL  *url.URL // RENAO_SERVER_URL
-	SyncFolder string   // RENAO_SYNC_FOLDER
+	ServerURL *url.URL // RENAO_SERVER_URL
+	// SyncFolder is what syncs until somebody chooses folders. Empty is nothing.
+	SyncFolder string // RENAO_SYNC_FOLDER
+	// FoldersFile is where the chosen folders are kept.
+	FoldersFile string
 }
 
 // Load reads the settings.
@@ -24,14 +28,20 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("RENAO_SERVER_URL: %w", err)
 	}
 	folder := os.Getenv("RENAO_SYNC_FOLDER")
-	if folder == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return Config{}, err
+	if folder != "" {
+		if folder, err = filepath.Abs(folder); err != nil {
+			return Config{}, fmt.Errorf("RENAO_SYNC_FOLDER: %w", err)
 		}
-		folder = filepath.Join(home, "Documents", "sync-folder")
 	}
-	return Config{ServerURL: server, SyncFolder: folder}, nil
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return Config{}, err
+	}
+	name := "renao"
+	if runtime.GOOS == "darwin" {
+		name = "Renao"
+	}
+	return Config{ServerURL: server, SyncFolder: folder, FoldersFile: filepath.Join(dir, name, "folders.json")}, nil
 }
 
 // parseServerURL refuses plain http, which would show tokens to the network,

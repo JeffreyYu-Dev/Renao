@@ -41,6 +41,10 @@ type User struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
+	// Picture is the address of their picture, or empty without one.
+	Picture string `json:"avatar_url"`
+	// OwnPicture is true once they've chosen or removed a picture themselves.
+	OwnPicture bool `json:"own_picture"`
 }
 
 // Client is this computer's session. It is safe for concurrent use.
@@ -109,24 +113,29 @@ func (c *Client) AccessToken(ctx context.Context) (string, error) {
 
 // Me returns the signed-in person.
 func (c *Client) Me(ctx context.Context) (User, error) {
+	var user User
+	if err := c.callSignedIn(ctx, http.MethodGet, "/me", nil, &user); err != nil {
+		return User{}, fmt.Errorf("get user: %w", err)
+	}
+	return user, nil
+}
+
+// callSignedIn is call with an access token.
+func (c *Client) callSignedIn(ctx context.Context, method, path string, in, out any) error {
 	token, err := c.AccessToken(ctx)
 	if err != nil {
-		return User{}, err
+		return err
 	}
-	var user User
-	err = c.call(ctx, http.MethodGet, "/me", token, nil, &user)
+	err = c.call(ctx, method, path, token, in, out)
 	if errors.Is(err, ErrSignedOut) {
 		// Maybe only the access token has ended. A new one settles it.
 		c.forget(token)
 		if token, err = c.AccessToken(ctx); err != nil {
-			return User{}, err
+			return err
 		}
-		err = c.call(ctx, http.MethodGet, "/me", token, nil, &user)
+		err = c.call(ctx, method, path, token, in, out)
 	}
-	if err != nil {
-		return User{}, fmt.Errorf("get user: %w", err)
-	}
-	return user, nil
+	return err
 }
 
 // forget makes the next AccessToken get a new one, if access is still in use.
@@ -199,11 +208,17 @@ func (c *Client) keep(t tokens) error {
 	return nil
 }
 
-// call sends in as JSON and reads the reply into out. Either may be nil. A 401
-// becomes ErrSignedOut.
+// call sends in as JSON, or as it is if it's bytes, and reads the reply into out.
+// Either may be nil. A 401 becomes ErrSignedOut.
 func (c *Client) call(ctx context.Context, method, path, bearer string, in, out any) error {
 	var body io.Reader
-	if in != nil {
+	contentType := "application/json"
+	switch in := in.(type) {
+	case nil:
+	case []byte:
+		contentType = "application/octet-stream"
+		body = bytes.NewReader(in)
+	default:
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
@@ -215,7 +230,7 @@ func (c *Client) call(ctx context.Context, method, path, bearer string, in, out 
 		return err
 	}
 	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)

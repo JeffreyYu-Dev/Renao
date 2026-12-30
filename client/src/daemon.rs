@@ -17,7 +17,7 @@ use tonic::{
     transport::{Channel, Endpoint},
 };
 
-use proto::session_service_client::SessionServiceClient;
+use proto::{folder_service_client::FolderServiceClient, session_service_client::SessionServiceClient};
 
 mod proto {
     tonic::include_proto!("renao.daemon.v1");
@@ -38,6 +38,10 @@ pub struct User {
     pub id: String,
     pub name: String,
     pub email: String,
+    /// Names their picture, and changes whenever it does. Empty without one.
+    pub picture: String,
+    /// They chose or removed the picture themselves.
+    pub own_picture: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +71,14 @@ pub struct Session {
     pub state: State,
     /// How the last sign-in went, until the next one or signing out.
     pub failure: Option<Failure>,
+}
+
+/// What syncs on this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Folders {
+    pub paths: Vec<PathBuf>,
+    /// Somebody has chosen, even if it was nothing.
+    pub chosen: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,6 +114,7 @@ pub struct Daemon {
 struct Connection {
     runtime: Runtime,
     client: SessionServiceClient<Channel>,
+    folders: FolderServiceClient<Channel>,
 }
 
 impl Daemon {
@@ -129,11 +142,65 @@ impl Daemon {
         Ok(response.ended_on_server)
     }
 
+    /// Changes the user's name. `watch` has it afterwards.
+    pub async fn set_name(&self, name: String) -> Result<(), Error> {
+        let mut client = self.connection().client.clone();
+        self.finish(async move { client.set_name(proto::SetNameRequest { name }).await }).await.map(drop)
+    }
+
+    /// Changes the user's picture, or removes it if there's none. `watch` has its
+    /// name afterwards.
+    pub async fn set_picture(&self, png: Option<Vec<u8>>) -> Result<(), Error> {
+        let mut client = self.connection().client.clone();
+        let request = proto::SetPictureRequest { image: png.unwrap_or_default() };
+        self.finish(async move { client.set_picture(request).await }).await.map(drop)
+    }
+
+    /// The picture that `User::picture` names, in any format.
+    pub async fn picture(&self) -> Result<Vec<u8>, Error> {
+        let mut client = self.connection().client.clone();
+        let response = self.finish(async move { client.get_picture(proto::GetPictureRequest {}).await }).await?;
+        Ok(response.image)
+    }
+
+    /// Whether the daemon can open a folder. The system lets it in by itself, not
+    /// along with the app.
+    pub async fn can_open(&self, folder: &Path) -> Result<bool, Error> {
+        let mut client = self.connection().folders.clone();
+        let request = proto::CheckFolderRequest { path: folder.to_string_lossy().into_owned() };
+        let response = self.finish(async move { client.check_folder(request).await }).await?;
+        Ok(response.can_open)
+    }
+
+    /// Syncs these folders and no others. Returns one that can't be opened, if
+    /// that kept everything as it was.
+    pub async fn set_folders(&self, folders: &[PathBuf]) -> Result<Option<PathBuf>, Error> {
+        let mut client = self.connection().folders.clone();
+        let paths = folders.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+        let response = self.finish(async move { client.set_folders(proto::SetFoldersRequest { paths }).await }).await?;
+        Ok(Some(response.cant_open).filter(|path| !path.is_empty()).map(PathBuf::from))
+    }
+
+    /// Follows the folders until the receiver is dropped. It has nothing until the
+    /// daemon answers.
+    pub fn watch_folders(&self) -> watch::Receiver<Option<Folders>> {
+        let (folders, receiver) = watch::channel(None);
+        let connection = self.connection();
+        let (client, first_retry) = (connection.folders.clone(), self.first_retry);
+        connection.runtime.spawn(async move {
+            tokio::select! {
+                _ = folders.closed() => {}
+                _ = follow_folders(client, &folders, first_retry) => {}
+            }
+        });
+        receiver
+    }
+
     /// Follows who is signed in until the receiver is dropped. It has nothing
     /// until the daemon answers, or turns out not to be running.
     pub fn watch(&self) -> watch::Receiver<Option<Session>> {
         let (sessions, receiver) = watch::channel(None);
-        let Connection { runtime, client } = self.connection();
+        let Connection { runtime, client, .. } = self.connection();
         let (client, first_retry) = (client.clone(), self.first_retry);
         runtime.spawn(async move {
             tokio::select! {
@@ -156,7 +223,8 @@ impl Daemon {
             let channel = Endpoint::from_shared(format!("unix:{}", self.socket.display()))
                 .expect("any path should do")
                 .connect_lazy();
-            Connection { client: SessionServiceClient::new(channel), runtime }
+            let folders = FolderServiceClient::new(channel.clone());
+            Connection { client: SessionServiceClient::new(channel), folders, runtime }
         })
     }
 
@@ -194,12 +262,40 @@ async fn follow(
     }
 }
 
+/// The same for the folders. While the daemon is gone, the last ones stand.
+async fn follow_folders(
+    mut client: FolderServiceClient<Channel>,
+    folders: &watch::Sender<Option<Folders>>,
+    first_retry: Duration,
+) {
+    let mut wait = first_retry;
+    loop {
+        match client.watch_folders(proto::WatchFoldersRequest {}).await {
+            Ok(response) => {
+                let mut messages = response.into_inner();
+                while let Ok(Some(message)) = messages.message().await {
+                    let paths = message.paths.into_iter().map(PathBuf::from).collect();
+                    tell(folders, Folders { paths, chosen: message.chosen });
+                    wait = first_retry;
+                }
+            }
+            // An older daemon, with nothing to choose.
+            Err(status) if status.code() == Code::Unimplemented => {
+                tell(folders, Folders { paths: Vec::new(), chosen: true });
+            }
+            Err(_) => {}
+        }
+        tokio::time::sleep(wait).await;
+        wait = MAX_RETRY.min(wait * 2);
+    }
+}
+
 /// Wakes whoever watches, but only for something new.
-fn tell(sessions: &watch::Sender<Option<Session>>, session: Session) {
-    let session = Some(session);
-    sessions.send_if_modified(|last| {
-        let new = *last != session;
-        *last = session;
+fn tell<T: PartialEq>(watchers: &watch::Sender<Option<T>>, news: T) {
+    let news = Some(news);
+    watchers.send_if_modified(|last| {
+        let new = *last != news;
+        *last = news;
         new
     });
 }
@@ -228,7 +324,13 @@ impl From<proto::Session> for Session {
 
 impl From<proto::User> for User {
     fn from(user: proto::User) -> Self {
-        Self { id: user.id, name: user.name, email: user.email }
+        Self {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            picture: user.picture,
+            own_picture: user.own_picture,
+        }
     }
 }
 
@@ -245,8 +347,12 @@ pub mod tests {
 
     use super::{
         proto::{
+            CheckFolderRequest, CheckFolderResponse, GetPictureRequest, GetPictureResponse, SetFoldersRequest,
+            SetFoldersResponse, SetNameRequest, SetNameResponse, SetPictureRequest, SetPictureResponse,
             SignInFailure, SignOutRequest, SignOutResponse, StartSignInRequest, StartSignInResponse,
-            WatchSessionRequest, WatchSessionResponse, session,
+            WatchFoldersRequest, WatchFoldersResponse, WatchSessionRequest, WatchSessionResponse,
+            folder_service_server::{FolderService, FolderServiceServer},
+            session,
             session_service_server::{SessionService, SessionServiceServer},
         },
         *,
@@ -254,11 +360,43 @@ pub mod tests {
 
     type Watcher = mpsc::Sender<Result<WatchSessionResponse, Status>>;
 
+    type FolderWatcher = mpsc::Sender<Result<WatchFoldersResponse, Status>>;
+
     /// Says that Ada is signed in, and keeps whoever watches.
     #[derive(Clone, Default)]
     pub struct Fake {
         watchers: Arc<Mutex<Vec<Watcher>>>,
+        folder_watchers: Arc<Mutex<Vec<FolderWatcher>>>,
+        pub user: Arc<Mutex<Ada>>,
+        /// Nobody has chosen folders on this computer yet.
+        new_here: bool,
     }
+
+    /// What she changed, and what the daemon was asked to do.
+    #[derive(Default)]
+    pub struct Ada {
+        pub name: Option<String>,
+        pub picture: Vec<u8>,
+        pub pictures: u32,
+        pub folders: Option<Vec<String>>,
+        /// The daemon can't do anything for now.
+        pub stuck: bool,
+    }
+
+    impl Ada {
+        fn proto(&self) -> proto::User {
+            let picture = if self.picture.is_empty() { String::new() } else { format!("picture {}", self.pictures) };
+            let name = self.name.clone().unwrap_or("Ada".into());
+            proto::User { name, picture, own_picture: self.pictures > 0, ..proto_ada() }
+        }
+
+        fn works(&self) -> Result<(), Status> {
+            if self.stuck { Err(Status::internal("internal error")) } else { Ok(()) }
+        }
+    }
+
+    /// The folder that the daemon isn't allowed into.
+    const LOCKED: &str = "Locked";
 
     #[tonic::async_trait]
     impl SessionService for Fake {
@@ -281,23 +419,117 @@ pub mod tests {
             _: Request<WatchSessionRequest>,
         ) -> Result<Response<Self::WatchSessionStream>, Status> {
             let (sender, receiver) = mpsc::channel(1);
-            let session = proto_session(signed_in(), SignInFailure::Unspecified);
+            let session = self.session();
             sender.try_send(Ok(WatchSessionResponse { session: Some(session) })).unwrap();
             self.watchers.lock().unwrap().push(sender);
+            Ok(Response::new(ReceiverStream::new(receiver)))
+        }
+
+        async fn set_name(&self, request: Request<SetNameRequest>) -> Result<Response<SetNameResponse>, Status> {
+            {
+                let mut user = self.user.lock().unwrap();
+                user.works()?;
+                user.name = Some(request.into_inner().name);
+            }
+            self.tell_watchers().await;
+            Ok(Response::new(SetNameResponse {}))
+        }
+
+        async fn set_picture(
+            &self,
+            request: Request<SetPictureRequest>,
+        ) -> Result<Response<SetPictureResponse>, Status> {
+            {
+                let mut user = self.user.lock().unwrap();
+                user.works()?;
+                user.picture = request.into_inner().image;
+                user.pictures += 1;
+            }
+            self.tell_watchers().await;
+            Ok(Response::new(SetPictureResponse {}))
+        }
+
+        async fn get_picture(&self, _: Request<GetPictureRequest>) -> Result<Response<GetPictureResponse>, Status> {
+            Ok(Response::new(GetPictureResponse { image: self.user.lock().unwrap().picture.clone() }))
+        }
+    }
+
+    #[tonic::async_trait]
+    impl FolderService for Fake {
+        type WatchFoldersStream = ReceiverStream<Result<WatchFoldersResponse, Status>>;
+
+        async fn check_folder(
+            &self,
+            request: Request<CheckFolderRequest>,
+        ) -> Result<Response<CheckFolderResponse>, Status> {
+            Ok(Response::new(CheckFolderResponse { can_open: !request.into_inner().path.ends_with(LOCKED) }))
+        }
+
+        async fn set_folders(
+            &self,
+            request: Request<SetFoldersRequest>,
+        ) -> Result<Response<SetFoldersResponse>, Status> {
+            let paths = request.into_inner().paths;
+            self.user.lock().unwrap().works()?;
+            if let Some(locked) = paths.iter().find(|path| path.ends_with(LOCKED)) {
+                return Ok(Response::new(SetFoldersResponse { cant_open: locked.clone() }));
+            }
+            self.user.lock().unwrap().folders = Some(paths.clone());
+            let watchers = self.folder_watchers.lock().unwrap().clone();
+            for watcher in watchers {
+                _ = watcher.send(Ok(WatchFoldersResponse { paths: paths.clone(), chosen: true })).await;
+            }
+            Ok(Response::new(SetFoldersResponse::default()))
+        }
+
+        async fn watch_folders(
+            &self,
+            _: Request<WatchFoldersRequest>,
+        ) -> Result<Response<Self::WatchFoldersStream>, Status> {
+            let (sender, receiver) = mpsc::channel(1);
+            sender.try_send(Ok(WatchFoldersResponse { paths: Vec::new(), chosen: !self.new_here })).unwrap();
+            self.folder_watchers.lock().unwrap().push(sender);
             Ok(Response::new(ReceiverStream::new(receiver)))
         }
     }
 
     impl Fake {
+        pub fn on_a_new_computer() -> Self {
+            Self { new_here: true, ..Self::default() }
+        }
+
+        fn session(&self) -> proto::Session {
+            let user = Some(self.user.lock().unwrap().proto());
+            proto_session(session::State::SignedIn(proto::SignedIn { user }), SignInFailure::Unspecified)
+        }
+
+        async fn tell_watchers(&self) {
+            let watchers = self.watchers.lock().unwrap().clone();
+            for watcher in watchers {
+                _ = watcher.send(Ok(WatchSessionResponse { session: Some(self.session()) })).await;
+            }
+        }
+
         /// Runs until the runtime is dropped.
         pub fn serve(&self, socket: &Path) -> Runtime {
             _ = std::fs::remove_file(socket);
             let runtime = Runtime::new().unwrap();
             let listener = runtime.block_on(async { UnixListener::bind(socket).unwrap() });
-            let server = Server::builder().add_service(SessionServiceServer::new(self.clone()));
+            let server = Server::builder()
+                .add_service(SessionServiceServer::new(self.clone()))
+                .add_service(FolderServiceServer::new(self.clone()));
             runtime.spawn(server.serve_with_incoming(UnixListenerStream::new(listener)));
             runtime
         }
+    }
+
+    /// A daemon from before folders could be chosen.
+    pub fn serve_old(socket: &Path) -> Runtime {
+        let runtime = Runtime::new().unwrap();
+        let listener = runtime.block_on(async { UnixListener::bind(socket).unwrap() });
+        let server = Server::builder().add_service(SessionServiceServer::new(Fake::default()));
+        runtime.spawn(server.serve_with_incoming(UnixListenerStream::new(listener)));
+        runtime
     }
 
     /// A folder for a socket, with a space in its name like the real one on a
@@ -329,11 +561,16 @@ pub mod tests {
     }
 
     fn ada() -> User {
-        User { id: "1".into(), name: "Ada".into(), email: "ada@example.com".into() }
+        proto_ada().into()
     }
 
     fn proto_ada() -> proto::User {
-        proto::User { id: "1".into(), name: "Ada".into(), email: "ada@example.com".into() }
+        proto::User {
+            id: "1".into(),
+            name: "Ada".into(),
+            email: "ada@example.com".into(),
+            ..proto::User::default()
+        }
     }
 
     fn signed_in() -> session::State {
@@ -412,6 +649,46 @@ pub mod tests {
         gpui::block_on(sessions.changed()).unwrap();
         let session = sessions.borrow().clone();
         assert_eq!(session, Some(Session { state: State::SignedIn(ada()), failure: None }));
+    }
+
+    #[test]
+    fn changes_the_user_and_the_folders() {
+        let folder = Folder::new();
+        let daemon = folder.daemon();
+        assert_eq!(gpui::block_on(daemon.set_name("Countess".into())), Err(Error::NotRunning));
+
+        let _server = Fake::on_a_new_computer().serve(&folder.socket());
+        let mut sessions = daemon.watch();
+        expect(&mut sessions, State::SignedIn(ada()));
+        assert_eq!(gpui::block_on(daemon.set_name("Countess".into())), Ok(()));
+        assert_eq!(gpui::block_on(daemon.set_picture(Some(b"pixels".to_vec()))), Ok(()));
+        let countess =
+            User { name: "Countess".into(), picture: "picture 1".into(), own_picture: true, ..ada() };
+        expect(&mut sessions, State::SignedIn(countess.clone()));
+        assert_eq!(gpui::block_on(daemon.picture()).as_deref(), Ok(b"pixels".as_slice()));
+        assert_eq!(gpui::block_on(daemon.set_picture(None)), Ok(()));
+        expect(&mut sessions, State::SignedIn(User { picture: String::new(), ..countess }));
+
+        let mut folders = daemon.watch_folders();
+        gpui::block_on(folders.changed()).unwrap();
+        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: Vec::new(), chosen: false }));
+        let (fine, locked) = (PathBuf::from("/a/Projects"), PathBuf::from("/a/Locked"));
+        assert_eq!(gpui::block_on(daemon.can_open(&fine)), Ok(true));
+        assert_eq!(gpui::block_on(daemon.can_open(&locked)), Ok(false));
+        assert_eq!(gpui::block_on(daemon.set_folders(&[fine.clone(), locked.clone()])), Ok(Some(locked)));
+        assert_eq!(gpui::block_on(daemon.set_folders(std::slice::from_ref(&fine))), Ok(None));
+        gpui::block_on(folders.changed()).unwrap();
+        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: vec![fine], chosen: true }));
+    }
+
+    #[test]
+    fn an_older_daemon_has_nothing_to_choose() {
+        let folder = Folder::new();
+        let _server = serve_old(&folder.socket());
+        let daemon = folder.daemon();
+        let mut folders = daemon.watch_folders();
+        gpui::block_on(folders.changed()).unwrap();
+        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: Vec::new(), chosen: true }));
     }
 
     #[test]

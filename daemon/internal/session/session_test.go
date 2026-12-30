@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,9 @@ type fakeServer struct {
 	requests  int
 	down      bool   // answers everything with a 503
 	replaced  func() // called when a refresh token is replaced, before the reply
+	name      string // what the user changed their name to
+	picture   string // the picture they chose
+	chose     bool   // they've chosen or removed a picture
 }
 
 func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -105,10 +109,36 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		io.WriteString(w, `{"id":"1","name":"Ada","email":"ada@example.com"}`)
+		if r.Method == http.MethodPatch {
+			json.NewDecoder(r.Body).Decode(&body)
+			f.name = body["name"]
+		}
+		f.sendUser(w, r)
+	case "/me/picture":
+		if r.Header.Get("Authorization") != "Bearer access-"+f.valid {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		f.picture, f.chose = string(b), true
+		f.sendUser(w, r)
+	case "/pictures/1":
+		if r.Header.Get("Authorization") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		io.WriteString(w, f.picture)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (f *fakeServer) sendUser(w http.ResponseWriter, r *http.Request) {
+	user := User{ID: "1", Name: cmp.Or(f.name, "Ada"), Email: "ada@example.com", OwnPicture: f.chose}
+	if f.picture != "" {
+		user.Picture = "http://" + r.Host + "/pictures/1"
+	}
+	json.NewEncoder(w).Encode(user)
 }
 
 func newTestClient(t *testing.T, stored string) (*Client, *fakeServer, *memoryStore) {

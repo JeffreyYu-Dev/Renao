@@ -877,7 +877,7 @@ impl Renao {
 
     /// The command a shortcut stands for, where it makes sense right now.
     pub fn shortcut(&self, key: &Keystroke) -> Option<Act> {
-        if self.dialog.is_some() || self.command.is_some() || self.naming.is_some() || self.screen == Screen::SignIn {
+        if self.dialog.is_some() || self.command.is_some() || self.naming.is_some() || !self.in_app() {
             return None;
         }
         let Modifiers { shift, alt, .. } = key.modifiers;

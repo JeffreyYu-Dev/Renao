@@ -1,6 +1,6 @@
 //! The settings dialog, and making a theme.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use gpui::{
     AnyElement, Bounds, Context, Div, ExternalPaths, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -468,9 +468,8 @@ impl Renao {
             .child(note("Add a folder, or drop one here"))
             .on_click(cx.listener(|_, _, _, cx| Self::pick_sync_folder(None, cx)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                for path in paths.paths().iter().filter(|p| p.is_dir()) {
-                    this.set_sync_folder(None, path);
-                }
+                let folders: Vec<_> = paths.paths().iter().filter(|path| path.is_dir()).cloned().collect();
+                this.set_sync_folders(None, folders, cx);
                 cx.notify();
             }));
         let used = self.data.storage.computer.used;
@@ -507,23 +506,19 @@ impl Renao {
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let _ = this.update(cx, |this, cx| {
-                paths.iter().for_each(|path| this.set_sync_folder(at, path));
+                this.set_sync_folders(at, paths, cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn set_sync_folder(&mut self, at: Option<usize>, path: &std::path::Path) {
-        let folder = SyncFolder {
-            name: path.file_name().unwrap_or_default().to_string_lossy().into_owned().into(),
-            path: path.to_string_lossy().into_owned().into(),
-        };
-        let folders = &mut self.data.settings.folders;
-        match at.and_then(|at| folders.get_mut(at)) {
-            Some(old) => *old = folder,
-            None => folders.push(folder),
-        }
+    /// Puts folders in the place of one, or adds them.
+    fn set_sync_folders(&mut self, at: Option<usize>, new: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut folders: Vec<_> = self.data.settings.folders.iter().map(SyncFolder::location).collect();
+        let at = at.filter(|&at| at < folders.len());
+        folders.splice(at.map_or(folders.len()..folders.len(), |at| at..at + 1), new);
+        self.change_folders(folders, cx);
     }
 
     /// The slider for the most space to use.

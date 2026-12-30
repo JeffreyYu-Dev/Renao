@@ -88,7 +88,7 @@ const DEEDS: [(&str, &str, &str, Act); 17] = [
 
 impl Renao {
     pub fn open_command(&mut self) {
-        if self.dialog.is_some() || self.screen == Screen::SignIn {
+        if self.dialog.is_some() || !self.in_app() {
             return;
         }
         (self.menu, self.open_menu) = (None, None);

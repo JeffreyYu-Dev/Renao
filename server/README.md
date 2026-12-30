@@ -38,11 +38,18 @@ Each test makes its own schema and removes it, so your data is safe. Without
 | `POST /auth/logout`            |           | Signs this device out                           |
 | `POST /auth/logout-all`        | yes       | Signs every device out                          |
 | `GET /me`                      | yes       | The signed-in user                              |
+| `PATCH /me`                    | yes       | Changes their name, with `{"name": "..."}`      |
+| `PUT /me/picture`              | yes       | Changes their picture. The body is a PNG or JPEG |
+| `DELETE /me/picture`           | yes       | Removes their picture                           |
+| `GET /pictures/:id`            |           | A picture somebody chose                        |
 | `GET /sessions`                | yes       | The devices they're signed in on                |
 | `DELETE /sessions/:id`         | yes       | Signs one of them out                           |
 
 Browsers use cookies. Apps send `Authorization: Bearer <access token>`, and put
 `{"refresh_token": "..."}` in the body of refresh and logout.
+
+A user's `avatar_url` is their provider's picture until they choose or remove one.
+After that, signing in leaves it alone. The same goes for their name.
 
 To protect a new route, add it to the `protected` group in
 `internal/httpapi/httpapi.go`. Its handler gets the user from `identity(c)`.

@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +19,7 @@ import (
 
 	"daemon/internal/api/daemonv1"
 	"daemon/internal/config"
+	"daemon/internal/folders"
 	"daemon/internal/session"
 	"daemon/internal/socket"
 )
@@ -44,8 +49,9 @@ func startDaemon(t *testing.T) (path string, stop context.CancelFunc, stopped <-
 
 func testConfig(dir string) config.Config {
 	return config.Config{
-		ServerURL:  &url.URL{Scheme: "http", Host: "127.0.0.1:1"},
-		SyncFolder: filepath.Join(dir, "missing"),
+		ServerURL:   &url.URL{Scheme: "http", Host: "127.0.0.1:1"},
+		SyncFolder:  filepath.Join(dir, "missing"),
+		FoldersFile: filepath.Join(dir, "folders.json"),
 	}
 }
 
@@ -75,6 +81,70 @@ func watch(t *testing.T, path string) {
 func TestMissingFolder(t *testing.T) {
 	path, _, _ := startDaemon(t)
 	watch(t, path)
+}
+
+func TestSyncsChosenFolders(t *testing.T) {
+	var log lockedBuffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+
+	a, b := realDir(t), realDir(t)
+	chosen := make(chan folders.Status)
+	go syncFolders(t.Context(), chosen)
+	// changed writes a file until the engine for its folder notices.
+	changed := func(folder string) bool {
+		file := filepath.Join(folder, rand.Text())
+		for range 20 {
+			if err := os.WriteFile(file, []byte(rand.Text()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			if strings.Contains(log.String(), "msg=changed path="+file) {
+				return true
+			}
+		}
+		return false
+	}
+
+	chosen <- folders.Status{Paths: []string{a}}
+	if !changed(a) {
+		t.Error("the first folder isn't syncing")
+	}
+	chosen <- folders.Status{Paths: []string{b}}
+	if !changed(b) {
+		t.Error("the new folder isn't syncing")
+	}
+	if changed(a) {
+		t.Error("the old folder still is")
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// realDir is t.TempDir without links, as it shows up in the log.
+func realDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestStopsWhileWatched(t *testing.T) {

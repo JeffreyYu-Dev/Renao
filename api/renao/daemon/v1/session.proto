@@ -1,4 +1,4 @@
-// Signing this computer in and out.
+// Signing this computer in and out, and who is signed in.
 //
 // Add fields and calls freely, but never reuse or renumber them: an app and a
 // daemon of different ages have to understand each other.
@@ -20,6 +20,16 @@ service SessionService {
   // Checks with the server, sends the session, then sends it again on each
   // change.
   rpc WatchSession(WatchSessionRequest) returns (stream WatchSessionResponse);
+
+  // Changes the user's name on the server. Everyone who watches hears of it.
+  rpc SetName(SetNameRequest) returns (SetNameResponse);
+
+  // Changes or removes the user's picture on the server. Everyone who watches
+  // hears of it.
+  rpc SetPicture(SetPictureRequest) returns (SetPictureResponse);
+
+  // Returns the picture that User.picture names.
+  rpc GetPicture(GetPictureRequest) returns (GetPictureResponse);
 }
 
 enum Provider {
@@ -48,6 +58,27 @@ message WatchSessionRequest {}
 
 message WatchSessionResponse {
   Session session = 1;
+}
+
+message SetNameRequest {
+  string name = 1;
+}
+
+message SetNameResponse {}
+
+message SetPictureRequest {
+  // PNG or JPEG, up to 1 MB and 1024 pixels across and down. Empty removes the
+  // picture.
+  bytes image = 1;
+}
+
+message SetPictureResponse {}
+
+message GetPictureRequest {}
+
+message GetPictureResponse {
+  // In whatever format the provider has it. Empty without a picture.
+  bytes image = 1;
 }
 
 message Session {
@@ -81,6 +112,12 @@ message User {
   string id = 1;
   string name = 2;
   string email = 3;
+  // Names their picture, and changes whenever the picture does. Empty without
+  // one.
+  string picture = 4;
+  // They chose or removed the picture themselves. Otherwise it comes from the
+  // provider.
+  bool own_picture = 5;
 }
 
 enum SignInFailure {

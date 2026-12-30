@@ -1,9 +1,13 @@
 //! Everything the UI shows. `load` reads the sample `data.json`; adapters can
 //! replace it with anything that produces a `Data`.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use gpui::SharedString;
+use gpui::{Image, SharedString};
 use serde::Deserialize;
 
 pub fn load() -> Data {
@@ -114,6 +118,9 @@ pub struct Person {
     pub status: SharedString,
     /// Names the picture of them. Without one, their initials show.
     pub photo: Option<SharedString>,
+    /// The user's own picture, from the server.
+    #[serde(skip)]
+    pub picture: Option<Arc<Image>>,
     #[serde(default)]
     pub here: bool,
     /// "Here since 09:12, on a MacBook"
@@ -846,6 +853,19 @@ pub struct Settings {
 pub struct SyncFolder {
     pub name: SharedString,
     pub path: SharedString,
+}
+
+impl SyncFolder {
+    pub fn at(path: &Path) -> Self {
+        Self {
+            name: crate::setup::folder_name(path).into(),
+            path: path.to_string_lossy().into_owned().into(),
+        }
+    }
+
+    pub fn location(&self) -> PathBuf {
+        PathBuf::from(self.path.as_ref())
+    }
 }
 
 /// The size at the end of a detail such as "18 files, 2.1 GB", in MB.

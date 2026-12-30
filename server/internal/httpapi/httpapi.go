@@ -13,7 +13,10 @@ import (
 	"server/internal/auth"
 )
 
-const maxBodySize = 16 << 10
+const (
+	maxBodySize = 16 << 10
+	picturePath = "/me/picture"
+)
 
 // Options are what the API needs to run.
 type Options struct {
@@ -54,9 +57,15 @@ func New(opts Options) (http.Handler, error) {
 	public.POST("/refresh", a.refresh)
 	public.POST("/logout", a.logout)
 
+	// Pictures are for everyone who sees the person, and their ids can't be guessed.
+	r.GET("/pictures/:id", a.picture)
+
 	// Everything in this group needs a signed-in user. Add new routes here.
 	protected := r.Group("", noStore, a.requireAuth)
 	protected.GET("/me", a.me)
+	protected.PATCH("/me", a.changeMe)
+	protected.PUT(picturePath, a.setPicture)
+	protected.DELETE(picturePath, a.removePicture)
 	protected.GET("/sessions", a.listSessions)
 	protected.DELETE("/sessions/:id", a.endSession)
 	protected.POST("/auth/logout-all", a.logoutAll)
@@ -72,7 +81,11 @@ func New(opts Options) (http.Handler, error) {
 }
 
 func limitBody(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodySize)
+	var limit int64 = maxBodySize
+	if c.FullPath() == picturePath {
+		limit = auth.MaxPictureSize
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 }
 
 func noStore(c *gin.Context) {
@@ -93,6 +106,10 @@ func failWith(c *gin.Context, err error) {
 		fail(c, http.StatusUnauthorized, "invalid or expired token")
 	case errors.Is(err, auth.ErrNotFound):
 		fail(c, http.StatusNotFound, "not found")
+	case errors.Is(err, auth.ErrInvalidName):
+		fail(c, http.StatusBadRequest, "a name needs 1 to 100 characters")
+	case errors.Is(err, auth.ErrInvalidPicture):
+		fail(c, http.StatusBadRequest, "a picture has to be PNG or JPEG, up to 1 MB and 1024 × 1024")
 	default:
 		slog.ErrorContext(c.Request.Context(), "request failed", "path", c.FullPath(), "err", err)
 		fail(c, http.StatusInternalServerError, "something went wrong")

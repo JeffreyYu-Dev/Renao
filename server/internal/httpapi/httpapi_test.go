@@ -296,6 +296,9 @@ func TestProtectedRoutes(t *testing.T) {
 	ts := newTestServer(t)
 	for _, r := range []request{
 		{method: "GET", path: "/me"},
+		{method: "PATCH", path: "/me"},
+		{method: "PUT", path: "/me/picture"},
+		{method: "DELETE", path: "/me/picture"},
 		{method: "GET", path: "/sessions"},
 		{method: "DELETE", path: "/sessions/x"},
 		{method: "POST", path: "/auth/logout-all"},

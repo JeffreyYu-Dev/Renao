@@ -115,10 +115,6 @@ func (a *api) logoutAll(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func (a *api) me(c *gin.Context) {
-	c.JSON(http.StatusOK, identity(c).User)
-}
-
 func (a *api) listSessions(c *gin.Context) {
 	type session struct {
 		auth.Session

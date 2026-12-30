@@ -13,13 +13,15 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use crate::{
     Assets, Naming, Renao, Screen, bind_keys,
     blocks::Line,
-    daemon::{self, Daemon, Failure, Provider, Session, State, User},
+    daemon::{self, Daemon, Failure, Folders, Provider, Session, State, User},
     data::{self, BlockKind, Data, Sheet},
     dialogs::Dialog,
     files::Sort,
     load_fonts,
     menus::{Act, Edit, MenuKind},
+    picture,
     settings::Tab,
+    setup::{Problem, Step},
     theme::{Mode, Token, contrast},
 };
 
@@ -837,7 +839,13 @@ fn right_click_opens_a_menu_and_escape_closes_it() {
 }
 
 fn ada() -> User {
-    User { id: "1".into(), name: "Ada Lovelace".into(), email: "ada@example.com".into() }
+    User {
+        id: "1".into(),
+        name: "Ada Lovelace".into(),
+        email: "ada@example.com".into(),
+        picture: String::new(),
+        own_picture: false,
+    }
 }
 
 /// Opens the app the way it starts, before the daemon has said anything.
@@ -994,6 +1002,292 @@ fn signs_in_and_out_with_the_daemon() {
     ui.act(Act::SignOut);
     ui.until(|ui| ui.toast.is_some());
     assert!(ui.change(|ui| ui.screen == Screen::Home));
+}
+
+fn nothing_chosen() -> Folders {
+    Folders { paths: Vec::new(), chosen: false }
+}
+
+/// Opens the app right after somebody's first sign-in on this computer.
+fn setting_up(size: (f32, f32), user: User) -> Ui {
+    let mut ui = starting(size);
+    ui.change(|ui| ui.sign_in.folders = Some(nothing_chosen()));
+    ui.hear(State::SignedIn(user), None);
+    assert!(ui.change(|ui| ui.screen == Screen::Setup && ui.back.is_empty()));
+    ui
+}
+
+/// Folders and files to choose from. They're gone when this is.
+struct Things(std::path::PathBuf);
+
+impl Things {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("renao-things-{name}-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn folder(&self, name: &str) -> std::path::PathBuf {
+        let path = self.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn file(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+}
+
+impl Drop for Things {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn hold_paths(ui: &mut Ui, x: f32, y: f32, paths: &[std::path::PathBuf]) {
+    let position = point(px(x), px(y));
+    let paths = ExternalPaths(paths.iter().cloned().collect());
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }));
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+}
+
+fn drop_paths(ui: &mut Ui, x: f32, y: f32, paths: &[std::path::PathBuf]) {
+    hold_paths(ui, x, y, paths);
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Submit { position: point(px(x), px(y)) }));
+    ui.until(|ui| ui.setup.busy.is_none());
+}
+
+// Where the buttons are in a wide window.
+const SKIP_YOU: (f32, f32) = (598., 580.);
+const CONTINUE: (f32, f32) = (762., 580.);
+const BACK: (f32, f32) = (537., 564.);
+const SKIP_FOLDERS: (f32, f32) = (630., 564.);
+const START: (f32, f32) = (775., 564.);
+const FOLDERS: (f32, f32) = (560., 440.);
+
+#[test]
+fn setting_up_waits_for_the_folders() {
+    let mut ui = starting(WIDE);
+    ui.change(|ui| ui.sign_in.folders = None);
+    ui.hear(State::SignedIn(ada()), None);
+    assert!(ui.change(|ui| ui.screen == Screen::SignIn));
+    ui.change(|ui| ui.folders_changed(nothing_chosen()));
+    assert!(ui.change(|ui| ui.screen == Screen::Setup));
+    // Shortcuts are for the app behind it.
+    ui.press("cmd-k cmd-,");
+    assert!(ui.change(|ui| ui.command.is_none() && ui.dialog.is_none()));
+
+    let mut ui = starting(WIDE);
+    ui.change(|ui| ui.sign_in.folders = None);
+    ui.hear(State::SignedIn(ada()), None);
+    ui.change(|ui| ui.folders_changed(Folders { paths: vec!["/a/Projects".into()], chosen: true }));
+    ui.change(|ui| {
+        assert!(ui.screen == Screen::Home);
+        assert_eq!(ui.data.settings.folders[0].name, "Projects");
+    });
+}
+
+#[test]
+fn both_steps_can_be_skipped() {
+    let mut ui = setting_up(WIDE, ada());
+    ui.write("x");
+    ui.click(SKIP_YOU.0, SKIP_YOU.1);
+    assert_eq!(ui.change(|ui| ui.setup.step), Step::Folders);
+    ui.click(BACK.0, BACK.1);
+    assert_eq!(ui.change(|ui| ui.setup.step), Step::You);
+    ui.click(SKIP_YOU.0, SKIP_YOU.1);
+    // There's nothing to start yet.
+    ui.click(START.0, START.1);
+    assert!(ui.change(|ui| ui.screen == Screen::Setup));
+    ui.click(SKIP_FOLDERS.0, SKIP_FOLDERS.1);
+    ui.change(|ui| {
+        assert!(ui.screen == Screen::Home && ui.back.is_empty());
+        assert_eq!(ui.person(&ui.data.user).name, "Ada Lovelace");
+    });
+}
+
+#[test]
+fn a_name_is_typed_and_kept() {
+    let mut ui = setting_up(WIDE, User { name: String::new(), ..ada() });
+    assert_eq!(ui.change(|ui| ui.person(&ui.data.user).name.clone()), "ada@example.com");
+    // The field is ready to type in, but there's nothing to save yet.
+    ui.press("enter");
+    assert_eq!(ui.change(|ui| ui.setup.step), Step::You);
+    ui.write("Ada Byron");
+    ui.press("enter");
+    ui.change(|ui| {
+        assert_eq!(ui.setup.step, Step::Folders);
+        assert_eq!(ui.person(&ui.data.user).name, "Ada Byron");
+    });
+}
+
+#[test]
+fn pictures_are_dropped_in() {
+    let things = Things::new("pictures");
+    let me = things.file("me.png", &picture::tests::sample(900, 600, 300, image::ImageFormat::Png));
+    let letter = things.file("letter.pdf", b"%PDF-1.7");
+    let mut ui = setting_up(WIDE, ada());
+    drop_paths(&mut ui, 550., 410., &[letter]);
+    assert_eq!(ui.change(|ui| ui.setup.problem.clone()), Some(Problem::BadPicture));
+    ui.save("wide-setup-bad-picture");
+    // The message moved it down.
+    drop_paths(&mut ui, 550., 449., &[me]);
+    assert_eq!(ui.change(|ui| ui.setup.problem.clone()), None);
+    ui.save("wide-setup-own-picture");
+    ui.click(CONTINUE.0, CONTINUE.1);
+    assert!(ui.change(|ui| ui.person(&ui.data.user).picture.is_some()));
+
+    // "Remove"
+    ui.click(BACK.0, BACK.1);
+    ui.click(711., 397.);
+    ui.click(CONTINUE.0, CONTINUE.1);
+    assert!(ui.change(|ui| ui.setup.step == Step::Folders && ui.person(&ui.data.user).picture.is_none()));
+}
+
+#[test]
+fn folders_are_dropped_in() {
+    let things = Things::new("folders");
+    let (projects, photos) = (things.folder("Projects"), things.folder("Photos"));
+    let file = things.file("notes.txt", b"");
+    let mut ui = setting_up(WIDE, ada());
+    ui.click(SKIP_YOU.0, SKIP_YOU.1);
+
+    hold_paths(&mut ui, FOLDERS.0, FOLDERS.1, std::slice::from_ref(&file));
+    assert_eq!(ui.change(|ui| ui.setup.over.clone()), None);
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Exited));
+    hold_paths(&mut ui, FOLDERS.0, FOLDERS.1, std::slice::from_ref(&projects));
+    assert_eq!(ui.change(|ui| ui.setup.over.clone()).as_deref(), Some("Projects"));
+    ui.save("wide-setup-dropping");
+    ui.send(PlatformInput::FileDrop(FileDropEvent::Exited));
+    assert_eq!(ui.change(|ui| ui.setup.over.clone()), None);
+
+    drop_paths(&mut ui, FOLDERS.0, FOLDERS.1, &[projects.clone(), file]);
+    drop_paths(&mut ui, FOLDERS.0, FOLDERS.1, &[projects.clone(), photos]);
+    let names = |ui: &Renao| ui.setup.folders.iter().map(|f| f.name.to_string()).collect::<Vec<_>>();
+    assert_eq!(ui.change(|ui| names(ui)), ["Projects", "Photos"]);
+    ui.save("wide-setup-two-folders");
+    // The first one's cross
+    ui.click(826., 402.);
+    assert_eq!(ui.change(|ui| names(ui)), ["Photos"]);
+    ui.click(START.0, START.1);
+    ui.change(|ui| {
+        assert!(ui.screen == Screen::Home && ui.back.is_empty());
+        assert_eq!(ui.data.settings.folders[0].name, "Photos");
+    });
+}
+
+#[test]
+fn every_setup_card() {
+    let face = picture::image(include_bytes!("../assets/people/priya.png"));
+    let priya = User { name: "Priya Nair".into(), ..ada() };
+    for (size, kind) in [(WIDE, "wide"), (SMALL, "small")] {
+        let mut ui = setting_up(size, priya.clone());
+        ui.change(|ui| {
+            ui.sign_in.signed_in_with = Some(Provider::Google);
+            ui.you().picture = Some(face.clone());
+        });
+        ui.save(&format!("{kind}-setup-you"));
+
+        let mut ui = setting_up(size, User { name: String::new(), ..ada() });
+        ui.save(&format!("{kind}-setup-nothing-yet"));
+        ui.write("Priya Nair");
+        ui.save(&format!("{kind}-setup-name"));
+        ui.change(|ui| ui.setup.problem = Some(Problem::NotSaved));
+        ui.save(&format!("{kind}-setup-not-saved"));
+
+        ui.change(|ui| (ui.setup.step, ui.setup.problem) = (Step::Folders, None));
+        ui.save(&format!("{kind}-setup-folder"));
+        ui.change(|ui| ui.setup.problem = Some(Problem::CantOpen("Documents".into())));
+        ui.save(&format!("{kind}-setup-cant-open"));
+        let folder = |name: &str| data::SyncFolder::at(std::path::Path::new(&format!("/Users/priya/{name}")));
+        ui.change(|ui| (ui.setup.folders, ui.setup.problem) = (vec![folder("Projects")], None));
+        ui.save(&format!("{kind}-setup-chosen"));
+        ui.change(|ui| {
+            ui.setup.folders.extend(["Photos", "Documents", "A folder with a name that is much too long for its row"].map(folder));
+            ui.setup.problem = Some(Problem::CantOpen("Documents".into()));
+        });
+        ui.save(&format!("{kind}-setup-many"));
+    }
+}
+
+/// The whole way, over a real socket.
+#[test]
+fn sets_up_with_the_daemon() {
+    let things = Things::new("daemon");
+    let (projects, locked) = (things.folder("Projects"), things.folder("Locked"));
+    let me = things.file("me.jpg", &picture::tests::sample(900, 600, 300, image::ImageFormat::Jpeg));
+
+    let folder = daemon::tests::Folder::new();
+    let fake = daemon::tests::Fake::on_a_new_computer();
+    let _server = fake.serve(&folder.socket());
+    let mut ui = Ui::open(WIDE);
+    ui.window.update(&mut ui.cx, |ui, _, cx| ui.connect(folder.daemon(), cx)).unwrap();
+    ui.until(|ui| ui.screen == Screen::Setup);
+
+    drop_paths(&mut ui, 550., 410., &[me]);
+    ui.change(|ui| ui.fill("your-name", "Countess", false));
+    fake.user.lock().unwrap().stuck = true;
+    ui.click(CONTINUE.0, CONTINUE.1);
+    ui.until(|ui| ui.setup.problem == Some(Problem::NotSaved));
+    fake.user.lock().unwrap().stuck = false;
+    // The message moved the button down.
+    ui.click(CONTINUE.0, 619.);
+    ui.until(|ui| ui.setup.step == Step::Folders);
+    {
+        let user = fake.user.lock().unwrap();
+        assert_eq!((user.name.as_deref(), user.pictures), (Some("Countess"), 1));
+        assert!(user.picture.starts_with(b"\x89PNG"));
+    }
+
+    drop_paths(&mut ui, FOLDERS.0, FOLDERS.1, &[projects.clone(), locked]);
+    ui.change(|ui| {
+        assert_eq!(ui.setup.problem, Some(Problem::CantOpen("Locked".into())));
+        assert_eq!(ui.setup.folders.len(), 1);
+        assert_eq!(ui.data.settings.folders.len(), 0);
+    });
+    ui.window.update(&mut ui.cx, |ui, _, cx| ui.start_syncing(cx)).unwrap();
+    ui.until(|ui| ui.screen == Screen::Home && ui.data.settings.folders.len() == 1);
+    assert_eq!(fake.user.lock().unwrap().folders, Some(vec![projects.to_string_lossy().into_owned()]));
+    ui.change(|ui| {
+        let you = ui.person(&ui.data.user);
+        assert!(you.name == "Countess" && you.picture.is_some());
+    });
+
+    // Settings changes the same list, and says so if it can't.
+    let bad = things.0.join("Locked");
+    ui.window.update(&mut ui.cx, |ui, _, cx| ui.change_folders(vec![bad], cx)).unwrap();
+    ui.until(|ui| ui.toast.is_some());
+    assert_eq!(ui.change(|ui| ui.data.settings.folders.len()), 1);
+    ui.window.update(&mut ui.cx, |ui, _, cx| ui.change_folders(Vec::new(), cx)).unwrap();
+    ui.until(|ui| ui.data.settings.folders.is_empty());
+}
+
+#[test]
+fn skipping_is_remembered() {
+    let folder = daemon::tests::Folder::new();
+    let fake = daemon::tests::Fake::on_a_new_computer();
+    let _server = fake.serve(&folder.socket());
+    let mut ui = Ui::open(WIDE);
+    ui.window.update(&mut ui.cx, |ui, _, cx| ui.connect(folder.daemon(), cx)).unwrap();
+    ui.until(|ui| ui.screen == Screen::Setup);
+    ui.click(SKIP_YOU.0, SKIP_YOU.1);
+    ui.click(SKIP_FOLDERS.0, SKIP_FOLDERS.1);
+    assert!(ui.change(|ui| ui.screen == Screen::Home));
+    ui.until(|_| fake.user.lock().unwrap().folders == Some(Vec::new()));
+    assert_eq!(fake.user.lock().unwrap().name, None);
+}
+
+#[test]
+fn an_older_daemon_goes_straight_to_home() {
+    let folder = daemon::tests::Folder::new();
+    let _server = daemon::tests::serve_old(&folder.socket());
+    let mut ui = Ui::open(WIDE);
+    ui.window.update(&mut ui.cx, |ui, _, cx| ui.connect(folder.daemon(), cx)).unwrap();
+    ui.until(|ui| ui.screen == Screen::Home);
 }
 
 fn open_a_select(ui: &mut Renao) {

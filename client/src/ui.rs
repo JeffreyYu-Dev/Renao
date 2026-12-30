@@ -210,6 +210,10 @@ pub fn avatar(person: &Person) -> Div {
 
 /// Someone's picture, or their initials without one.
 pub fn avatar_of(person: &Person, size: f32) -> Div {
+    if let Some(picture) = &person.picture {
+        let picture = img(picture.clone()).size_full().rounded_full();
+        return div().size(px(size)).flex_none().rounded_full().child(picture);
+    }
     if let Some(photo) = &person.photo {
         let photo = img(format!("people/{photo}.png")).size_full().rounded_full();
         return div().size(px(size)).flex_none().rounded_full().child(photo);
