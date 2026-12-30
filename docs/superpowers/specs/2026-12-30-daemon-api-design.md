@@ -188,7 +188,7 @@ answers, the old socket file is removed.
 `daemon.rs` has `start_sign_in`, `sign_out` and `watch`, and its own `Session`
 type. That type has one more state, `NotRunning`, for when the daemon can't be
 reached. It then tries again after 1 second, waiting twice as long each time, up
-to 30 seconds.
+to 5 seconds.
 
 The Rust gRPC library, `tonic`, needs the `tokio` runtime, which GPUI doesn't use.
 `daemon.rs` runs it on one background thread and passes results to GPUI over a

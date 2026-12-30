@@ -25,7 +25,7 @@ mod proto {
 
 /// Waits before looking for the daemon again. Each is twice as long as the last.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
-const MAX_RETRY: Duration = Duration::from_secs(30);
+const MAX_RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Provider {
@@ -232,8 +232,8 @@ impl From<proto::User> for User {
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(all(test, unix))]
+pub mod tests {
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -256,7 +256,7 @@ mod tests {
 
     /// Says that Ada is signed in, and keeps whoever watches.
     #[derive(Clone, Default)]
-    struct Fake {
+    pub struct Fake {
         watchers: Arc<Mutex<Vec<Watcher>>>,
     }
 
@@ -290,7 +290,7 @@ mod tests {
 
     impl Fake {
         /// Runs until the runtime is dropped.
-        fn serve(&self, socket: &Path) -> Runtime {
+        pub fn serve(&self, socket: &Path) -> Runtime {
             _ = std::fs::remove_file(socket);
             let runtime = Runtime::new().unwrap();
             let listener = runtime.block_on(async { UnixListener::bind(socket).unwrap() });
@@ -302,10 +302,10 @@ mod tests {
 
     /// A folder for a socket, with a space in its name like the real one on a
     /// Mac. The usual temporary folder's path is too long for a socket.
-    struct Folder(PathBuf);
+    pub struct Folder(PathBuf);
 
     impl Folder {
-        fn new() -> Self {
+        pub fn new() -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
             let next = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = PathBuf::from(format!("/tmp/renao test {}-{next}", std::process::id()));
@@ -313,11 +313,11 @@ mod tests {
             Self(path)
         }
 
-        fn socket(&self) -> PathBuf {
+        pub fn socket(&self) -> PathBuf {
             self.0.join("daemon.sock")
         }
 
-        fn daemon(&self) -> Daemon {
+        pub fn daemon(&self) -> Daemon {
             Daemon { first_retry: Duration::from_millis(10), ..Daemon::new(self.socket()) }
         }
     }

@@ -1,9 +1,6 @@
 mod blocks;
 mod browser;
 mod command;
-// The sign-in screen will use this. Until then, only its tests do.
-#[cfg(unix)]
-#[allow(dead_code)]
 mod daemon;
 mod data;
 mod devices;
@@ -18,6 +15,7 @@ mod people;
 mod screens;
 mod settings;
 mod sidebar;
+mod sign_in;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
 mod theme;
@@ -28,6 +26,7 @@ use std::{borrow::Cow, cell::Cell, collections::HashMap, rc::Rc, time::Duration}
 
 use blocks::Writing;
 use command::Command;
+use daemon::Daemon;
 use data::{Adding, Data};
 use dialogs::Dialog;
 use drop::Dropping;
@@ -39,6 +38,7 @@ use gpui::{
     size,
 };
 use menus::{Act, Menu};
+use sign_in::SignIn;
 use ui::*;
 
 actions!(renao, [Find, ToggleSidebar, Dismiss, OpenSettings, Quit]);
@@ -71,8 +71,8 @@ impl AssetSource for Assets {
             "check" "chevron-down" "chevron-right" "chevron-up" "chevrons-up-down" "circle-check"
             "circle-dot" "clock" "cloud" "cloud-download" "cloud-off" "columns-3" "copy" "ellipsis"
             "external-link" "eye" "file" "file-image" "file-spreadsheet" "folder" "folder-input"
-            "folder-open" "folder-plus" "footprints" "git-merge" "grip-vertical" "heading-1"
-            "heading-2" "history" "house" "image" "info" "italic" "kanban" "laptop" "layout-grid"
+            "folder-open" "folder-plus" "footprints" "git-merge" "github" "google" "grip-vertical"
+            "heading-1" "heading-2" "history" "house" "image" "info" "italic" "kanban" "laptop" "layout-grid"
             "lightbulb" "link" "list" "list-checks" "list-filter" "log-out" "logo" "map-pin"
             "message-circle" "monitor" "monitor-smartphone" "moon" "mouse-pointer-2"
             "notebook-text" "palette" "panel-left" "paperclip" "pen-line" "pencil" "plus" "pointer"
@@ -133,10 +133,9 @@ struct Input {
 }
 
 /// Every text field, by id.
-const INPUTS: [&str; 20] = [
+const INPUTS: [&str; 18] = [
     "search", "ask", "invite", "share", "command", "naming", "library", "label", "rule", "email", "find-folder",
-    "theme", "background", "text", "accent", "sign-in-email", "sign-in-password",
-    "write", "reply", "find-card",
+    "theme", "background", "text", "accent", "write", "reply", "find-card",
 ];
 
 /// What the open name field is for.
@@ -192,6 +191,7 @@ impl Toast {
 
 struct Renao {
     data: Data,
+    sign_in: SignIn,
     screen: Screen,
     /// Where the back and forward buttons lead.
     back: Vec<Spot>,
@@ -282,6 +282,7 @@ impl Renao {
         inputs.get_mut("search").unwrap().text = data.search.query.clone();
         Self {
             data,
+            sign_in: SignIn::default(),
             screen: Screen::Home,
             back: Vec::new(),
             forward: Vec::new(),
@@ -629,10 +630,7 @@ impl Renao {
         let caret = (focused && !all).then(|| {
             div().w(px(1.5)).h(px(size + 4.)).flex_none().bg(rgb(ACCENT))
         });
-        let shown: SharedString = match id {
-            "sign-in-password" if self.picked("password", "Show") == "Show" => "•".repeat(value.chars().count()).into(),
-            _ => value.clone().into(),
-        };
+        let shown: SharedString = value.clone().into();
         let content = if value.is_empty() {
             row().children(caret).child(text(size, MUTE, placeholder))
         } else {
@@ -719,8 +717,6 @@ impl Renao {
             "label" => self.create_label(),
             "rule" => self.create_rule(),
             "theme" => self.save_theme(),
-            "sign-in-email" => self.focus_next = Some("sign-in-password"),
-            "sign-in-password" => self.go(Screen::Home),
             _ => {}
         }
     }
@@ -839,7 +835,7 @@ impl Render for Renao {
             .line_height(gpui::relative(1.4))
             .text_color(rgb(INK));
         if self.screen == Screen::SignIn {
-            return root.child(self.sign_in(window, cx));
+            return root.child(self.sign_in_screen(cx));
         }
 
         let screen = match self.screen.clone() {
@@ -1000,11 +996,13 @@ fn main() {
                 })
                 .detach();
                 // `MOMENT=stuck` starts at one of the moments in moments.json.
-                let data = match std::env::var("MOMENT") {
-                    Ok(moment) => data::load_moment(&moment),
-                    Err(_) => data::load(),
-                };
-                Renao::new(data, window, cx)
+                // Those have nobody to sign in.
+                if let Ok(moment) = std::env::var("MOMENT") {
+                    return Renao::new(data::load_moment(&moment), window, cx);
+                }
+                let mut app = Renao::new(data::load(), window, cx);
+                app.connect(Daemon::new(daemon::socket_path().unwrap_or_default()), cx);
+                app
             })
         })
             .detach_and_log_err(cx);

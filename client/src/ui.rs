@@ -231,7 +231,7 @@ pub fn avatar_of(person: &Person, size: f32) -> Div {
         .text_color(rgb(ink))
         .text_size(px((size * 0.42).max(7.)))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(person.id.clone())
+        .child(person.initials())
 }
 
 pub fn file_icon(name: &str, folder: bool) -> &'static str {

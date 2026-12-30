@@ -13,6 +13,7 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use crate::{
     Assets, Naming, Renao, Screen, bind_keys,
     blocks::Line,
+    daemon::{self, Daemon, Failure, Provider, Session, State, User},
     data::{self, BlockKind, Data, Sheet},
     dialogs::Dialog,
     files::Sort,
@@ -75,6 +76,17 @@ impl Ui {
             .unwrap();
         self.draw();
         result
+    }
+
+    /// Says yes to the open question.
+    fn answer(&mut self) {
+        self.window.update(&mut self.cx, |ui, _, cx| ui.answer(cx)).unwrap();
+        self.draw();
+    }
+
+    /// What the daemon would say.
+    fn hear(&mut self, state: State, failure: Option<Failure>) {
+        self.change(|ui| ui.session_changed(Session { state, failure }));
     }
 
     fn draw(&mut self) {
@@ -184,6 +196,17 @@ impl Ui {
     fn picture(&mut self) -> image::RgbaImage {
         let window = self.any();
         self.cx.capture_screenshot(window).unwrap()
+    }
+
+    /// Waits for something that takes real time.
+    fn until(&mut self, done: impl Fn(&Renao) -> bool) {
+        for _ in 0..500 {
+            if self.change(|ui| done(ui)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it never happened");
     }
 
     fn wait(&mut self, milliseconds: u64) {
@@ -584,8 +607,8 @@ fn deleting_can_be_undone_and_put_back() {
     // Two people are in it, so it asks first.
     ui.change(|ui| {
         assert_eq!(ui.dialog, Some(Dialog::DeleteInUse));
-        ui.answer();
     });
+    ui.answer();
     ui.save("toast");
     ui.change(|ui| {
         assert!(ui.here().iter().all(|f| f.name != "Soil report.docx"));
@@ -794,7 +817,7 @@ fn leaving_a_library_leaves_a_working_app() {
     // Return doesn't answer. The button does.
     ui.press("enter");
     assert!(ui.change(|ui| ui.dialog.is_some()));
-    ui.change(Renao::answer);
+    ui.answer();
     assert!(ui.change(|ui| ui.screen == Screen::AllFiles && ui.data.groups[1].libraries.len() == 1));
     ui.change(|ui| ui.go(Screen::Library));
 }
@@ -813,18 +836,163 @@ fn right_click_opens_a_menu_and_escape_closes_it() {
     assert!(ui.change(|ui| ui.dialog.is_none()));
 }
 
+fn ada() -> User {
+    User { id: "1".into(), name: "Ada Lovelace".into(), email: "ada@example.com".into() }
+}
+
+/// Opens the app the way it starts, before the daemon has said anything.
+fn starting(size: (f32, f32)) -> Ui {
+    let mut ui = Ui::open(size);
+    ui.change(|ui| {
+        ui.sign_in.session = None;
+        ui.go(Screen::SignIn);
+    });
+    ui
+}
+
 #[test]
-fn signing_out_and_in() {
+fn signing_out_of_the_sample_and_in() {
     let mut ui = Ui::open(WIDE);
     ui.act(Act::SignOut);
     assert_eq!(ui.change(|ui| ui.dialog.clone()), Some(Dialog::SignOut));
-    ui.change(Renao::answer);
+    ui.answer();
     assert!(ui.change(|ui| ui.screen == Screen::SignIn));
-    ui.write("priya@example.com");
-    ui.press("enter");
-    ui.write("secret");
-    ui.save("wide-sign-in-filled");
-    ui.press("enter");
+    // "Continue with GitHub"
+    ui.click(680., 421.);
+    assert!(ui.change(|ui| ui.screen == Screen::Home && ui.back.is_empty()));
+}
+
+#[test]
+fn opens_at_home_when_signed_in() {
+    let mut ui = starting(WIDE);
+    ui.hear(State::SignedIn(ada()), None);
+    ui.change(|ui| {
+        assert!(ui.screen == Screen::Home && ui.back.is_empty() && ui.data.online);
+        let you = ui.person(&ui.data.user);
+        assert_eq!((you.name.as_ref(), you.email.as_ref()), ("Ada Lovelace", "ada@example.com"));
+        assert_eq!((you.initials(), you.photo.as_ref()), ("AL".into(), None));
+        ui.dialog = Some(Dialog::Settings(Tab::Account));
+    });
+    ui.save("wide-signed-in");
+}
+
+#[test]
+fn opens_offline_without_the_server() {
+    let mut ui = starting(WIDE);
+    ui.hear(State::Unavailable(Some(ada())), None);
+    assert!(ui.change(|ui| ui.screen == Screen::Home && !ui.data.online));
+    ui.hear(State::SignedIn(ada()), None);
+    assert!(ui.change(|ui| ui.data.online));
+}
+
+/// Someone who is working isn't sent anywhere.
+#[test]
+fn news_from_the_daemon_leaves_the_page_open() {
+    let mut ui = starting(WIDE);
+    ui.hear(State::SignedIn(ada()), None);
+    ui.change(|ui| ui.go(Screen::Labels));
+    for state in [State::NotRunning, State::Unavailable(Some(ada())), State::Unavailable(None), State::SignedIn(ada())] {
+        ui.hear(state, None);
+        assert!(ui.change(|ui| ui.screen == Screen::Labels));
+    }
+}
+
+#[test]
+fn a_session_that_ends_leads_to_the_sign_in_screen() {
+    let mut ui = starting(WIDE);
+    ui.hear(State::SignedIn(ada()), None);
+    ui.change(|ui| ui.open(Dialog::NewLibrary));
+    ui.hear(State::SignedOut, None);
+    assert!(ui.change(|ui| ui.screen == Screen::SignIn && ui.dialog.is_none()));
+}
+
+#[test]
+fn continuing_offline_stays_in_the_app() {
+    let mut ui = starting(WIDE);
+    ui.hear(State::NotRunning, None);
+    ui.change(Renao::continue_offline);
+    assert!(ui.change(|ui| ui.screen == Screen::Home && !ui.data.online));
+    ui.hear(State::SignedOut, None);
+    assert!(ui.change(|ui| ui.screen == Screen::Home));
+}
+
+#[test]
+fn waiting_ends_with_the_sign_in() {
+    let page = || Some("https://example.com".to_string());
+    let mut ui = starting(WIDE);
+    ui.hear(State::SignedOut, None);
+    ui.change(|ui| ui.sign_in.page = page());
+    ui.hear(State::SigningIn, None);
+    assert!(ui.change(|ui| ui.sign_in.page.is_some()));
+    ui.hear(State::SignedOut, Some(Failure::Cancelled));
+    assert!(ui.change(|ui| ui.sign_in.page.is_none()));
+
+    // "Go back"
+    ui.hear(State::SigningIn, None);
+    ui.change(|ui| ui.sign_in.page = page());
+    ui.click(766., 526.);
+    assert!(ui.change(|ui| ui.sign_in.page.is_none()));
+}
+
+#[test]
+fn every_sign_in_card() {
+    let states = [
+        ("checking", None),
+        ("choose", Some((State::SignedOut, None))),
+        ("no-server", Some((State::Unavailable(None), None))),
+        ("not-running", Some((State::NotRunning, None))),
+        ("cancelled", Some((State::SignedOut, Some(Failure::Cancelled)))),
+        ("not-verified", Some((State::SignedOut, Some(Failure::EmailNotVerified)))),
+        ("timed-out", Some((State::SignedOut, Some(Failure::TimedOut)))),
+        ("failed", Some((State::SignedOut, Some(Failure::Other)))),
+    ];
+    for (size, kind) in [(WIDE, "wide"), (SMALL, "small")] {
+        let mut ui = starting(size);
+        for (name, state) in states.clone() {
+            if let Some((state, failure)) = state {
+                ui.hear(state, failure);
+            }
+            assert!(ui.change(|ui| ui.screen == Screen::SignIn));
+            ui.save(&format!("{kind}-sign-in-{name}"));
+        }
+        ui.hear(State::SignedOut, None);
+        ui.change(|ui| ui.sign_in.untold = true);
+        ui.save(&format!("{kind}-sign-in-untold"));
+        ui.hear(State::SigningIn, None);
+        for provider in [Provider::GitHub, Provider::Google] {
+            ui.change(|ui| {
+                ui.sign_in.provider = provider;
+                ui.sign_in.page = Some("https://example.com".into());
+            });
+            ui.save(&format!("{kind}-sign-in-waiting-{provider:?}"));
+        }
+    }
+}
+
+/// The whole way, over a real socket.
+#[test]
+fn signs_in_and_out_with_the_daemon() {
+    let folder = daemon::tests::Folder::new();
+    let fake = daemon::tests::Fake::default();
+    let server = fake.serve(&folder.socket());
+    let mut ui = Ui::open(WIDE);
+    let connect = |ui: &mut Ui, daemon: Daemon| ui.window.update(&mut ui.cx, |ui, _, cx| ui.connect(daemon, cx)).unwrap();
+    connect(&mut ui, folder.daemon());
+    assert!(ui.change(|ui| ui.screen == Screen::SignIn && ui.sign_in.session.is_none()));
+    ui.until(|ui| ui.screen == Screen::Home);
+    ui.change(|ui| ui.data.sync.active.clear());
+    ui.act(Act::SignOut);
+    ui.until(|ui| ui.screen == Screen::SignIn);
+    // "Continue with GitHub"
+    ui.click(680., 421.);
+    ui.until(|ui| ui.sign_in.page.as_deref() == Some("https://example.com/PROVIDER_GITHUB"));
+
+    // Signing out can't work without the daemon, so it says so and stays.
+    ui.hear(State::SignedIn(ada()), None);
+    drop(server);
+    ui.until(|ui| ui.sign_in.session.as_ref().is_some_and(|s| s.state == State::NotRunning));
+    ui.act(Act::SignOut);
+    ui.until(|ui| ui.toast.is_some());
     assert!(ui.change(|ui| ui.screen == Screen::Home));
 }
 
@@ -1042,7 +1210,9 @@ fn a_note_is_deleted_and_put_back() {
     ui.press("cmd-backspace");
     ui.change(|ui| {
         assert_eq!(ui.dialog, Some(Dialog::DeleteNote("north-border".into())));
-        ui.answer();
+    });
+    ui.answer();
+    ui.change(|ui| {
         assert!(ui.note_at("planting-schedule").is_none(), "the page inside goes too");
         assert!(ui.data.notes.len() < all);
         ui.go(Screen::Deleted);
@@ -1186,8 +1356,8 @@ fn devices_connect_and_disconnect() {
     ui.change(|ui| ui.close_dialog());
     let at = ui.change(|ui| ui.device);
     ui.act(Act::Disconnect(at));
+    ui.answer();
     ui.change(|ui| {
-        ui.answer();
         assert_eq!(ui.data.devices.len(), count);
         ui.undo();
         assert_eq!(ui.data.devices.len(), count + 1);

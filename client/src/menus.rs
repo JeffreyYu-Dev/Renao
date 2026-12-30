@@ -1112,7 +1112,7 @@ impl Renao {
             }
             Act::Settings => self.open(Dialog::Settings(Tab::Themes)),
             Act::Pause => self.data.sync.paused ^= true,
-            Act::SignOut if self.data.sync.active.is_empty() => self.sign_out(),
+            Act::SignOut if self.data.sync.active.is_empty() => self.sign_out(cx),
             Act::SignOut => self.open(Dialog::SignOut),
             Act::NewLabel => self.open(Dialog::NewLabel { inside: None, chosen: false }),
             Act::NewLabelFor => self.open(Dialog::NewLabel { inside: None, chosen: true }),
@@ -1244,14 +1244,6 @@ impl Renao {
 
     fn see_history(&mut self, at: At) {
         self.visit_spot(crate::Spot { screen: Screen::History, folder: (at, Vec::new()) });
-    }
-
-    pub fn sign_out(&mut self) {
-        self.dialog = None;
-        self.go(Screen::SignIn);
-        self.back.clear();
-        self.forward.clear();
-        self.fill("sign-in-email", "", false);
     }
 
     /// Saves an old version of the open file next to it.

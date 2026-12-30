@@ -1,9 +1,9 @@
 # Renao
 
-A file sync app. `client/` is the desktop app (Rust, GPUI), which runs on sample
-data for now. `daemon/` (Go) runs on each computer, with the sync engine and this
-computer's session. `server/` (Go) has users, sign-in and sessions, on Postgres.
-See `server/README.md`.
+A file sync app. `client/` is the desktop app (Rust, GPUI). Signing in is real, and
+the rest runs on sample data for now. `daemon/` (Go) runs on each computer, with the
+sync engine and this computer's session. `server/` (Go) has users, sign-in and
+sessions, on Postgres. See `server/README.md`.
 
 ## The app and the daemon
 
@@ -89,7 +89,8 @@ All of it is in `client/src/`.
 | Title bar, sidebar, icon rail                                       | `sidebar.rs`                                     |
 | Library, file list and file details panel                           | `browser.rs`                                     |
 | Home, Labels, Devices, Notes                                        | `home.rs`, `labels.rs`, `devices.rs`, `notes.rs` |
-| All files, Favourites, Syncing, history, Search, Ask, Team, sign in | `screens.rs`                                     |
+| All files, Favourites, Syncing, history, Search, Ask, Team          | `screens.rs`                                     |
+| Signing in and out, and who is signed in                            | `sign_in.rs`                                     |
 | Working in a file with others                                       | `together.rs`, `people.rs`, `blocks.rs`          |
 | Right-click menus, and commands shared with buttons and shortcuts   | `menus.rs`                                       |
 | Dialogs                                                             | `dialogs.rs`, and `settings.rs` for Settings     |

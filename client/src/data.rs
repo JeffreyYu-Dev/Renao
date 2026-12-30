@@ -104,7 +104,7 @@ pub struct Team {
 
 #[derive(Deserialize, Clone)]
 pub struct Person {
-    /// Initials, also used in the avatar.
+    /// Their initials, in the sample.
     pub id: SharedString,
     pub name: SharedString,
     pub email: SharedString,
@@ -128,6 +128,13 @@ pub struct Person {
 impl Person {
     pub fn first(&self) -> &str {
         self.name.split(' ').next().unwrap_or_default()
+    }
+
+    /// From the first and the last name.
+    pub fn initials(&self) -> String {
+        let mut names = self.name.split_whitespace();
+        let ends = [names.next(), names.next_back()];
+        ends.into_iter().flatten().filter_map(|name| name.chars().next()).flat_map(char::to_uppercase).collect()
     }
 }
 

@@ -251,7 +251,7 @@ impl Renao {
                 ))
         });
         let changed = (!sync.changed.is_empty()).then(|| {
-            section("Changed while Twofold was closed", 4.)
+            section("Changed while Renao was closed", 4.)
                 .flex_none()
                 .child(table(None, sync.changed.iter().map(|t| transfer(t, true))))
         });
@@ -975,100 +975,6 @@ impl Renao {
             );
         Some(card.into_any_element())
     }
-
-    // ---- Sign in ----
-
-    pub fn sign_in(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let enter = |this: &mut Self| {
-            this.go(Screen::Home);
-            this.back.clear();
-        };
-        let box_ = |id: &'static str, hint: &'static str, cx: &mut Context<Self>| {
-            let on = self.inputs[id].focus.is_focused(window);
-            field(40.).rounded(px(8.)).when(on, |d| d.border_color(rgb(ACCENT))).child(self.input(id, hint, window, cx))
-        };
-        let shown = self.picked("password", "Show");
-        let other = if shown == "Show" { "Hide" } else { "Show" };
-        let show = note(shown)
-            .id("show-password")
-            .cursor_pointer()
-            .hover(|s| s.text_color(rgb(INK)))
-            .on_click(Self::on(cx, move |this| {
-                this.picks.insert("password".into(), other.into());
-            }));
-        let labelled = |label: &'static str, content: Div| col().gap(px(6.)).child(name(label)).child(content);
-        let link = |id: &'static str| {
-            text(NOTE, INK, id).id(id).cursor_pointer().hover(|s| s.underline())
-        };
-        let panel = card()
-            .rounded(px(13.))
-            .p(px(28.))
-            .gap(px(18.))
-            .child(
-                col()
-                    .child(img("icons/logo.svg").size(px(40.)).mb(px(14.)))
-                    .child(text(20., INK, "Sign in to Twofold").line_height(px(26.)).font_weight(FontWeight::SEMIBOLD))
-                    .child(text(14., MUTE, "Your files, here and in the cloud")),
-            )
-            .child(labelled("Email", box_("sign-in-email", "name@company.com", cx)))
-            .child(labelled("Password", box_("sign-in-password", "", cx).child(show)))
-            .child(
-                col()
-                    .gap_2()
-                    .child(button("sign-in", None, "Sign in", Style::Solid).h(px(40.)).on_click(Self::on(cx, enter)))
-                    .child(button("sso", None, "Use single sign-on", Style::Outline).h(px(40.)).on_click(Self::on(cx, enter))),
-            )
-            .child(row().justify_between().child(link("Forgot password")).child(link("Create an account")))
-            .child(dashed_line())
-            .child(
-                row()
-                    .id("continue-offline")
-                    .gap_3()
-                    .cursor_pointer()
-                    .child(tile("laptop", 32.))
-                    .child(stack("Continue offline", "Open the files already on this computer").flex_1())
-                    .on_click(Self::on(cx, move |this| {
-                        this.data.online = false;
-                        enter(this);
-                    })),
-            );
-        row()
-            .relative()
-            .size_full()
-            .justify_center()
-            .child(dots().absolute().inset_0())
-            .child(
-                div()
-                    .relative()
-                    .w(px(400.))
-                    .p(px(5.))
-                    .rounded(px(18.))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .bg(rgb(SUB))
-                    .shadow(shadow(16., 48., 0.3))
-                    .child(panel),
-            )
-            .child(self.drag_strip(cx).absolute().top_0().left_0())
-    }
-}
-
-/// A quiet grid of dots.
-fn dots() -> gpui::Canvas<()> {
-    gpui::canvas(
-        |_, _, _| (),
-        |bounds, _, window, _| {
-            let gap = 22.;
-            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            for y in 0..(h / gap) as u32 {
-                for x in 0..(w / gap) as u32 {
-                    let at = bounds.origin + gpui::point(px((x as f32 + 0.5) * gap), px((y as f32 + 0.5) * gap));
-                    let dot = gpui::Bounds::new(at, gpui::size(px(1.5), px(1.5)));
-                    window.paint_quad(gpui::fill(dot, rgb(BAR)));
-                }
-            }
-        },
-    )
 }
 
 fn tile_of(icon_name: &str, color: Color) -> Div {

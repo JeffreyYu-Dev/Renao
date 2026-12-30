@@ -1115,7 +1115,7 @@ impl Renao {
             this.copy_text(this.data.code.to_string(), "Code copied", cx);
             cx.notify();
         }));
-        let detail = "Open Twofold on it, choose Connect, and enter this code";
+        let detail = "Open Renao on it, choose Connect, and enter this code";
         let body = col().child(code.pt_1()).children(waiting);
         self.dialog_frame(480., "monitor-smartphone", "Connect a device", detail, body, None, vec![self.cancel(cx), copy], cx)
     }
@@ -1592,7 +1592,10 @@ impl Renao {
             ),
         };
         let go = button("answer", None, label, if danger { Style::Danger } else { Style::Solid })
-            .on_click(Self::on(cx, Self::answer));
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.answer(cx);
+                cx.notify();
+            }));
         self.outer(420.).child(
             card()
                 .rounded(px(12.))
@@ -1609,7 +1612,7 @@ impl Renao {
     }
 
     /// Yes to the open question.
-    pub fn answer(&mut self) {
+    pub fn answer(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = self.dialog.take() else { return };
         match dialog {
             Dialog::GoBack(file, i) => {
@@ -1654,7 +1657,7 @@ impl Renao {
             Dialog::DeleteNote(id) => self.delete_note(&id),
             Dialog::DeleteInUse => self.delete_chosen(),
             Dialog::Disconnect(i) => self.disconnect(i),
-            _ => self.sign_out(),
+            _ => self.sign_out(cx),
         }
     }
 
