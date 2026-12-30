@@ -150,11 +150,11 @@ func TestSyncsChosenFolders(t *testing.T) {
 		return false
 	}
 
-	chosen <- folders.Status{Paths: []string{a}}
+	chosen <- folders.Status{Folders: []folders.Folder{{Path: a}}}
 	if !changed(a) {
 		t.Error("the first folder isn't syncing")
 	}
-	chosen <- folders.Status{Paths: []string{b}}
+	chosen <- folders.Status{Folders: []folders.Folder{{Path: b}}}
 	if !changed(b) {
 		t.Error("the new folder isn't syncing")
 	}

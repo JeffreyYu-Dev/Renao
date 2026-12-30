@@ -36,7 +36,7 @@ func expect(t *testing.T, statuses <-chan Status, chosen bool, paths ...string) 
 	t.Helper()
 	select {
 	case got := <-statuses:
-		if got.Chosen != chosen || !slices.Equal(got.Paths, paths) {
+		if got.Chosen != chosen || !slices.Equal(got.Paths(), paths) {
 			t.Fatalf("got %+v, want %t %q", got, chosen, paths)
 		}
 	case <-time.After(5 * time.Second):
@@ -136,7 +136,7 @@ func TestKeepsFoldersThatAreAway(t *testing.T) {
 	if err := f.Set([]string{drive}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(drive); err != nil {
+	if err := os.RemoveAll(drive); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Set([]string{drive, other}); err != nil {
@@ -145,8 +145,86 @@ func TestKeepsFoldersThatAreAway(t *testing.T) {
 }
 
 func TestRoots(t *testing.T) {
-	status := Status{Paths: []string{"/a/b", "/a", "/ab", "/c/..d", "/c/..d/e"}}
-	if got, want := status.Roots(), []string{"/a", "/ab", "/c/..d"}; !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+	var status Status
+	for _, path := range []string{"/a/b", "/a", "/ab", "/c/..d", "/c/..d/e"} {
+		status.Folders = append(status.Folders, Folder{Path: path})
 	}
+	want := []Folder{{Path: "/a"}, {Path: "/ab"}, {Path: "/c/..d"}}
+	if got := status.Roots(); !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// markerIn reads the marker in a folder.
+func markerIn(t *testing.T, folder string) string {
+	t.Helper()
+	marker, err := os.ReadFile(filepath.Join(folder, ".renao", "id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(marker)
+}
+
+func TestMarkers(t *testing.T) {
+	db := newDatabase(t)
+	first, a, b := t.TempDir(), t.TempDir(), t.TempDir()
+
+	before := (<-open(t, db, first).Watch(t.Context())).Folders
+	if len(before) != 1 || before[0].ID == 0 || before[0].Marker != markerIn(t, first) {
+		t.Fatalf("the first folder: got %+v", before)
+	}
+	again := <-open(t, db, first).Watch(t.Context())
+	if !slices.Equal(again.Folders, before) || again.Chosen {
+		t.Errorf("after a restart: got %+v, want %+v", again, before)
+	}
+
+	f := open(t, db, first)
+	for _, paths := range [][]string{{a}, {b, a}} {
+		if err := f.Set(paths); err != nil {
+			t.Fatal(err)
+		}
+		folders := (<-f.Watch(t.Context())).Folders
+		for i, folder := range folders {
+			if folder.ID == 0 || folder.Path != paths[i] || folder.Marker != markerIn(t, folder.Path) {
+				t.Errorf("got %+v", folder)
+			}
+		}
+		if got := (<-open(t, db).Watch(t.Context())).Folders; !slices.Equal(got, folders) {
+			t.Errorf("after a restart: got %+v, want %+v", got, folders)
+		}
+	}
+}
+
+// Folders that were chosen before there were markers get one, if they're there.
+func TestMissingMarkers(t *testing.T) {
+	db := newDatabase(t)
+	there, away := t.TempDir(), filepath.Join(t.TempDir(), "away")
+	if _, err := db.Exec(`
+		INSERT INTO folders (path, position) VALUES (?, 0), (?, 1);
+		INSERT INTO settings (name, value) VALUES ('folders_chosen', 1)`, there, away); err != nil {
+		t.Fatal(err)
+	}
+	folders := (<-open(t, db).Watch(t.Context())).Folders
+	if len(folders) != 2 || folders[0].Marker != markerIn(t, there) || folders[1].Marker != "" {
+		t.Errorf("got %+v", folders)
+	}
+}
+
+func TestReadOnlyFolder(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write everywhere")
+	}
+	good, bad := t.TempDir(), t.TempDir()
+	if err := os.Chmod(bad, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, newDatabase(t))
+	if err := f.Set([]string{good}); err != nil {
+		t.Fatal(err)
+	}
+	var cantOpen *CantOpenError
+	if err := f.Set([]string{good, bad}); !errors.As(err, &cantOpen) || cantOpen.Path != bad {
+		t.Errorf("got %v", err)
+	}
+	expect(t, f.Watch(t.Context()), true, good)
 }

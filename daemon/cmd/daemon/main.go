@@ -96,7 +96,10 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 func syncFolders(ctx context.Context, chosen <-chan folders.Status) {
 	syncing := map[string]context.CancelFunc{}
 	for status := range chosen {
-		roots := status.Roots()
+		var roots []string
+		for _, folder := range status.Roots() {
+			roots = append(roots, folder.Path)
+		}
 		for folder, stop := range syncing {
 			if !slices.Contains(roots, folder) {
 				stop()

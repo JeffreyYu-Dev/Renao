@@ -31,7 +31,7 @@ func (f *fakeFolders) Watch(context.Context) <-chan folders.Status {
 }
 
 func TestFolders(t *testing.T) {
-	fake := &fakeFolders{status: folders.Status{Paths: []string{"/a"}, Chosen: true}}
+	fake := &fakeFolders{status: folders.Status{Folders: []folders.Folder{{Path: "/a"}}, Chosen: true}}
 	client := daemonv1.NewFolderServiceClient(dial(t, &fakeSession{}, fake))
 	stream, err := client.WatchFolders(t.Context(), &daemonv1.WatchFoldersRequest{})
 	if err != nil {
