@@ -22,8 +22,8 @@ for {
 }
 ```
 
-It is a package of the `sync-engine` module. Import it as
-`"sync-engine/mincdchash4"`.
+It is a package of the `daemon` module. Import it as
+`"daemon/internal/mincdchash4"`.
 
 ## SIMD support
 

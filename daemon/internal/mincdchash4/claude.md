@@ -1,7 +1,7 @@
 # mincdchash4
 
 Go port of MinCDCHash4 from the Rust crate https://github.com/orlp/mincdc.
-A package of the `sync-engine` module, imported as `sync-engine/mincdchash4`.
+A package of the `daemon` module, imported as `daemon/internal/mincdchash4`.
 SIMD kernels are Go assembly for amd64 (AVX-512F, AVX2, SSE4.1) and arm64
 (NEON). Everything else uses portable Go. No cgo.
 

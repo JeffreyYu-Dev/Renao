@@ -6,7 +6,7 @@ import (
 	"log"
 	"strings"
 
-	"sync-engine/mincdchash4"
+	"daemon/internal/mincdchash4"
 )
 
 const text = "Hello, world! This is an example of MinCDC chunking."
