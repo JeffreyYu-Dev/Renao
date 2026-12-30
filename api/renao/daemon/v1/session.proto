@@ -1,0 +1,93 @@
+// Signing this computer in and out.
+//
+// Add fields and calls freely, but never reuse or renumber them: an app and a
+// daemon of different ages have to understand each other.
+
+syntax = "proto3";
+
+package renao.daemon.v1;
+
+option go_package = "daemon/internal/api/daemonv1";
+
+service SessionService {
+  // Returns the page to open in the browser. How it went arrives in
+  // WatchSession. Starting again replaces a sign-in that's under way.
+  rpc StartSignIn(StartSignInRequest) returns (StartSignInResponse);
+
+  // Signs this computer out, and stops a sign-in that's under way.
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+
+  // Checks with the server, sends the session, then sends it again on each
+  // change.
+  rpc WatchSession(WatchSessionRequest) returns (stream WatchSessionResponse);
+}
+
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_GITHUB = 1;
+  PROVIDER_GOOGLE = 2;
+}
+
+message StartSignInRequest {
+  Provider provider = 1;
+}
+
+message StartSignInResponse {
+  string url = 1;
+}
+
+message SignOutRequest {}
+
+message SignOutResponse {
+  // False if the server couldn't be told. This computer is signed out either
+  // way.
+  bool ended_on_server = 1;
+}
+
+message WatchSessionRequest {}
+
+message WatchSessionResponse {
+  Session session = 1;
+}
+
+message Session {
+  oneof state {
+    SignedOut signed_out = 1;
+    SigningIn signing_in = 2;
+    SignedIn signed_in = 3;
+    Unavailable unavailable = 4;
+  }
+
+  // Why the last sign-in didn't finish. Cleared by the next one, and by signing
+  // out.
+  SignInFailure failure = 5;
+}
+
+message SignedOut {}
+
+message SigningIn {}
+
+message SignedIn {
+  User user = 1;
+}
+
+// The server or the keychain can't be reached.
+message Unavailable {
+  // Whoever was signed in before, if that's known.
+  User user = 1;
+}
+
+message User {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+}
+
+enum SignInFailure {
+  // It didn't fail.
+  SIGN_IN_FAILURE_UNSPECIFIED = 0;
+  SIGN_IN_FAILURE_CANCELLED = 1;
+  SIGN_IN_FAILURE_EMAIL_NOT_VERIFIED = 2;
+  SIGN_IN_FAILURE_TIMED_OUT = 3;
+  SIGN_IN_FAILURE_OTHER = 4;
+}
