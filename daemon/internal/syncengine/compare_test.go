@@ -1,7 +1,9 @@
 package syncengine
 
 import (
-	"reflect"
+	"cmp"
+	"maps"
+	"slices"
 	"testing"
 )
 
@@ -13,6 +15,11 @@ func TestCompare(t *testing.T) {
 		files  = []File
 		folder = map[string]entry
 		dirs   = map[string]map[string]entry
+		update = struct {
+			save   files // what's new in the table, without an id if the file is new
+			remove []int64
+			again  []string
+		}
 	)
 	dir := entry{dir: true}
 	file := func(n int64) entry { return entry{stat: stat(n)} }
@@ -99,10 +106,72 @@ func TestCompare(t *testing.T) {
 		{"only the folder between is gone", files{{1, "a/b/c", stat(1), None, ""}}, dirs{"a": folder{}},
 			update{save: files{{1, "a/b/c", stat(1), Deleted, ""}}}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := compare(test.files, look{dirs: test.dirs}); !reflect.DeepEqual(got, test.want) {
-				t.Errorf("got  %+v\nwant %+v", got, test.want)
-			}
-		})
+		// The folders can come in any order.
+		sorted := slices.Sorted(maps.Keys(test.dirs))
+		backwards := slices.Clone(sorted)
+		slices.Reverse(backwards)
+		for way, order := range map[string][]string{"": sorted, ", backwards": backwards} {
+			t.Run(test.name+way, func(t *testing.T) {
+				x := newIndex(t, newDatabase(t), "/x")
+				apply(t, x, updateOf(test.files))
+				c := comparison{index: x, check: func() error { return nil }}
+				for _, dir := range order {
+					if err := c.add(t.Context(), listing{dir: dir, entries: test.dirs[dir]}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := c.finish(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				want := slices.DeleteFunc(slices.Clone(test.files), func(f File) bool {
+					return slices.Contains(test.want.remove, f.ID) ||
+						slices.ContainsFunc(test.want.save, func(s File) bool { return s.ID == f.ID })
+				})
+				want = append(want, test.want.save...)
+				slices.SortFunc(want, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
+				got, err := x.all(t.Context())
+				expectFiles(t, got, err, want...)
+				if slices.Sort(c.again); !slices.Equal(c.again, test.want.again) {
+					t.Errorf("again: got %q, want %q", c.again, test.want.again)
+				}
+			})
+		}
 	}
+}
+
+func updateOf(files []File) update { return update{save: files} }
+
+// Both halves of a move don't have to be in the same look.
+func TestMoveInTwoLooks(t *testing.T) {
+	x := newIndex(t, newDatabase(t), "/x")
+	apply(t, x, update{save: []File{{1, "a/f", stat(1), None, ""}}})
+	for _, l := range []listing{
+		{dir: "b", entries: map[string]entry{"f": {stat: stat(1)}}},
+		{dir: "a"},
+	} {
+		c := comparison{index: x, check: func() error { return nil }}
+		if err := c.add(t.Context(), l); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.finish(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := x.all(t.Context())
+	expectFiles(t, got, err, File{1, "b/f", stat(1), Moved, "a/f"})
+}
+
+// Two names of one file go away, and one comes: only one of them has moved.
+func TestMoveOnce(t *testing.T) {
+	x := newIndex(t, newDatabase(t), "/x")
+	apply(t, x, update{save: []File{{1, "a", stat(1), None, ""}, {2, "b", stat(1), None, ""}}})
+	c := comparison{index: x, check: func() error { return nil }}
+	if err := c.add(t.Context(), listing{entries: map[string]entry{"c": {stat: stat(1)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.finish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := x.all(t.Context())
+	expectFiles(t, got, err, File{2, "b", stat(1), Deleted, ""}, File{1, "c", stat(1), Moved, "a"})
 }

@@ -1,6 +1,8 @@
 package syncengine
 
 import (
+	"cmp"
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -32,6 +34,41 @@ func rename(t *testing.T, root, from, to string) {
 	if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// look is everything that was found.
+type look struct {
+	dirs       map[string]map[string]entry
+	skipped    map[string]int
+	unreadable []string
+}
+
+func (l *look) add(t *testing.T) func(listing) error {
+	l.dirs, l.skipped = map[string]map[string]entry{}, map[string]int{}
+	return func(found listing) error {
+		if _, twice := l.dirs[found.dir]; twice {
+			t.Errorf("%q was listed twice", found.dir)
+		}
+		if found.unreadable {
+			l.unreadable = append(l.unreadable, found.dir)
+			return nil
+		}
+		l.dirs[found.dir] = found.entries
+		if found.skipped > 0 {
+			l.skipped[found.dir] = found.skipped
+		}
+		return nil
+	}
+}
+
+func lookAll(t *testing.T, lk looker) (l look, err error) {
+	err = lk.all(t.Context(), l.add(t))
+	return l, err
+}
+
+func lookAt(t *testing.T, lk looker, paths ...string) (l look, err error) {
+	err = lk.at(t.Context(), paths, l.add(t))
+	return l, err
 }
 
 // found lists what a look found: folders end in /, and those that were listed have
@@ -72,7 +109,7 @@ func TestLookAll(t *testing.T) {
 	if err := os.Chmod(filepath.Join(root, "a.txt"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	l, err := looker{root: root}.all(t.Context())
+	l, err := lookAll(t, looker{root: root})
 	expectFound(t, l, err,
 		":", ":a.txt", ":.DS_Store", ":.git/", ":d/", ":empty/", ":.Trashes/", "empty:",
 		".git:", ".git:config", "d:", "d:e/", "d/e:", "d/e:b.txt", ".Trashes:", ".Trashes:x")
@@ -94,7 +131,7 @@ func TestLookAll(t *testing.T) {
 }
 
 func TestLookAllNeedsRoot(t *testing.T) {
-	if _, err := (looker{root: filepath.Join(t.TempDir(), "missing")}).all(t.Context()); err == nil {
+	if _, err := lookAll(t, looker{root: filepath.Join(t.TempDir(), "missing")}); err == nil {
 		t.Error("a missing folder was looked at")
 	}
 }
@@ -116,7 +153,7 @@ func TestSkips(t *testing.T) {
 		write(t, root, "bad\xff")
 		want[""]++
 	}
-	l, err := looker{root: root}.all(t.Context())
+	l, err := lookAll(t, looker{root: root})
 	expectFound(t, l, err, ":", ":d/", "d:", "d:a")
 	if !maps.Equal(l.skipped, want) {
 		t.Errorf("skipped %v, want %v", l.skipped, want)
@@ -135,7 +172,7 @@ func TestUnreadable(t *testing.T) {
 		}
 		t.Cleanup(func() { os.Chmod(filepath.Join(root, dir), 0o700) })
 	}
-	l, err := looker{root: root}.all(t.Context())
+	l, err := lookAll(t, looker{root: root})
 	expectFound(t, l, err, ":", ":closed/", ":listed/")
 	slices.Sort(l.unreadable)
 	if !slices.Equal(l.unreadable, []string{"closed", "listed"}) {
@@ -147,7 +184,7 @@ func TestBusy(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "a")
 	for quiet, busy := range map[time.Duration]bool{0: false, time.Hour: true} {
-		l, err := looker{root: root, quiet: quiet}.all(t.Context())
+		l, err := lookAll(t, looker{root: root, quiet: quiet})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +198,7 @@ func TestCapitals(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "photo.jpg")
 	rename(t, root, "photo.jpg", "Photo.jpg")
-	l, err := looker{root: root}.at(t.Context(), []string{"photo.jpg"})
+	l, err := lookAt(t, looker{root: root}, "photo.jpg")
 	expectFound(t, l, err, ":", ":Photo.jpg")
 }
 
@@ -172,7 +209,7 @@ func TestLookAt(t *testing.T) {
 		paths, want []string
 	}{
 		{[]string{"a"}, []string{":", ":a", ":d/", ":other/"}},
-		{[]string{""}, found(must(looker{root: root}.all(t.Context())))},
+		{[]string{""}, found(must(lookAll(t, looker{root: root})))},
 		{[]string{"d/b"}, []string{"d:", "d:b", "d:e/"}},
 		{[]string{"d/e", "d/b"}, []string{"d:", "d:b", "d:e/", "d/e:", "d/e:c"}},
 		{[]string{"d"}, []string{":", ":a", ":d/", ":other/", "d:", "d:b", "d:e/", "d/e:", "d/e:c"}},
@@ -181,7 +218,7 @@ func TestLookAt(t *testing.T) {
 		{[]string{"d/gone/f/g"}, []string{"d:", "d:b", "d:e/"}},
 		{[]string{"a/was/a/folder"}, []string{":", ":a", ":d/", ":other/"}},
 	} {
-		l, err := looker{root: root}.at(t.Context(), test.paths)
+		l, err := lookAt(t, looker{root: root}, test.paths...)
 		expectFound(t, l, err, test.want...)
 	}
 }
@@ -199,32 +236,59 @@ func TestLookAtDoesntFollowLinks(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	l, err := looker{root: root}.at(t.Context(), []string{"link/d/secret", "link"})
+	l, err := lookAt(t, looker{root: root}, "link/d/secret", "link")
 	expectFound(t, l, err, ":")
 }
 
 func TestLookAtHidden(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, ".renao/incoming/x")
-	l, err := looker{root: root}.at(t.Context(), []string{".renao/incoming/x"})
+	l, err := lookAt(t, looker{root: root}, ".renao/incoming/x")
 	expectFound(t, l, err, ":")
 }
 
 func TestOtherDevice(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "a", "drive/x")
-	w, err := newWalk(t.Context(), looker{root: root})
+	var l look
+	w, err := newWalk(t.Context(), looker{root: root}, l.add(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.elsewhere = func(info fs.FileInfo) bool { return info.Name() == "drive" }
 	err = w.everything("")
-	expectFound(t, w.look, err, ":", ":a", ":drive/")
-	if w.skipped[""] != 1 {
-		t.Errorf("skipped %v", w.skipped)
+	expectFound(t, l, err, ":", ":a", ":drive/")
+	if l.skipped[""] != 1 {
+		t.Errorf("skipped %v", l.skipped)
 	}
-	files := []File{{1, "a", w.dirs[""]["a"].stat, None, ""}, {2, "drive/x", stat(1), None, ""}}
-	if u := compare(files, w.look); u.save != nil || u.remove != nil {
-		t.Errorf("its files changed: %+v", u)
+	x := newIndex(t, newDatabase(t), root)
+	files := []File{{1, "a", l.dirs[""]["a"].stat, None, ""}, {2, "drive/x", stat(1), None, ""}}
+	apply(t, x, update{save: files})
+	c := comparison{index: x, check: func() error { return nil }}
+	if err := cmp.Or(c.add(t.Context(), listing{entries: l.dirs[""]}), c.finish(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	got, err := x.all(t.Context())
+	expectFiles(t, got, err, files...)
+}
+
+// Each folder is told about before the next one is listed, so that nobody has to
+// remember them all.
+func TestLooksOneFolderAtATime(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a/x", "b/x", "b/c/x")
+	var order []string
+	lk := looker{root: root, listing: func(dir string) { order = append(order, "list "+dir) }}
+	err := lk.all(t.Context(), func(l listing) error {
+		order = append(order, "tell "+l.dir)
+		return nil
+	})
+	want := []string{"list ", "tell ", "list a", "tell a", "list b", "tell b", "list b/c", "tell b/c"}
+	if err != nil || !slices.Equal(order, want) {
+		t.Errorf("got %q, %v, want %q", order, err, want)
+	}
+	stop := errors.New("stop")
+	if err := lk.all(t.Context(), func(listing) error { return stop }); err != stop {
+		t.Errorf("got %v, want it to stop", err)
 	}
 }

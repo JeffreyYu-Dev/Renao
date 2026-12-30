@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -119,8 +120,22 @@ func testRandom(t *testing.T, r *rand.Rand) {
 
 	for i := range 100 {
 		step(i)
-		if r.IntN(5) == 0 {
+		switch r.IntN(20) {
+		case 0, 1, 2:
 			look(touched, false)
+			touched = nil
+		case 3: // it stops halfway, and starts again as the daemon does
+			ctx, stop := context.WithCancel(t.Context())
+			folders := r.IntN(8)
+			e.looked = func() {
+				if folders--; folders < 0 {
+					stop()
+				}
+			}
+			e.look(ctx, touched, r.IntN(2) == 0)
+			stop()
+			e.looked = func() {}
+			look(nil, true)
 			touched = nil
 		}
 	}

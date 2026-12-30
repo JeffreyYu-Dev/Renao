@@ -13,7 +13,7 @@ import (
 	"maps"
 	"path"
 	"runtime/debug"
-	"slices"
+	"strings"
 	"time"
 )
 
@@ -67,27 +67,25 @@ type engine struct {
 	index  index
 	times  timing
 	report func(State)
-	looked func() // for tests, between looking and using what was found
+	looked func() // for tests, between listing a folder and using what was found
 
-	looker     looker
-	queue      *queue
-	state      State
-	skipped    map[string]int // by folder inside this one
-	unreadable map[string]bool
+	looker  looker
+	queue   *queue
+	state   State
+	leftOut leftOut
 }
 
 func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *engine {
 	return &engine{
-		folder:     folder,
-		index:      index{db: db, folder: folder.ID},
-		times:      times,
-		report:     report,
-		looked:     func() {},
-		looker:     looker{root: folder.Path, quiet: times.quiet},
-		queue:      newQueue(times.quiet, times.longest),
-		state:      State{Folder: folder},
-		skipped:    map[string]int{},
-		unreadable: map[string]bool{},
+		folder:  folder,
+		index:   index{db: db, folder: folder.ID},
+		times:   times,
+		report:  report,
+		looked:  func() {},
+		looker:  looker{root: folder.Path, quiet: times.quiet},
+		queue:   newQueue(times.quiet, times.longest),
+		state:   State{Folder: folder},
+		leftOut: newLeftOut(),
 	}
 }
 
@@ -185,62 +183,65 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 	if len(paths) == 0 && !all {
 		return nil, nil
 	}
-	var found look
-	if all {
-		found, err = e.looker.all(ctx)
-	} else {
-		found, err = e.looker.at(ctx, paths)
+	c := comparison{index: e.index, check: e.here}
+	left := newLeftOut()
+	if !all {
+		left = e.leftOut.clone()
 	}
-	e.looked()
-	// If it went away meanwhile, what was found may be wrong.
-	if !hasMarker(e.folder.Path, e.folder.Marker) {
-		return nil, errAway
+	visit := func(l listing) error {
+		e.looked()
+		if !all {
+			left.forget(l)
+		}
+		left.add(l)
+		if l.unreadable {
+			return nil
+		}
+		e.takeTired(l)
+		return c.add(ctx, l)
+	}
+	if all {
+		err = e.looker.all(ctx, visit)
+	} else {
+		err = e.looker.at(ctx, paths, visit)
+	}
+	if err == nil {
+		err = c.finish(ctx)
+	}
+	// If it went away meanwhile, that explains any error.
+	if away := e.here(); away != nil {
+		return nil, away
 	}
 	if err != nil {
 		return nil, err
 	}
-	e.takeTired(found)
+	e.leftOut = left
+	return c.again, e.update(ctx)
+}
 
-	var known []File
-	if all {
-		known, err = e.index.all(ctx)
-	} else {
-		known, err = e.index.in(ctx, slices.Collect(maps.Keys(found.dirs)), paths)
+// here returns errAway if the folder isn't there. Then what was found may be wrong.
+func (e *engine) here() error {
+	if !hasMarker(e.folder.Path, e.folder.Marker) {
+		return errAway
 	}
-	if err != nil {
-		return nil, err
-	}
-	u := compare(known, found)
-	if err := e.index.apply(ctx, u); err != nil {
-		return nil, err
-	}
-	return u.again, e.update(ctx, found, all)
+	return nil
 }
 
 // takeTired takes files as they are if they've been changing for too long to wait.
-func (e *engine) takeTired(found look) {
+func (e *engine) takeTired(l listing) {
 	now := time.Now()
-	for dir, entries := range found.dirs {
-		for name, file := range entries {
-			if file.busy && e.queue.tired(path.Join(dir, name), now) {
-				file.busy = false
-				entries[name] = file
-			}
+	for name, file := range l.entries {
+		if file.busy && e.queue.tired(path.Join(l.dir, name), now) {
+			file.busy = false
+			l.entries[name] = file
 		}
 	}
 }
 
 // update reports the state if it's another one now.
-func (e *engine) update(ctx context.Context, found look, all bool) error {
-	old := func(dir string) bool { return all || found.settles(dir) }
-	maps.DeleteFunc(e.skipped, func(dir string, _ int) bool { return old(dir) })
-	maps.DeleteFunc(e.unreadable, func(dir string, _ bool) bool { return old(dir) })
-	maps.Copy(e.skipped, found.skipped)
-	for _, dir := range found.unreadable {
-		e.unreadable[dir] = true
-	}
-	next := State{Folder: e.folder, Phase: Watching, Unreadable: len(e.unreadable)}
-	for _, n := range e.skipped {
+func (e *engine) update(ctx context.Context) error {
+	next := State{Folder: e.folder, Phase: Watching, Unreadable: len(e.leftOut.unreadable)}
+	for _, n := range e.leftOut.skipped {
 		next.Skipped += n
 	}
 	var err error
@@ -252,4 +253,49 @@ func (e *engine) update(ctx context.Context, found look, all bool) error {
 		e.report(next)
 	}
 	return nil
+}
+
+// leftOut is what doesn't sync, by folder.
+type leftOut struct {
+	skipped    map[string]int
+	unreadable map[string]bool
+}
+
+func newLeftOut() leftOut { return leftOut{map[string]int{}, map[string]bool{}} }
+
+func (o leftOut) clone() leftOut { return leftOut{maps.Clone(o.skipped), maps.Clone(o.unreadable)} }
+
+func (o leftOut) add(l listing) {
+	if l.skipped > 0 {
+		o.skipped[l.dir] = l.skipped
+	}
+	if l.unreadable {
+		o.unreadable[l.dir] = true
+	}
+}
+
+// forget forgets what's known about a folder that was listed again, and about folders
+// that aren't in it anymore.
+func (o leftOut) forget(l listing) {
+	if l.unreadable {
+		return
+	}
+	old := func(dir string) bool {
+		inside, ok := within(l.dir, dir)
+		name, _, _ := strings.Cut(inside, "/")
+		return ok && (inside == "" || !l.entries[name].dir)
+	}
+	maps.DeleteFunc(o.skipped, func(dir string, _ int) bool { return old(dir) })
+	maps.DeleteFunc(o.unreadable, func(dir string, _ bool) bool { return old(dir) })
+}
+
+// within returns p as seen from dir, which is "" itself.
+func within(dir, p string) (string, bool) {
+	if p == dir {
+		return "", true
+	}
+	if dir == "" {
+		return p, true
+	}
+	return strings.CutPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }

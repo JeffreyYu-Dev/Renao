@@ -3,8 +3,9 @@ package syncengine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path"
-	"slices"
+	"strings"
 )
 
 // index is the table with the files of one folder.
@@ -17,39 +18,86 @@ const selectFiles = `
 	SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from
 	FROM files WHERE folder_id = ? `
 
-func (x index) all(ctx context.Context) ([]File, error) {
-	return x.query(ctx, selectFiles, x.folder)
+// in returns the files directly in dir.
+func (x index) in(ctx context.Context, dir string) ([]File, error) {
+	return x.query(ctx, selectFiles+`AND dir = ?`, x.folder, dir)
 }
 
-// in returns the files directly in dirs and anywhere below deep, each once.
-func (x index) in(ctx context.Context, dirs, deep []string) ([]File, error) {
-	var files []File
-	seen := map[int64]bool{}
-	add := func(query string, args ...any) error {
-		found, err := x.query(ctx, query, args...)
-		for _, f := range found {
-			if !seen[f.ID] {
-				seen[f.ID] = true
-				files = append(files, f)
-			}
-		}
-		return err
+// file returns the one with this id.
+func (x index) file(ctx context.Context, id int64) (File, error) {
+	files, err := x.query(ctx, selectFiles+`AND id = ?`, x.folder, id)
+	if err == nil && len(files) == 0 {
+		err = sql.ErrNoRows
 	}
-	for _, dir := range deep {
-		if dir == "" {
-			return x.all(ctx)
+	if err != nil {
+		return File{}, err
+	}
+	return files[0], nil
+}
+
+// added returns the added files that look like this. That's the same file under
+// another name.
+func (x index) added(ctx context.Context, stat Stat) ([]File, error) {
+	return x.query(ctx, selectFiles+`AND change = 'added'
+		AND inode = ? AND size = ? AND modified_ns = ? AND executable = ? ORDER BY id`,
+		x.folder, stat.Inode, stat.Size, stat.ModifiedNS, stat.Executable)
+}
+
+// folders returns the names of the folders in dir that have files, some of them twice.
+func (x index) folders(ctx context.Context, dir string) ([]string, error) {
+	from, to := below(dir)
+	inside := ""
+	if dir != "" {
+		inside = dir + "/"
+	}
+	var names []string
+	for {
+		// This jumps from folder to folder, and doesn't read all files.
+		var next string
+		err := x.db.QueryRowContext(ctx, `SELECT dir FROM files WHERE folder_id = ? AND dir >= ? AND dir < ? ORDER BY dir LIMIT 1`,
+			x.folder, from, to).Scan(&next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return names, nil
 		}
-		// 0 comes right after /, so between them is everything that starts with dir/.
-		if err := add(selectFiles+`AND dir > ? AND dir < ?`, x.folder, dir+"/", dir+"0"); err != nil {
+		if err != nil {
 			return nil, err
 		}
-	}
-	for _, dir := range slices.Concat(dirs, deep) {
-		if err := add(selectFiles+`AND dir = ?`, x.folder, dir); err != nil {
-			return nil, err
+		name, _, deeper := strings.Cut(next[len(inside):], "/")
+		names = append(names, name)
+		if from = next + "\x00"; deeper {
+			_, from = below(inside + name)
 		}
 	}
-	return files, nil
+}
+
+// present returns the ids of the files anywhere in dir that aren't deleted.
+func (x index) present(ctx context.Context, dir string) (ids []int64, err error) {
+	from, to := below(dir)
+	rows, err := x.db.QueryContext(ctx, `
+		SELECT id FROM files WHERE folder_id = ?1 AND dir = ?2 AND change <> 'deleted'
+		UNION ALL
+		SELECT id FROM files WHERE folder_id = ?1 AND dir >= ?3 AND dir < ?4 AND change <> 'deleted'`,
+		x.folder, dir, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// below returns the range of all folders in dir, at any depth: from <= x < to.
+func below(dir string) (from, to string) {
+	if dir == "" {
+		return "\x01", "\xff" // no folder's name is outside that
+	}
+	return dir + "/", dir + "0" // 0 comes right after /
 }
 
 // changed returns up to limit files with a change, in order, after one.

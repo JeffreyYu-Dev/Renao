@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,57 +29,84 @@ type looker struct {
 	listing func(dir string) // is told about each folder before it's listed, unless nil
 }
 
-// all lists everything.
-func (lk looker) all(ctx context.Context) (look, error) {
-	w, err := newWalk(ctx, lk)
+// listing is what's directly in a folder.
+type listing struct {
+	dir        string
+	entries    map[string]entry // by name
+	skipped    int              // things that can't sync
+	unreadable bool             // so nothing is known about what's in it
+}
+
+// all lists everything. It tells visit about each folder before it lists the next, so
+// that nobody has to remember them all.
+func (lk looker) all(ctx context.Context, visit func(listing) error) error {
+	w, err := newWalk(ctx, lk, visit)
 	if err != nil {
-		return look{}, err
+		return err
 	}
-	return w.look, w.everything("")
+	return w.everything("")
 }
 
 // at lists the folder that each path is in. If the path is a folder itself, it also
-// lists everything in that, because all of it may be new.
-func (lk looker) at(ctx context.Context, paths []string) (look, error) {
-	w, err := newWalk(ctx, lk)
+// lists everything in that, because all of it may be new. No folder is listed twice.
+func (lk looker) at(ctx context.Context, paths []string, visit func(listing) error) error {
+	w, err := newWalk(ctx, lk, visit)
 	if err != nil {
-		return look{}, err
+		return err
 	}
+	within := map[string][]string{} // the names to look at, by folder
 	for _, p := range paths {
 		if p == "" {
-			return w.look, w.everything("")
+			return w.everything("")
 		}
-		dir := parent(p)
+		within[parent(p)] = append(within[parent(p)], path.Base(p))
+	}
+	names := map[string][]string{} // the same, but only in folders that are there
+	for dir, list := range within {
+		if w.has(dir) {
+			names[dir] = append(names[dir], list...)
+			continue
+		}
 		for !w.has(dir) {
 			dir = parent(dir)
 		}
-		if err := w.list(dir); err != nil {
-			return look{}, err
+		names[dir] = append(names[dir], "") // no folder has that name
+	}
+	w.listed = map[string]bool{}
+	// A folder comes before those in it. So if one was listed already, all of it was.
+	for _, dir := range slices.Sorted(maps.Keys(names)) {
+		if w.listed[dir] {
+			continue
 		}
-		if w.dirs[parent(p)][path.Base(p)].dir {
-			if err := w.everything(p); err != nil {
-				return look{}, err
+		folders, err := w.list(dir)
+		if err != nil {
+			return err
+		}
+		for _, name := range folders {
+			if slices.Contains(names[dir], name) {
+				if err := w.everything(path.Join(dir, name)); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	return w.look, nil
+	return nil
 }
 
 // walk is a look that's under way.
 type walk struct {
-	look
 	looker
-	ctx   context.Context
-	drive bool // root is a whole drive
-	now   time.Time
+	ctx    context.Context
+	visit  func(listing) error
+	drive  bool            // root is a whole drive
+	listed map[string]bool // unless nil, because no folder can come twice
 
 	// elsewhere says whether a folder is on another drive than root. Those aren't
 	// listed, because unplugging one would look like deleting what's on it.
 	elsewhere func(fs.FileInfo) bool
-	left      map[string]bool // folders that aren't listed for that reason
 }
 
-func newWalk(ctx context.Context, lk looker) (*walk, error) {
+func newWalk(ctx context.Context, lk looker, visit func(listing) error) (*walk, error) {
 	var err error
 	if lk.root, err = realPath(lk.root); err != nil {
 		return nil, err
@@ -93,68 +121,60 @@ func newWalk(ctx context.Context, lk looker) (*walk, error) {
 	}
 	device := system(info).Dev
 	return &walk{
-		look:      look{dirs: map[string]map[string]entry{}, skipped: map[string]int{}},
 		looker:    lk,
 		ctx:       ctx,
+		visit:     visit,
 		drive:     system(above).Dev != device,
-		now:       time.Now(),
 		elsewhere: func(info fs.FileInfo) bool { return system(info).Dev != device },
-		left:      map[string]bool{},
 	}, nil
 }
 
 // everything lists dir and all folders in it.
 func (w *walk) everything(dir string) error {
-	if w.left[dir] {
-		return nil
-	}
-	if err := w.list(dir); err != nil {
+	folders, err := w.list(dir)
+	if err != nil {
 		return err
 	}
-	for name, e := range w.dirs[dir] {
-		if e.dir {
-			if err := w.everything(path.Join(dir, name)); err != nil {
-				return err
-			}
+	for _, name := range folders {
+		if err := w.everything(path.Join(dir, name)); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// list lists dir, unless that's done. It only fails if there's no point in going on.
-func (w *walk) list(dir string) error {
+// list lists dir, tells visit, and returns the names of the folders in it that can be
+// listed too. It only fails if there's no point in going on.
+func (w *walk) list(dir string) (folders []string, err error) {
 	if err := w.ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	if _, done := w.dirs[dir]; done || slices.Contains(w.unreadable, dir) {
-		return nil
+	if w.listed != nil {
+		w.listed[dir] = true
 	}
 	if w.listing != nil {
 		w.listing(dir)
 	}
-	entries, skipped, err := w.read(dir)
+	l, folders, err := w.read(dir)
 	switch {
 	case err == nil:
-		w.dirs[dir] = entries
-		if skipped > 0 {
-			w.skipped[dir] = skipped
-		}
+		return folders, w.visit(l)
 	case dir == "":
-		return fmt.Errorf("look in the folder: %w", err)
+		return nil, fmt.Errorf("look in the folder: %w", err)
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
 		// It went away just now. The folder above will show that next time.
+		return nil, nil
 	default:
-		w.unreadable = append(w.unreadable, dir)
+		return nil, w.visit(listing{dir: dir, unreadable: true})
 	}
-	return nil
 }
 
-func (w *walk) read(dir string) (entries map[string]entry, skipped int, err error) {
+func (w *walk) read(dir string) (l listing, folders []string, err error) {
 	list, err := os.ReadDir(filepath.Join(w.root, dir))
 	if err != nil {
-		return nil, 0, err
+		return listing{}, nil, err
 	}
-	entries = make(map[string]entry, len(list))
+	l = listing{dir: dir, entries: make(map[string]entry, len(list))}
 	for _, item := range list {
 		name := item.Name()
 		if w.ignores(dir, name) {
@@ -165,32 +185,33 @@ func (w *walk) read(dir string) (entries map[string]entry, skipped int, err erro
 			continue
 		}
 		if err != nil {
-			return nil, 0, err
+			return listing{}, nil, err
 		}
 		switch {
 		case !utf8.ValidString(name):
-			skipped++
+			l.skipped++
 		case info.IsDir():
-			entries[name] = entry{dir: true}
+			l.entries[name] = entry{dir: true}
 			if w.elsewhere(info) {
-				w.left[path.Join(dir, name)] = true
-				skipped++
+				l.skipped++
+			} else {
+				folders = append(folders, name)
 			}
 		case info.Mode().IsRegular():
-			entries[name] = w.file(info)
+			l.entries[name] = w.file(info)
 		default:
-			skipped++
+			l.skipped++
 		}
 	}
-	return entries, skipped, nil
+	return l, folders, nil
 }
 
 func (w *walk) file(info fs.FileInfo) entry {
 	s := system(info)
-	changed := changedAt(s)
+	changed, now := changedAt(s), time.Now()
 	return entry{
 		// A clock that was set back would make a file busy for long.
-		busy: changed.After(w.now.Add(-w.quiet)) && !changed.After(w.now),
+		busy: changed.After(now.Add(-w.quiet)) && !changed.After(now),
 		stat: Stat{
 			Size:       info.Size(),
 			ModifiedNS: info.ModTime().UnixNano(),
@@ -202,7 +223,7 @@ func (w *walk) file(info fs.FileInfo) entry {
 
 // has says whether dir is a folder to look in, by exactly this name.
 func (w *walk) has(dir string) bool {
-	if _, listed := w.dirs[dir]; listed || dir == "" {
+	if dir == "" {
 		return true
 	}
 	above := ""

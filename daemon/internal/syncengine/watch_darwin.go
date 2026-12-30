@@ -76,11 +76,3 @@ func (w *watcher) add(string) {}
 func (w *watcher) complete() bool { return true }
 
 func lost(event notify.Event) bool { return slices.Contains(lostEvents, event) }
-
-// within returns path as seen from root, which is "" itself.
-func within(root, path string) (string, bool) {
-	if path == root {
-		return "", true
-	}
-	return strings.CutPrefix(path, strings.TrimSuffix(root, "/")+"/")
-}

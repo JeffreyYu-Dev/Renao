@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"fmt"
 	"path/filepath"
@@ -91,30 +92,61 @@ func TestIndex(t *testing.T) {
 	expectFiles(t, files, err, File{0, "a", stat(9), Added, ""})
 }
 
-func TestIn(t *testing.T) {
-	x := newIndex(t, newDatabase(t), "/x")
-	all := []string{"a", "a.txt", "a/b/c", "a/x", "a0", "a0/x", "ab/c", "it's 100%_/x", "it's 100%_y/x"}
+// all returns every file in the table.
+func (x index) all(ctx context.Context) ([]File, error) {
+	return x.query(ctx, selectFiles, x.folder)
+}
+
+func TestPartsOfTheTable(t *testing.T) {
+	db := newDatabase(t)
+	x, other := newIndex(t, db, "/x"), newIndex(t, db, "/other")
 	var u update
-	for i, p := range all {
+	for i, p := range []string{"a", "a.txt", "a/b/c", "a/b/d/e", "a/x", "a-b/x", "a0", "a0/x", "ab/c", "é/f/g",
+		"it's 100%_/x", "it's 100%_y/x"} {
 		u.save = append(u.save, File{0, p, stat(int64(i)), None, ""})
 	}
 	apply(t, x, u)
+	apply(t, x, update{save: []File{{0, "a/was", stat(99), Deleted, ""}}})
+	apply(t, other, update{save: []File{{0, "a/other/x", stat(1), None, ""}}})
 
-	for _, test := range []struct{ dirs, deep, want []string }{
-		{nil, nil, nil},
-		{[]string{""}, nil, []string{"a", "a.txt", "a0"}},
-		{[]string{"a"}, nil, []string{"a/x"}},
-		{nil, []string{"a"}, []string{"a/b/c", "a/x"}},
-		{nil, []string{"it's 100%_"}, []string{"it's 100%_/x"}},
-		{nil, []string{""}, all},
-		{[]string{"", "a", "a/b"}, []string{"a", "a/b"}, []string{"a", "a.txt", "a/b/c", "a/x", "a0"}},
+	files, err := x.all(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := map[int64]string{}
+	for _, f := range files {
+		path[f.ID] = f.Path
+	}
+	for _, test := range []struct {
+		dir                  string
+		in, folders, present []string // present: anywhere in it, without what's deleted
+	}{
+		{"", []string{"a", "a.txt", "a0"}, []string{"a", "a-b", "a0", "ab", "it's 100%_", "it's 100%_y", "é"}, nil},
+		{"a", []string{"a/was", "a/x"}, []string{"b"}, []string{"a/b/c", "a/b/d/e", "a/x"}},
+		{"a/b", []string{"a/b/c"}, []string{"d"}, []string{"a/b/c", "a/b/d/e"}},
+		{"it's 100%_", []string{"it's 100%_/x"}, nil, []string{"it's 100%_/x"}},
+		{"é", nil, []string{"f"}, []string{"é/f/g"}},
+		{"none", nil, nil, nil},
 	} {
-		files, err := x.in(t.Context(), test.dirs, test.deep)
-		if err != nil {
-			t.Fatal(err)
+		files, err := x.in(t.Context(), test.dir)
+		if got := paths(files); err != nil || !slices.Equal(got, test.in) {
+			t.Errorf("in %q: got %q, %v, want %q", test.dir, got, err, test.in)
 		}
-		if got := paths(files); !slices.Equal(got, test.want) {
-			t.Errorf("in %q, below %q: got %q, want %q", test.dirs, test.deep, got, test.want)
+		folders, err := x.folders(t.Context(), test.dir)
+		slices.Sort(folders)
+		if folders = slices.Compact(folders); err != nil || !slices.Equal(folders, test.folders) {
+			t.Errorf("folders in %q: got %q, %v, want %q", test.dir, folders, err, test.folders)
+		}
+		if test.dir == "" {
+			continue // only asked about folders that are gone
+		}
+		ids, err := x.present(t.Context(), test.dir)
+		var got []string
+		for _, id := range ids {
+			got = append(got, path[id])
+		}
+		if slices.Sort(got); err != nil || !slices.Equal(got, test.present) {
+			t.Errorf("anywhere in %q: got %q, %v, want %q", test.dir, got, err, test.present)
 		}
 	}
 }
