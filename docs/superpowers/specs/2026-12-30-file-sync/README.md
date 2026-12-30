@@ -8,7 +8,7 @@ merged before the next one starts.
 
 | Piece | What works when it's done | Status |
 | ----- | ------------------------- | ------ |
-| [1. Notice every change](1-notice-changes.md) | `renao status` lists what changed, including while the daemon was off | Approved, not built |
+| [1. Notice every change](1-notice-changes.md) | `renao status` lists what changed, including while the daemon was off | Built 2026-12-30 |
 | [2. Libraries and keys](2-libraries-and-keys.md) | A folder belongs to a library and an account | Approved, not built |
 | [3. Upload](3-upload.md) | Files reach the bucket encrypted, and uploads resume | Approved. Versions now have parents and names: check |
 | [4. Download](4-download.md) | A second computer gets the files, and downloads resume | Approved, not built |
@@ -32,7 +32,8 @@ stopped after a crash.
 - An interrupted upload or download carries on from the last finished chunk.
 - Only the changed parts of a file are sent.
 - Someone who steals the bucket, the database or a backup of either can't read files.
-- The daemon stays under 15 MB when idle.
+- The daemon stays under 15 MB when idle with few files. With many it may take more, up to about
+  75 MB, if it goes down again.
 
 Not now:
 

@@ -7,6 +7,9 @@ costs at most the chunks that were being sent.
 
 ## From file to bucket
 
+Don't start on a folder while the daemon is looking at it. Until a look ends, a moved file can be in
+the table as added.
+
 ```
 file ─→ split ─→ name ─→ already there? ─→ compress ─→ encrypt ─→ bucket ─→ commit
         MinCDC   BLAKE3   skip if so       zstd        XChaCha20
@@ -233,4 +236,4 @@ after a small edit at the start, middle and end. Sizes are two constants in one 
 - Two devices commit at once: one wins, the other hears "outdated".
 - One small edit in a 1 GB file sends less than 5 MB.
 - 10,000 small files: measure the time.
-- Memory while sending, and that it's under 15 MB again a few minutes later.
+- Memory while sending, and that it goes down again a few minutes later.

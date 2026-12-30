@@ -1,6 +1,6 @@
 # 1. Notice every change
 
-Approved 2026-12-30. Part of [file sync](README.md). Only the daemon changes, and nothing is sent.
+Approved and built 2026-12-30. Part of [file sync](README.md). Only the daemon changes, and nothing is sent.
 
 **Done when** `renao status` shows the right list after files are added, edited, renamed
 and deleted, with the daemon running or not.
@@ -37,7 +37,7 @@ CREATE TABLE files (
     inode       INTEGER NOT NULL,   -- the number the disk gives a file
     executable  INTEGER NOT NULL,
     change      TEXT NOT NULL,      -- none, added, edited, moved or deleted
-    moved_from  TEXT,
+    moved_from  TEXT NOT NULL DEFAULT '', -- the path the server knows, if it's another one
     UNIQUE (folder_id, dir, name)
 ) STRICT;
 ```
@@ -61,25 +61,27 @@ the row goes. Moved and then edited is edited, and `moved_from` keeps the first 
 "Perhaps", because some programs touch a file without changing it. Piece 3 hashes it, and
 drops the change if the contents are the same.
 
-**Renames** look like one file gone and one new. If both turn up in the same look, with
-the same inode, size and time, it's a move, and the file keeps its history. If that's
-missed, it's a delete and an add. That's still correct, and sends nothing, because the
-server already has the chunks.
+**Renames** look like one file gone and one new. A new file is saved as added at once. At the
+end of the look, a missing file with the same inode, size and time as an added one has moved
+there, and keeps its history. The new half may also come from an earlier look. If a move is
+missed, it's a delete and an add. That's still correct, and sends nothing, because the server
+already has the chunks.
+
+One folder is compared at a time, and saved in batches of about 500 files, so that big folders
+don't take much memory.
 
 ### When it looks at everything
 
 - When the daemon starts, or a folder is chosen or comes back.
-- When events may have been lost: our queue was full, or macOS says so.
-- Every 6 hours, for whatever nobody noticed. Linux can lose events and the library we
-  use hides it.
+- When events may have been lost: macOS or Linux says so.
+- Every 6 hours, for whatever nobody noticed.
 
-One goroutine does nothing but move paths from events into a set, so the queue rarely
-fills up. If 1,023 or more are waiting after it takes one, some may have been dropped. If
-the set passes 10,000 paths, it's emptied and everything is looked at instead.
+Events come straight from macOS (FSEvents) and Linux (inotify), and only put a path in a set. The
+library we used first hid lost events on Linux, and on macOS it remembered every file that ever
+came or went.
 
-On macOS the library only passes on the "events were lost" signals if they're asked for by
-name: `FSEventsMustScanSubDirs`, `FSEventsUserDropped` and `FSEventsKernelDropped`. This
-goes in a file that's only built on macOS.
+If more than 1,000 paths are waiting, files make way for the folders they're in. If the set
+still passes 10,000, it's emptied and everything is looked at instead.
 
 Linux limits how many folders can be watched. If that limit is hit, log it, and look at
 everything every 10 minutes instead.
@@ -101,12 +103,12 @@ Mistaking a problem for "everything was deleted" is the worst thing sync can do.
   folder Linux leaves in their place. If somebody deleted the marker, choosing the folder again
   makes a new one. A folder where it can't be made, such as a read-only one, can't be chosen.
 - **Folders that can't be read.** Everything the table has below them stays as it was.
-- **A look that's cut short.** Deletes only count when it has finished.
+- **A look that's cut short.** Deletes only count once everything was listed.
 - **Another drive inside the folder.** It isn't looked into, because unplugging it would look like
   deleting. `renao status` counts it as not synced. It can be chosen as its own folder.
 
-The marker is checked every 30 seconds, and before and after each look. When a folder comes
-back, it's watched anew and everything is looked at.
+The marker is checked every 30 seconds, before each save and after each look. The system also says
+when the folder is moved or its drive is ejected. When a folder comes back, it's watched anew and everything is looked at.
 
 `.renao` also holds unfinished downloads in piece 4, because a finished file can only be
 swapped into place from the same drive.

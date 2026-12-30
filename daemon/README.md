@@ -9,7 +9,10 @@ It runs on macOS and Linux.
 ## Run it
 
     go run ./cmd/daemon         # until you stop it
-    go run ./cmd/renao login    # in another terminal: login, logout or status
+    go run ./cmd/renao login    # in another terminal: login, logout, status or changes
+
+`renao status` shows how each folder is doing, and `renao changes` lists what was added,
+edited, moved and deleted. Nothing is uploaded yet.
 
 Signing in needs the server. See `../server/README.md`.
 
@@ -40,7 +43,7 @@ stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
 | `../api`                 | The contract between the daemon and everyone else       |
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
-| `internal/syncengine`    | Watches one folder. `cmd/daemon` runs one for each      |
+| `internal/syncengine`    | Notices what changes in the folders. See [Noticing changes](#noticing-changes) |
 | `internal/folders`       | Which folders sync on this computer                     |
 | `internal/database`      | Opens the SQLite database and updates its tables        |
 | `internal/session`       | Who's signed in, their name and picture, the tokens and the keychain |
@@ -79,6 +82,35 @@ starts with an empty one.
 
 Tokens stay in the keychain, not here.
 
+## Noticing changes
+
+The daemon remembers what every file looked like, in the `files` table, and compares
+that with the folder. Events only say where to look. They get lost, and none come while
+the daemon is off, so it also looks at everything when it starts and every 6 hours.
+
+| File in `syncengine`               | What it does                                    |
+| ---------------------------------- | ----------------------------------------------- |
+| `watch_*.go`, `events_darwin.go`   | Puts events in the queue                        |
+| `queue.go`                         | Where to look, and when: once it's quiet        |
+| `look.go`                          | Lists folders, one after another                |
+| `compare.go`                       | The rules for one folder. No disk, no database  |
+| `comparison.go`                    | Goes through a whole look, and finds the moves  |
+| `index.go`                         | The `files` table                               |
+| `marker.go`, `root_darwin.go`      | Whether the folder is there                     |
+| `engine.go`, `group.go`            | Runs it for one folder, and for all of them     |
+
+- **Moves.** A new file is saved as added at once. At the end of a look, a missing file
+  that has the same size, time and inode as an added one has moved there. So during a
+  look, the table can say added for what turns out to be a move.
+- **The marker.** Choosing a folder puts a hidden `.renao` in it, with an id that's also
+  in the database. Without it, the folder is away, such as on a drive that isn't
+  connected, and nothing in it counts as deleted. It's checked before each save.
+- **What isn't synced:** links, sockets and devices, names that aren't valid text, and
+  other drives inside the folder. `renao status` counts them. `.renao` and what macOS
+  keeps at the top of a drive (`.Trashes` and such) are left out without counting.
+- **Memory.** Never hold all files at once. Each folder that's listed is compared, saved
+  and forgotten before the next one.
+
 ## Add something to the API
 
 1. **Contract:** change or add a `.proto` in `../api/renao/daemon/v1`, with one
@@ -105,7 +137,23 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | Daemon with set-up added     | 5.0 MB  | 0.01 s                |
 | Daemon with its database     | 5.6 MB  | none                  |
 
-Keep it under 15 MB. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a
+With files, on the same day. "At the start" is the first look at a folder,
+and the peak is at most 1 MB more:
+
+| Files   | At the start | After copying them in | After a restart |
+| ------- | ------------ | --------------------- | --------------- |
+| None    | 6 MB         |                       | 6 MB            |
+| 1,000   | 10 MB        | 11 MB                 | 9 MB            |
+| 10,000  | 15 MB        | 16 MB                 | 14 MB           |
+| 30,000  | 17 MB        | 19 MB                 | 16 MB           |
+| 100,000 | 18 MB        | 19 MB                 | 17 MB           |
+
+CPU time for 100,000 files: 1.8 s for the first look, 0.9 s after a restart, 2.3 s while
+copying them in, 3 s after renaming their folder, and none in an idle minute. Copying
+them in and deleting them again three times ends at 20 MB.
+
+Keep it under 15 MB with an empty folder. It may take more with many files, up to about
+75 MB, if it goes down again. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a
 1360 × 860 window.
 
 To measure it again, build it, run it and wait a minute:
