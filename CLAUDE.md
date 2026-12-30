@@ -5,6 +5,14 @@ data for now. `daemon/` (Go) runs on each computer, with the sync engine and thi
 computer's session. `server/` (Go) has users, sign-in and sessions, on Postgres.
 See `server/README.md`.
 
+## The app and the daemon
+
+The daemon's core is watching and syncing files. Everything else in it, such as
+signing in, is a feature beside that. The app and the `renao` command control it with
+gRPC over a local socket, and `api/` is the contract. In the app, only
+`client/src/daemon.rs` talks to the daemon. Read `daemon/README.md` before changing any
+of this. It has the rules and the steps for adding to the API.
+
 ## UI changes: Figma first, then ask, then code
 
 This applies to anything a person can see or click in the app: layout, text,
@@ -90,6 +98,7 @@ All of it is in `client/src/`.
 | What happens to files: sorting, renaming, moving, deleting          | `files.rs`                                       |
 | What the UI shows, and its sample data                              | `data.rs`, `data.json`, `moments.json`           |
 | App state, text fields, navigation                                  | `main.rs`                                        |
+| Talking to the daemon                                               | `daemon.rs`                                      |
 
 ### Adding things
 
@@ -111,7 +120,7 @@ All of it is in `client/src/`.
 
 ### Checking it
 
-Run these in `client/`.
+Run these in `client/`. Building needs `protoc` (`brew install protobuf`).
 
     cargo run                                      # open the app
     cargo test                                     # the interface tests, macOS only
