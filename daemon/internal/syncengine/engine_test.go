@@ -198,6 +198,28 @@ func TestFolderSwapped(t *testing.T) {
 	expectChanges(t, x, "moved before/lib/one from app/lib/one", "moved app/lib/two from next/lib/two")
 }
 
+// The same, while so much else happens that files make way for their folders.
+func TestFolderSwappedInACrowd(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	x := index{db, folder.ID}
+	write(t, folder.Path, "app/lib/one", "next/lib/two", "crowd/x")
+	startEngine(t, db, folder)
+	expectChanges(t, x, "added app/lib/one", "added next/lib/two", "added crowd/x")
+	agree(t, db)
+	want := []string{"moved before/lib/one from app/lib/one", "moved app/lib/two from next/lib/two"}
+	for i := range 2 * maxFiles {
+		name := fmt.Sprint("crowd/", i)
+		write(t, folder.Path, name)
+		want = append(want, "added "+name)
+		if i == maxFiles/2 {
+			rename(t, folder.Path, "app", "before")
+			rename(t, folder.Path, "next", "app")
+		}
+	}
+	expectChanges(t, x, want...)
+}
+
 func TestCopyIsOneChange(t *testing.T) {
 	db := newDatabase(t)
 	folder := newFolder(t, db)

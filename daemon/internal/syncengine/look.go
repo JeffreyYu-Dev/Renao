@@ -48,7 +48,8 @@ func (lk looker) all(ctx context.Context, visit func(listing) error) error {
 }
 
 // at lists the folder that each path is in. If the path is a folder itself, it also
-// lists everything in that, because all of it may be new. No folder is listed twice.
+// lists everything in that, because all of it may be new. But if it ends in /, it only
+// lists that folder. No folder is listed twice.
 func (lk looker) at(ctx context.Context, paths []string, visit func(listing) error) error {
 	w, err := newWalk(ctx, lk, visit)
 	if err != nil {
@@ -59,7 +60,11 @@ func (lk looker) at(ctx context.Context, paths []string, visit func(listing) err
 		if p == "" {
 			return w.everything("")
 		}
-		within[parent(p)] = append(within[parent(p)], path.Base(p))
+		dir, name := parent(p), path.Base(p)
+		if only, ok := strings.CutSuffix(p, "/"); ok {
+			dir, name = only, "" // no folder has that name
+		}
+		within[dir] = append(within[dir], name)
 	}
 	names := map[string][]string{} // the same, but only in folders that are there
 	for dir, list := range within {
@@ -70,7 +75,7 @@ func (lk looker) at(ctx context.Context, paths []string, visit func(listing) err
 		for !w.has(dir) {
 			dir = parent(dir)
 		}
-		names[dir] = append(names[dir], "") // no folder has that name
+		names[dir] = append(names[dir], "")
 	}
 	w.listed = map[string]bool{}
 	// A folder comes before those in it. So if one was listed already, all of it was.

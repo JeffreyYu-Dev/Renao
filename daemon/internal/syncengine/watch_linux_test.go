@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -37,6 +38,16 @@ func TestHandleEvents(t *testing.T) {
 	if _, all := q.take(at(8)); !all {
 		t.Error("events were lost, and not everything is looked at")
 	}
+}
+
+func TestFoldersStayInACrowd(t *testing.T) {
+	q := newTestQueue()
+	w := &watcher{queue: q, dirs: map[int32]string{1: "", 2: "d"}, gone: make(chan struct{})}
+	w.handle(event(1, unix.IN_MOVED_TO|unix.IN_ISDIR, "new"), at(0))
+	for i := range maxFiles {
+		w.handle(event(2, unix.IN_CREATE, fmt.Sprint(i)), at(0))
+	}
+	expectTake(t, q, at(2), "d/", "new")
 }
 
 func TestRootGone(t *testing.T) {

@@ -109,14 +109,109 @@ func TestAddAll(t *testing.T) {
 	expectNext(t, q, at(9))
 }
 
-func TestTooMany(t *testing.T) {
+// When a lot changes at once, only the folders of the files are remembered.
+func TestManyFilesAreTheirFolders(t *testing.T) {
+	q := newTestQueue()
+	q.addFile("log", at(-10))
+	expectTake(t, q, at(-8), "log")
+	q.finish([]string{"log"}, at(-8)) // due at -4
+	q.add("new", at(0))               // a folder, so everything in it has to be looked at
+	for i := range 10 * maxFiles {
+		q.addFile(fmt.Sprintf("new/%d/%d", i%3, i), at(0))
+	}
+	q.addFile("top", at(0))
+	expectTake(t, q, at(2), "/", "new", "new/0/", "new/1/", "new/2/")
+
+	// Until there are few again.
+	q.finish(nil, at(2))
+	q.addFile("new/0/1", at(3))
+	expectTake(t, q, at(5), "new/0/1")
+}
+
+func TestManyBusyFilesAreTheirFolders(t *testing.T) {
+	q := newTestQueue()
+	q.add("d", at(0))
+	expectTake(t, q, at(2), "d")
+	var many []string
+	for i := range 2 * maxFiles {
+		many = append(many, fmt.Sprintf("d/%d/%d", i%2, i))
+	}
+	q.finish(many, at(2))
+	if n := len(q.busy); n > 2 {
+		t.Errorf("%d paths wait, want only their 2 folders", n)
+	}
+	expectTake(t, q, at(3.9))
+	expectTake(t, q, at(4), "d/0/", "d/1/")
+	q.finish([]string{"d/0/2", "d/1/"}, at(4))
+	expectNext(t, q, at(6))
+	expectTake(t, q, at(6), "d/0/2")
+	if q.tired("d/0/2", at(301)) || !q.tired("d/0/2", at(302)) { // since the first look, at 2
+		t.Error("a file forgets how long its folder has been busy")
+	}
+}
+
+// A file in a folder that waits long because of others doesn't have to.
+func TestAddToBusyFolder(t *testing.T) {
+	q := newTestQueue()
+	for i := range maxFiles + 1 {
+		q.addFile(fmt.Sprint("d/", i), at(0))
+	}
+	for _, seconds := range []float64{2, 6, 14} {
+		expectTake(t, q, at(seconds), "d/")
+		q.finish([]string{"d/"}, at(seconds))
+	}
+	expectNext(t, q, at(30))
+	q.addFile("d/new", at(15))
+	expectNext(t, q, at(17))
+	expectTake(t, q, at(17), "d/new")
+	if q.tired("d/log", at(17)) {
+		t.Error("nothing is tired yet")
+	}
+	q.finish([]string{"d/"}, at(17)) // the others are still busy, and wait as before
+	expectNext(t, q, at(30))
+	expectTake(t, q, at(30), "d/")
+	if !q.tired("d/log", at(300)) {
+		t.Error("it forgets when the folder got busy")
+	}
+}
+
+// Somebody makes a folder in the place of a busy file.
+func TestBusyFileIsNowAFolder(t *testing.T) {
+	q := newTestQueue()
+	q.addFile("a", at(0))
+	expectTake(t, q, at(2), "a")
+	q.finish([]string{"a"}, at(2))
+	q.add("a", at(3))
+	for i := range maxFiles + 1 {
+		q.addFile(fmt.Sprint("d/", i), at(3))
+	}
+	expectTake(t, q, at(6), "a", "d/")
+}
+
+// Looking at a folder because of another file mustn't make a busy one wait anew.
+func TestNeighboursOfABusyFile(t *testing.T) {
+	q := newTestQueue()
+	q.addFile("log", at(0))
+	expectTake(t, q, at(2), "log")
+	q.finish([]string{"log"}, at(2)) // due at 6
+	q.addFile("other", at(3))
+	expectTake(t, q, at(5), "other")
+	q.finish([]string{"log"}, at(5)) // it's in the same folder, so it was found busy again
+	expectNext(t, q, at(6))
+	expectTake(t, q, at(6), "log")
+	if !q.tired("log", at(300)) {
+		t.Error("it forgets the first time")
+	}
+}
+
+func TestTooManyFolders(t *testing.T) {
 	q := newTestQueue()
 	var many []string
 	for i := range maxPaths + 1 {
-		many = append(many, fmt.Sprint(i))
+		many = append(many, fmt.Sprintf("%d/x", i))
 	}
 	for _, p := range many {
-		q.add(p, at(0))
+		q.addFile(p, at(0))
 	}
 	expectNext(t, q, at(2))
 	if paths, all := q.take(at(2)); !all || len(paths) > 0 {

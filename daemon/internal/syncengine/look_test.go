@@ -213,6 +213,11 @@ func TestLookAt(t *testing.T) {
 		{[]string{"d/b"}, []string{"d:", "d:b", "d:e/"}},
 		{[]string{"d/e", "d/b"}, []string{"d:", "d:b", "d:e/", "d/e:", "d/e:c"}},
 		{[]string{"d"}, []string{":", ":a", ":d/", ":other/", "d:", "d:b", "d:e/", "d/e:", "d/e:c"}},
+		// Only what's directly in a folder.
+		{[]string{"/"}, []string{":", ":a", ":d/", ":other/"}},
+		{[]string{"d/"}, []string{"d:", "d:b", "d:e/"}},
+		{[]string{"d/", "d", "d/e/"}, []string{":", ":a", ":d/", ":other/", "d:", "d:b", "d:e/", "d/e:", "d/e:c"}},
+		{[]string{"d/gone/f/"}, []string{"d:", "d:b", "d:e/"}},
 		// The folder above says that they're gone.
 		{[]string{"d/gone"}, []string{"d:", "d:b", "d:e/"}},
 		{[]string{"d/gone/f/g"}, []string{"d:", "d:b", "d:e/"}},

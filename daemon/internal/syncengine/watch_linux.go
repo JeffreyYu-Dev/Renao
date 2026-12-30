@@ -114,8 +114,11 @@ func (w *watcher) handle(events []byte, now time.Time) {
 			w.queue.addAll(now)
 		case mask&unix.IN_IGNORED != 0:
 			delete(w.dirs, number)
-		case known && name != "" && name != hidden:
+		case !known || name == "" || name == hidden:
+		case mask&unix.IN_ISDIR != 0:
 			w.queue.add(path.Join(dir, name), now)
+		default:
+			w.queue.addFile(path.Join(dir, name), now)
 		}
 	}
 }

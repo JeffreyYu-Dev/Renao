@@ -54,9 +54,13 @@ func (w *watcher) run(root string, q *queue) {
 		case event := <-w.events:
 			full := len(w.events) >= eventBuffer-1
 			p, inside := within(root, event.Path())
-			if full || !inside || lost(event.Event()) {
+			switch {
+			case full || !inside || lost(event.Event()):
 				q.addAll(time.Now())
-			} else if !slices.Contains(strings.Split(p, "/"), hidden) {
+			case slices.Contains(strings.Split(p, "/"), hidden):
+			case isFile(event):
+				q.addFile(p, time.Now())
+			default:
 				q.add(p, time.Now())
 			}
 		}
@@ -76,3 +80,10 @@ func (w *watcher) add(string) {}
 func (w *watcher) complete() bool { return true }
 
 func lost(event notify.Event) bool { return slices.Contains(lostEvents, event) }
+
+// isFile says whether an event is certainly about a file. macOS joins events, so one can
+// be about a file and the folder that took its place.
+func isFile(event notify.EventInfo) bool {
+	e, ok := event.Sys().(*notify.FSEvent)
+	return ok && e.Flags&uint32(notify.FSEventsIsFile) != 0 && e.Flags&uint32(notify.FSEventsIsDir) == 0
+}

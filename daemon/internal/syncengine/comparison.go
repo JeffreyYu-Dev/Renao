@@ -10,6 +10,10 @@ import (
 // them would take a lot of memory and keep others from using the database.
 const batchSize = 500
 
+// maxBusy is how many busy files of one folder are remembered. With more, it's only the
+// folder.
+const maxBusy = 100
+
 // comparison compares the table with one listed folder after another, and saves what
 // changed, in batches. Between folders it only remembers what's missing or busy.
 //
@@ -37,6 +41,9 @@ func (c *comparison) add(ctx context.Context, l listing) error {
 	}
 	d := compare(files, l)
 	c.gone = append(c.gone, d.gone...)
+	if len(d.busy) > maxBusy {
+		d.busy = []string{l.dir + "/"}
+	}
 	c.again = append(c.again, d.busy...)
 	for _, inode := range d.new {
 		if c.busy == nil {

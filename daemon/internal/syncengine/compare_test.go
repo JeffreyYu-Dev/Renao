@@ -256,3 +256,19 @@ func TestMovesInBatches(t *testing.T) {
 		t.Errorf("%d files, %d of them moved, in %d batches", len(all), moved, saves-before)
 	}
 }
+
+// Of many busy files in one folder, only the folder is remembered.
+func TestManyBusy(t *testing.T) {
+	x := newIndex(t, newDatabase(t), "/x")
+	l := listing{dir: "d", entries: map[string]entry{}}
+	for i := range maxBusy + 1 {
+		l.entries[fmt.Sprint(i)] = entry{busy: true, stat: stat(int64(i + 1))}
+	}
+	c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
+	if err := c.add(t.Context(), l); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"d/"}; !slices.Equal(c.again, want) {
+		t.Errorf("got %d paths, want %q", len(c.again), want)
+	}
+}

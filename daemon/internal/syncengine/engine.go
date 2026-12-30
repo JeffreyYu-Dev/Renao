@@ -59,6 +59,9 @@ var usual = timing{
 	unwatched:  10 * time.Minute,
 }
 
+// manyFiles is how many a look has to compare before its memory is worth freeing.
+const manyFiles = 1000
+
 var errAway = errors.New("the folder isn't there")
 
 // engine syncs one folder.
@@ -74,6 +77,8 @@ type engine struct {
 	queue   *queue
 	state   State
 	leftOut leftOut
+
+	compared int // files in the last look
 }
 
 func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *engine {
@@ -165,8 +170,9 @@ func (e *engine) sync(ctx context.Context) {
 					every = e.times.unwatched
 				}
 				everything = time.Now().Add(every)
-				// A big folder takes a lot of memory for a moment. Go would keep it for
-				// minutes, and looking at everything is rare.
+			}
+			if e.compared > manyFiles {
+				// That took a lot of memory for a moment, and Go would keep it for minutes.
 				debug.FreeOSMemory()
 			}
 			e.queue.finish(again, time.Now())
@@ -185,6 +191,7 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 	if len(paths) == 0 && !all {
 		return nil, nil
 	}
+	e.compared = 0
 	c := comparison{index: e.index, check: e.here, batch: e.batch}
 	left := newLeftOut()
 	if !all {
@@ -199,6 +206,7 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 		if l.unreadable {
 			return nil
 		}
+		e.compared += len(l.entries)
 		e.takeTired(l)
 		return c.add(ctx, l)
 	}
