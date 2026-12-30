@@ -67,7 +67,8 @@ type engine struct {
 	index  index
 	times  timing
 	report func(State)
-	looked func() // for tests, between listing a folder and using what was found
+	batch  int
+	looked func() // for tests, whenever what was found is about to be used
 
 	looker  looker
 	queue   *queue
@@ -81,6 +82,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 		index:   index{db: db, folder: folder.ID},
 		times:   times,
 		report:  report,
+		batch:   batchSize,
 		looked:  func() {},
 		looker:  looker{root: folder.Path, quiet: times.quiet},
 		queue:   newQueue(times.quiet, times.longest),
@@ -183,7 +185,7 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 	if len(paths) == 0 && !all {
 		return nil, nil
 	}
-	c := comparison{index: e.index, check: e.here}
+	c := comparison{index: e.index, check: e.here, batch: e.batch}
 	left := newLeftOut()
 	if !all {
 		left = e.leftOut.clone()
@@ -221,6 +223,7 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 
 // here returns errAway if the folder isn't there. Then what was found may be wrong.
 func (e *engine) here() error {
+	e.looked()
 	if !hasMarker(e.folder.Path, e.folder.Marker) {
 		return errAway
 	}

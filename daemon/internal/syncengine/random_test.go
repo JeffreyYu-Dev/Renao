@@ -56,6 +56,7 @@ func testRandom(t *testing.T, r *rand.Rand) {
 	times := fast
 	times.quiet = 0
 	e := newEngine(db, folder, times, func(State) {})
+	e.batch = 1 + r.IntN(5)
 	look := func(paths []string, all bool) {
 		t.Helper()
 		if again, err := e.look(t.Context(), paths, all); err != nil || len(again) > 0 {
@@ -126,9 +127,9 @@ func testRandom(t *testing.T, r *rand.Rand) {
 			touched = nil
 		case 3: // it stops halfway, and starts again as the daemon does
 			ctx, stop := context.WithCancel(t.Context())
-			folders := r.IntN(8)
+			steps := r.IntN(15)
 			e.looked = func() {
-				if folders--; folders < 0 {
+				if steps--; steps < 0 {
 					stop()
 				}
 			}

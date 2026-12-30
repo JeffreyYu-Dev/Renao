@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -327,8 +326,8 @@ func TestAwayAtOnce(t *testing.T) {
 }
 
 // halfway makes a folder where a lot has changed since it was looked at, and an engine
-// that calls cut when it has listed a number of folders.
-func halfway(t *testing.T, folders int, cut func(folder Folder)) (*engine, []string) {
+// that calls cut after a number of steps, such as listing a folder or saving a file.
+func halfway(t *testing.T, steps int, cut func(*engine)) (*engine, []string) {
 	t.Helper()
 	db := newDatabase(t)
 	folder := newFolder(t, db)
@@ -337,6 +336,7 @@ func halfway(t *testing.T, folders int, cut func(folder Folder)) (*engine, []str
 	times := fast
 	times.quiet = 0
 	e := newEngine(db, folder, times, func(State) {})
+	e.batch = 1
 	if _, err := e.look(t.Context(), nil, true); err != nil {
 		t.Fatal(err)
 	}
@@ -346,30 +346,44 @@ func halfway(t *testing.T, folders int, cut func(folder Folder)) (*engine, []str
 	rename(t, folder.Path, "two", "one")
 	want = append(want, "moved three/a from one/a", "moved one/b from two/b")
 	e.looked = func() {
-		if folders--; folders == 0 {
-			cut(folder)
+		if steps--; steps == 0 {
+			cut(e)
 		}
 	}
 	return e, want
 }
 
-const foldersHalfway = 7 // in what halfway makes: the top, new, new/deep, renamed, renamed/deep, one, three
-
-// Whenever the folder goes away during a look, nothing may count as deleted.
-func TestAwayDuringLook(t *testing.T) {
-	for folders := 1; folders <= foldersHalfway; folders++ {
-		t.Run(fmt.Sprint(folders), func(t *testing.T) {
-			e, _ := halfway(t, folders, func(folder Folder) { remove(t, folder.Path, hidden) })
-			if _, err := e.look(t.Context(), nil, true); err != errAway {
-				t.Errorf("got %v, want errAway", err)
-			}
-			for line := range changes(t, e.index) {
-				if strings.HasPrefix(line, string(Deleted)) || strings.HasPrefix(line, string(Moved)) {
-					t.Error("the table says ", line)
-				}
-			}
-		})
+// everyStep runs test for each step that a look has, until cut wasn't called anymore.
+func everyStep(t *testing.T, test func(t *testing.T, step int) (cut bool)) {
+	step := 1
+	for cut := true; cut; step++ {
+		t.Run(fmt.Sprint("step ", step), func(t *testing.T) { cut = test(t, step) })
 	}
+	if step < 15 {
+		t.Errorf("only %d steps, so files weren't saved one by one", step)
+	}
+}
+
+// Whenever the folder goes away during a look, nothing changes in the table anymore.
+func TestAwayDuringLook(t *testing.T) {
+	everyStep(t, func(t *testing.T, step int) bool {
+		var before map[string]bool
+		e, _ := halfway(t, step, func(e *engine) {
+			remove(t, e.folder.Path, hidden)
+			before = changes(t, e.index)
+		})
+		_, err := e.look(t.Context(), nil, true)
+		if before == nil {
+			return false
+		}
+		if err != errAway {
+			t.Errorf("got %v, want errAway", err)
+		}
+		if got := changes(t, e.index); !maps.Equal(got, before) {
+			t.Errorf("got %v, and before %v", got, before)
+		}
+		return true
+	})
 }
 
 // A drive that's gone leaves an empty folder, and the look finds out after listing it.
@@ -391,27 +405,25 @@ func TestEmptyDuringLook(t *testing.T) {
 
 // Whenever a look stops, the next one still finds everything, moves too.
 func TestStoppedDuringLook(t *testing.T) {
-	for folders := 1; folders <= foldersHalfway; folders++ {
-		t.Run(fmt.Sprint(folders), func(t *testing.T) {
-			ctx, stop := context.WithCancel(t.Context())
-			defer stop()
-			e, want := halfway(t, folders, func(Folder) { stop() })
-			if _, err := e.look(ctx, nil, true); err == nil {
-				t.Error("it didn't stop")
-			}
-			if _, err := e.look(t.Context(), nil, true); err != nil {
-				t.Fatal(err)
-			}
-			got := changes(t, e.index)
-			wanted := map[string]bool{}
-			for _, line := range want {
-				wanted[line] = true
-			}
-			if !maps.Equal(got, wanted) {
-				t.Errorf("got %v, want %v", got, wanted)
-			}
-		})
-	}
+	everyStep(t, func(t *testing.T, step int) (cut bool) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		e, want := halfway(t, step, func(*engine) { stop(); cut = true })
+		if _, err := e.look(ctx, nil, true); (err != nil) != cut {
+			t.Errorf("stopped is %t, but got %v", cut, err)
+		}
+		if _, err := e.look(t.Context(), nil, true); err != nil {
+			t.Fatal(err)
+		}
+		wanted := map[string]bool{}
+		for _, line := range want {
+			wanted[line] = true
+		}
+		if got := changes(t, e.index); !maps.Equal(got, wanted) {
+			t.Errorf("got %v, want %v", got, wanted)
+		}
+		return cut
+	})
 }
 
 func TestState(t *testing.T) {

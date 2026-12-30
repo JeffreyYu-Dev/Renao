@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -114,7 +115,7 @@ func TestCompare(t *testing.T) {
 			t.Run(test.name+way, func(t *testing.T) {
 				x := newIndex(t, newDatabase(t), "/x")
 				apply(t, x, updateOf(test.files))
-				c := comparison{index: x, check: func() error { return nil }}
+				c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
 				for _, dir := range order {
 					if err := c.add(t.Context(), listing{dir: dir, entries: test.dirs[dir]}); err != nil {
 						t.Fatal(err)
@@ -149,7 +150,7 @@ func TestMoveInTwoLooks(t *testing.T) {
 		{dir: "b", entries: map[string]entry{"f": {stat: stat(1)}}},
 		{dir: "a"},
 	} {
-		c := comparison{index: x, check: func() error { return nil }}
+		c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
 		if err := c.add(t.Context(), l); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +166,7 @@ func TestMoveInTwoLooks(t *testing.T) {
 func TestMoveOnce(t *testing.T) {
 	x := newIndex(t, newDatabase(t), "/x")
 	apply(t, x, update{save: []File{{1, "a", stat(1), None, ""}, {2, "b", stat(1), None, ""}}})
-	c := comparison{index: x, check: func() error { return nil }}
+	c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
 	if err := c.add(t.Context(), listing{entries: map[string]entry{"c": {stat: stat(1)}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -174,4 +175,84 @@ func TestMoveOnce(t *testing.T) {
 	}
 	got, err := x.all(t.Context())
 	expectFiles(t, got, err, File{2, "b", stat(1), Deleted, ""}, File{1, "c", stat(1), Moved, "a"})
+}
+
+// Files are saved in batches: neither one at a time nor all at once.
+func TestSavesInBatches(t *testing.T) {
+	const files = 3*batchSize + batchSize/2
+	many := func(dir string, from, to int) listing {
+		l := listing{dir: dir, entries: map[string]entry{}}
+		for i := from; i < to; i++ {
+			l.entries[fmt.Sprint(i)] = entry{stat: stat(int64(i + 1))}
+		}
+		return l
+	}
+	small := []listing{}
+	for i := 0; i < files; i += 10 {
+		small = append(small, many(fmt.Sprint("d", i), i, min(i+10, files)))
+	}
+	for name, listings := range map[string][]listing{"a big folder": {many("", 0, files)}, "small folders": small} {
+		t.Run(name, func(t *testing.T) {
+			x := newIndex(t, newDatabase(t), "/x")
+			saves, saved := 0, 0
+			c := comparison{index: x, batch: batchSize}
+			c.check = func() error {
+				all, err := x.all(t.Context())
+				if n := len(all) - saved; n > batchSize {
+					t.Errorf("%d files were saved at once", n)
+				}
+				saves, saved = saves+1, len(all)
+				return err
+			}
+			for _, l := range listings {
+				if err := c.add(t.Context(), l); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.finish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			all, err := x.all(t.Context())
+			if err != nil || len(all) != files || saves != 4 {
+				t.Errorf("%d of %d files in %d batches, %v, want 4", len(all), files, saves, err)
+			}
+		})
+	}
+}
+
+// Missing files are saved in batches too, also when each has moved.
+func TestMovesInBatches(t *testing.T) {
+	const files = 2*batchSize + 2 // each has two names, so that those meet in one batch
+	x := newIndex(t, newDatabase(t), "/x")
+	var u update
+	l := listing{dir: "new", entries: map[string]entry{}}
+	for i := range files {
+		u.save = append(u.save, File{0, fmt.Sprintf("old/%d", i), stat(int64(1 + i/2)), None, ""})
+		l.entries[fmt.Sprint(i)] = entry{stat: stat(int64(1 + i/2))}
+	}
+	apply(t, x, u)
+	saves := 0
+	c := comparison{index: x, check: func() error { saves++; return nil }, batch: batchSize}
+	for _, l := range []listing{{dir: "old"}, l} {
+		if err := c.add(t.Context(), l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := saves
+	if err := c.finish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	all, err := x.all(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := 0
+	for _, f := range all {
+		if f.Change == Moved && f.ID <= files {
+			moved++
+		}
+	}
+	if len(all) != files || moved != files || saves-before > 6 {
+		t.Errorf("%d files, %d of them moved, in %d batches", len(all), moved, saves-before)
+	}
 }
