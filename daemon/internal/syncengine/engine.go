@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"path"
+	"runtime/debug"
 	"slices"
 	"time"
 )
@@ -116,6 +117,7 @@ func (e *engine) sync(ctx context.Context) {
 	e.report(e.state)
 	e.queue = newQueue(e.times.quiet, e.times.longest)
 	// First, so that nothing can happen between looking and watching.
+	var gone <-chan struct{}
 	watcher, err := newWatcher(e.folder.Path, e.queue)
 	if err != nil {
 		slog.Error("no events, looking now and then", "folder", e.folder.Path, "err", err)
@@ -124,6 +126,7 @@ func (e *engine) sync(ctx context.Context) {
 		defer watcher.close()
 		slog.Info("watching", "folder", e.folder.Path)
 		e.looker.listing = watcher.add
+		gone = watcher.gone
 	}
 
 	marker := time.NewTicker(e.times.marker)
@@ -135,6 +138,8 @@ func (e *engine) sync(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-gone:
+			return // even if it's back already, because the watcher stays behind
 		case <-marker.C:
 			if !hasMarker(e.folder.Path, e.folder.Marker) {
 				return
@@ -160,6 +165,9 @@ func (e *engine) sync(ctx context.Context) {
 					every = e.times.unwatched
 				}
 				everything = time.Now().Add(every)
+				// A big folder takes a lot of memory for a moment. Go would keep it for
+				// minutes, and looking at everything is rare.
+				debug.FreeOSMemory()
 			}
 			e.queue.finish(again, time.Now())
 		}

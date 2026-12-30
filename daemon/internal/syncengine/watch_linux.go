@@ -15,7 +15,11 @@ import (
 )
 
 const watched = unix.IN_CREATE | unix.IN_DELETE | unix.IN_MODIFY | unix.IN_ATTRIB |
-	unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_ONLYDIR | unix.IN_DONT_FOLLOW
+	unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_MOVE_SELF | unix.IN_DELETE_SELF |
+	unix.IN_ONLYDIR | unix.IN_DONT_FOLLOW
+
+// left are the events of a folder that isn't there anymore.
+const left = unix.IN_MOVE_SELF | unix.IN_DELETE_SELF | unix.IN_UNMOUNT
 
 // watcher tells a queue about whatever changes in a folder. Linux watches each folder
 // inside it separately.
@@ -23,10 +27,12 @@ type watcher struct {
 	root  string
 	file  *os.File
 	queue *queue
+	gone  chan struct{} // closed when root is moved, deleted or unmounted
 
 	mu    sync.Mutex
 	dirs  map[int32]string // by the number that events have
 	limit bool             // Linux watches no more folders
+	away  bool             // gone is closed
 }
 
 func newWatcher(root string, q *queue) (*watcher, error) {
@@ -34,7 +40,7 @@ func newWatcher(root string, q *queue) (*watcher, error) {
 	if err != nil {
 		return nil, os.NewSyscallError("inotify_init1", err)
 	}
-	w := &watcher{root: root, file: os.NewFile(uintptr(fd), "inotify"), queue: q, dirs: map[int32]string{}}
+	w := &watcher{root: root, file: os.NewFile(uintptr(fd), "inotify"), queue: q, gone: make(chan struct{}), dirs: map[int32]string{}}
 	go w.run()
 	return w, nil
 }
@@ -99,6 +105,10 @@ func (w *watcher) handle(events []byte, now time.Time) {
 		events = events[end:]
 
 		dir, known := w.dirs[number]
+		if known && dir == "" && mask&left != 0 && !w.away {
+			w.away = true
+			close(w.gone)
+		}
 		switch {
 		case mask&unix.IN_Q_OVERFLOW != 0:
 			w.queue.addAll(now)

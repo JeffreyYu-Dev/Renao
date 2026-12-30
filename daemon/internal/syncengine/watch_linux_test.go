@@ -20,7 +20,7 @@ func event(number int32, mask uint32, name string) []byte {
 
 func TestHandleEvents(t *testing.T) {
 	q := newTestQueue()
-	w := &watcher{queue: q, dirs: map[int32]string{1: "", 2: "d/e"}}
+	w := &watcher{queue: q, dirs: map[int32]string{1: "", 2: "d/e"}, gone: make(chan struct{})}
 	var events []byte
 	for _, e := range [][]byte{
 		event(1, unix.IN_CREATE, "a"), event(2, unix.IN_MODIFY, "b"), event(2, unix.IN_ATTRIB, ""),
@@ -36,5 +36,23 @@ func TestHandleEvents(t *testing.T) {
 	w.handle(event(-1, unix.IN_Q_OVERFLOW, ""), at(6))
 	if _, all := q.take(at(8)); !all {
 		t.Error("events were lost, and not everything is looked at")
+	}
+}
+
+func TestRootGone(t *testing.T) {
+	for _, mask := range []uint32{unix.IN_UNMOUNT, unix.IN_MOVE_SELF, unix.IN_DELETE_SELF} {
+		w := &watcher{queue: newTestQueue(), dirs: map[int32]string{1: "", 2: "d"}, gone: make(chan struct{})}
+		w.handle(event(2, mask, ""), at(0))
+		select {
+		case <-w.gone:
+			t.Errorf("%#x: gone after an event of another folder", mask)
+		default:
+		}
+		w.handle(append(event(1, mask, ""), event(1, unix.IN_IGNORED, "")...), at(0))
+		select {
+		case <-w.gone:
+		default:
+			t.Errorf("%#x: not gone", mask)
+		}
 	}
 }

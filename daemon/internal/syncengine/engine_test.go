@@ -67,8 +67,13 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // startEngine runs an engine until stop, and returns once it has looked at everything.
 func startEngine(t *testing.T, db *sql.DB, folder Folder) (s *states, stop func()) {
 	t.Helper()
+	return startEngineWith(t, db, folder, fast)
+}
+
+func startEngineWith(t *testing.T, db *sql.DB, folder Folder, times timing) (s *states, stop func()) {
+	t.Helper()
 	s = &states{}
-	e := newEngine(db, folder, fast, s.report)
+	e := newEngine(db, folder, times, s.report)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -299,6 +304,25 @@ func TestAway(t *testing.T) {
 	expectChanges(t, x, "added c")
 	write(t, folder.Path, "later")
 	expectChanges(t, x, "added c", "added later")
+}
+
+// startSlowEngine runs an engine that only hears from the system that its folder went away.
+func startSlowEngine(t *testing.T, db *sql.DB, folder Folder) *states {
+	t.Helper()
+	times := fast
+	times.marker = time.Hour
+	s, _ := startEngineWith(t, db, folder, times)
+	return s
+}
+
+func TestAwayAtOnce(t *testing.T) {
+	db := newDatabase(t)
+	folder := newFolder(t, db)
+	s := startSlowEngine(t, db, folder)
+	if err := os.Rename(folder.Path, folder.Path+" on a drive"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "away", func() bool { return s.phase() == Away })
 }
 
 func TestAwayDuringLook(t *testing.T) {

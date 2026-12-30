@@ -20,6 +20,7 @@ var lostEvents = []notify.Event{
 
 // watcher tells a queue about whatever changes in a folder.
 type watcher struct {
+	*rootWatcher
 	events chan notify.EventInfo
 	done   chan struct{}
 }
@@ -30,9 +31,14 @@ func newWatcher(root string, q *queue) (*watcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &watcher{events: make(chan notify.EventInfo, eventBuffer), done: make(chan struct{})}
+	folder, err := newRootWatcher(root)
+	if err != nil {
+		return nil, err
+	}
+	w := &watcher{rootWatcher: folder, events: make(chan notify.EventInfo, eventBuffer), done: make(chan struct{})}
 	kinds := append([]notify.Event{notify.All, notify.FSEventsChangeOwner}, lostEvents...)
 	if err := notify.Watch(filepath.Join(root, "..."), w.events, kinds...); err != nil {
+		folder.close()
 		return nil, err
 	}
 	go w.run(root, q)
@@ -60,6 +66,7 @@ func (w *watcher) run(root string, q *queue) {
 func (w *watcher) close() {
 	notify.Stop(w.events)
 	close(w.done)
+	w.rootWatcher.close()
 }
 
 // add does nothing, because macOS watches everything in a folder at once.
