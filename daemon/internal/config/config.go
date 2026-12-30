@@ -17,8 +17,6 @@ type Config struct {
 	ServerURL *url.URL // RENAO_SERVER_URL
 	// SyncFolder is what syncs until somebody chooses folders. Empty is nothing.
 	SyncFolder string // RENAO_SYNC_FOLDER
-	// FoldersFile is where the chosen folders are kept.
-	FoldersFile string
 	// Database is the file where the daemon keeps what it has to remember.
 	Database string
 }
@@ -44,10 +42,9 @@ func Load() (Config, error) {
 		name = "Renao"
 	}
 	return Config{
-		ServerURL:   server,
-		SyncFolder:  folder,
-		FoldersFile: filepath.Join(dir, name, "folders.json"),
-		Database:    filepath.Join(dir, name, "renao.db"),
+		ServerURL:  server,
+		SyncFolder: folder,
+		Database:   filepath.Join(dir, name, "renao.db"),
 	}, nil
 }
 

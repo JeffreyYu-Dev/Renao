@@ -1,13 +1,35 @@
 package folders
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"daemon/internal/database"
 )
+
+func newDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := database.Open(t.Context(), filepath.Join(t.TempDir(), "renao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func open(t *testing.T, db *sql.DB, first ...string) *Folders {
+	t.Helper()
+	f, err := Open(t.Context(), db, first...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
 
 // expect reads the next status and compares it.
 func expect(t *testing.T, statuses <-chan Status, chosen bool, paths ...string) {
@@ -23,32 +45,57 @@ func expect(t *testing.T, statuses <-chan Status, chosen bool, paths ...string) 
 }
 
 func TestSetAndWatch(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "Renao", "folders.json")
+	db := newDatabase(t)
 	a, b := t.TempDir(), t.TempDir()
-	f := Open(file)
+	f := open(t, db, "/first")
 	statuses := f.Watch(t.Context())
-	expect(t, statuses, false)
+	expect(t, statuses, false, "/first")
 
-	if err := f.Set([]string{a, b + "/", a}); err != nil {
-		t.Fatal(err)
+	for _, step := range []struct{ set, want []string }{
+		{[]string{b, a + "/", b}, []string{b, a}},
+		{[]string{a, b}, []string{a, b}},
+		{[]string{b}, []string{b}},
+		{nil, nil}, // skipping counts as choosing
+	} {
+		if err := f.Set(step.set); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, statuses, true, step.want...)
+		expect(t, open(t, db, "/first").Watch(t.Context()), true, step.want...)
 	}
-	expect(t, statuses, true, a, b)
-	expect(t, Open(file, "/first").Watch(t.Context()), true, a, b)
-
-	if err := f.Set(nil); err != nil {
-		t.Fatal(err)
-	}
-	expect(t, statuses, true)
-	expect(t, Open(file, "/first").Watch(t.Context()), true)
 }
 
-func TestFirstFolderUntilChosen(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "folders.json")
-	expect(t, Open(file, "/first").Watch(t.Context()), false, "/first")
-	if err := os.WriteFile(file, []byte("{half"), 0o600); err != nil {
+func TestFolderKeepsItsID(t *testing.T) {
+	db := newDatabase(t)
+	a, b, c := t.TempDir(), t.TempDir(), t.TempDir()
+	f := open(t, db)
+	id := func() (id int) {
+		if err := db.QueryRowContext(t.Context(), `SELECT id FROM folders WHERE path = ?`, b).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if err := f.Set([]string{a, b}); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, Open(file, "/first").Watch(t.Context()), false, "/first")
+	before := id()
+	if err := f.Set([]string{c, b}); err != nil {
+		t.Fatal(err)
+	}
+	if after := id(); after != before {
+		t.Errorf("the id went from %d to %d", before, after)
+	}
+}
+
+// What can't be saved doesn't change.
+func TestCantSave(t *testing.T) {
+	db := newDatabase(t)
+	f := open(t, db, "/first")
+	db.Close()
+	if err := f.Set([]string{t.TempDir()}); err == nil {
+		t.Error("it was saved")
+	}
+	expect(t, f.Watch(t.Context()), false, "/first")
 }
 
 func TestCantOpen(t *testing.T) {
@@ -60,7 +107,7 @@ func TestCantOpen(t *testing.T) {
 	if err := os.Mkdir(locked, 0); err != nil {
 		t.Fatal(err)
 	}
-	f := Open(filepath.Join(dir, "folders.json"), dir)
+	f := open(t, newDatabase(t), dir)
 	for _, bad := range []string{file, locked, filepath.Join(dir, "missing"), "relative", ""} {
 		if bad == locked && os.Getuid() == 0 {
 			continue // nothing is locked for root
@@ -85,7 +132,7 @@ func TestKeepsFoldersThatAreAway(t *testing.T) {
 	if err := os.Mkdir(drive, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f := Open(filepath.Join(t.TempDir(), "folders.json"))
+	f := open(t, newDatabase(t))
 	if err := f.Set([]string{drive}); err != nil {
 		t.Fatal(err)
 	}

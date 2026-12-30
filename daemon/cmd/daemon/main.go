@@ -73,7 +73,10 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if cfg.SyncFolder != "" {
 		first = append(first, cfg.SyncFolder)
 	}
-	chosen := folders.Open(cfg.FoldersFile, first...)
+	chosen, err := folders.Open(ctx, db, first...)
+	if err != nil {
+		return err
+	}
 	go syncFolders(ctx, chosen.Watch(ctx))
 
 	account := session.NewAccount(session.New(cfg.ServerURL, store))

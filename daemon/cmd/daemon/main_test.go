@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,10 +50,9 @@ func startDaemon(t *testing.T) (path string, stop context.CancelFunc, stopped <-
 
 func testConfig(dir string) config.Config {
 	return config.Config{
-		ServerURL:   &url.URL{Scheme: "http", Host: "127.0.0.1:1"},
-		SyncFolder:  filepath.Join(dir, "missing"),
-		FoldersFile: filepath.Join(dir, "folders.json"),
-		Database:    filepath.Join(dir, "renao.db"),
+		ServerURL:  &url.URL{Scheme: "http", Host: "127.0.0.1:1"},
+		SyncFolder: filepath.Join(dir, "missing"),
+		Database:   filepath.Join(dir, "renao.db"),
 	}
 }
 
@@ -82,6 +82,48 @@ func watch(t *testing.T, path string) {
 func TestMissingFolder(t *testing.T) {
 	path, _, _ := startDaemon(t)
 	watch(t, path)
+}
+
+func TestRemembersChosenFolders(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "renao") // t.TempDir is too long for a socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path, folder := filepath.Join(dir, "daemon.sock"), t.TempDir()
+	conn, err := grpc.NewClient("unix:"+path, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	client := daemonv1.NewFolderServiceClient(conn)
+
+	for _, starts := range []string{"first", "second"} {
+		ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+		stopped := make(chan error, 1)
+		go func() { stopped <- run(ctx, testConfig(dir), emptyStore{}, path) }()
+
+		if starts == "first" {
+			if _, err := client.SetFolders(ctx, &daemonv1.SetFoldersRequest{Paths: []string{folder}}, grpc.WaitForReady(true)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stream, err := client.WatchFolders(ctx, &daemonv1.WatchFoldersRequest{}, grpc.WaitForReady(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := stream.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.GetChosen() || !slices.Equal(got.GetPaths(), []string{folder}) {
+			t.Errorf("the %s time: got %v, want %s", starts, got, folder)
+		}
+		stop()
+		if err := <-stopped; err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestSyncsChosenFolders(t *testing.T) {

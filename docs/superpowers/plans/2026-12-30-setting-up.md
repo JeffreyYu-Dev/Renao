@@ -16,7 +16,7 @@ Approved on 2026-12-30.
   guess, like the providers' own. A new picture gets a new address.
 - **The app makes the picture small:** a square from the middle, at most 512 × 512, as
   PNG. The server refuses anything over 1 MB, over 1024 × 1024, or not PNG or JPEG.
-- **Folders live on this computer,** in `folders.json` next to the app's other data.
+- **Folders live on this computer,** in the daemon's database. (At first in `folders.json`.)
   The daemon checks that it can open a folder, because permission is per program.
 - **Nothing syncs until a folder is chosen.** `RENAO_SYNC_FOLDER` no longer has a
   default. If it's set, it's used until somebody chooses.

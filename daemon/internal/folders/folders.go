@@ -3,12 +3,10 @@ package folders
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,9 +16,9 @@ import (
 
 // Status is the folders as they are now.
 type Status struct {
-	Paths []string `json:"paths"`
+	Paths []string
 	// Chosen is true once somebody has set the folders, even if to none.
-	Chosen bool `json:"-"`
+	Chosen bool
 }
 
 // Roots returns the folders to watch: all of them, except those inside another.
@@ -47,10 +45,10 @@ type CantOpenError struct {
 func (e *CantOpenError) Error() string { return fmt.Sprintf("open folder %s: %v", e.Path, e.Err) }
 func (e *CantOpenError) Unwrap() error { return e.Err }
 
-// Folders keeps the list in a file, and tells everyone who watches. It is safe
-// for concurrent use.
+// Folders keeps the list in the database, and tells everyone who watches. It is
+// safe for concurrent use.
 type Folders struct {
-	file string
+	db *sql.DB
 
 	// setting is held during Set. It can take long, because the system may ask
 	// the person whether the daemon is allowed in.
@@ -61,24 +59,37 @@ type Folders struct {
 	changed chan struct{} // closed and replaced at every change
 }
 
-// Open reads the list from file. Until somebody sets it, the list is first.
-func Open(file string, first ...string) *Folders {
-	f := &Folders{file: file, status: Status{Paths: first}, changed: make(chan struct{})}
-	b, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return f
-	}
-	saved := Status{Chosen: true}
-	if err == nil {
-		err = json.Unmarshal(b, &saved)
-	}
+// Open reads the list from db. Until somebody sets it, the list is first.
+func Open(ctx context.Context, db *sql.DB, first ...string) (*Folders, error) {
+	status, err := load(ctx, db)
 	if err != nil {
-		// Choosing again replaces the file.
-		slog.Error("read the folders", "err", err)
-		return f
+		return nil, fmt.Errorf("read the folders: %w", err)
 	}
-	f.status = saved
-	return f
+	if !status.Chosen {
+		status.Paths = first
+	}
+	return &Folders{db: db, status: status, changed: make(chan struct{})}, nil
+}
+
+func load(ctx context.Context, db *sql.DB) (Status, error) {
+	var status Status
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM settings WHERE name = 'folders_chosen')`).Scan(&status.Chosen)
+	if err != nil {
+		return Status{}, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT path FROM folders ORDER BY position`)
+	if err != nil {
+		return Status{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return Status{}, err
+		}
+		status.Paths = append(status.Paths, path)
+	}
+	return status, rows.Err()
 }
 
 // Check returns a *CantOpenError if the daemon can't open the folder at path.
@@ -125,7 +136,7 @@ func (f *Folders) Set(paths []string) error {
 		}
 		next.Paths = append(next.Paths, path)
 	}
-	if err := save(f.file, next); err != nil {
+	if err := save(f.db, next.Paths); err != nil {
 		return fmt.Errorf("save the folders: %w", err)
 	}
 
@@ -137,19 +148,32 @@ func (f *Folders) Set(paths []string) error {
 	return nil
 }
 
-// save replaces the file in one go, so a crash can't leave half of it.
-func save(file string, status Status) error {
-	b, err := json.MarshalIndent(status, "", "  ")
+// save replaces the list. A folder that stays keeps its id, so that what is known
+// about the files in it can refer to that.
+func save(db *sql.DB, paths []string) error {
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+	defer tx.Rollback()
+	// Positions start at 0, so those that are still -1 afterwards are gone.
+	if _, err := tx.Exec(`UPDATE folders SET position = -1`); err != nil {
 		return err
 	}
-	if err := os.WriteFile(file+".new", b, 0o600); err != nil {
+	for i, path := range paths {
+		if _, err := tx.Exec(`
+			INSERT INTO folders (path, position) VALUES (?, ?)
+			ON CONFLICT (path) DO UPDATE SET position = excluded.position`, path, i); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM folders WHERE position = -1`); err != nil {
 		return err
 	}
-	return os.Rename(file+".new", file)
+	if _, err := tx.Exec(`INSERT INTO settings (name, value) VALUES ('folders_chosen', 1) ON CONFLICT DO NOTHING`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Watch sends the folders, and sends them again whenever they change. A slow

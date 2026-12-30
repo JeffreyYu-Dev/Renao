@@ -19,9 +19,9 @@ Signing in needs the server. See `../server/README.md`.
 | `RENAO_SYNC_FOLDER` | A folder to sync until some are chosen in the app | Nothing |
 | `RENAO_SOCKET`      | The local socket  | See `internal/socket`      |
 
-The chosen folders are in `folders.json`, in `~/Library/Application Support/Renao` on
-a Mac and `~/.config/renao` on Linux. Delete it to see the steps after a first
-sign-in again.
+The chosen folders are in the database. To see the steps after a first sign-in again,
+stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
+[The database](#the-database).
 
 ## Test it
 
