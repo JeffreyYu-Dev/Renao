@@ -1,8 +1,9 @@
 # Renao
 
 A file sync app. `client/` is the desktop app (Rust, GPUI), which runs on sample
-data for now. `daemon/` (Go) has the sync engine, and `server/` (Go) is still
-empty.
+data for now. `daemon/` (Go) runs on each computer, with the sync engine and this
+computer's session. `server/` (Go) has users, sign-in and sessions, on Postgres.
+See `server/README.md`.
 
 ## UI changes: Figma first, then ask, then code
 

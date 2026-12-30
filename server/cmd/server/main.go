@@ -1,0 +1,115 @@
+// Command server runs the Renao API. .env.example lists its settings.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/joho/godotenv"
+
+	"server/internal/auth"
+	"server/internal/config"
+	"server/internal/database"
+	"server/internal/httpapi"
+)
+
+const (
+	cleanupInterval = time.Hour
+	shutdownTimeout = 10 * time.Second
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		slog.Error("server stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) error {
+	// Real environment variables win over the file, which is for development.
+	if err := godotenv.Load(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read .env: %w", err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	signer, err := auth.NewSigner(cfg.JWTSecret)
+	if err != nil {
+		return fmt.Errorf("JWT_SECRET: %w", err)
+	}
+
+	db, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := database.Migrate(ctx, db); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
+	service := auth.NewService(db, signer)
+	go cleanUp(ctx, service)
+
+	handler, err := httpapi.New(httpapi.Options{
+		Auth:              service,
+		Signer:            signer,
+		Providers:         cfg.Providers,
+		PublicURL:         cfg.PublicURL,
+		WebURL:            cfg.WebURL,
+		MobileRedirectURI: cfg.MobileRedirectURI,
+	})
+	if err != nil {
+		return err
+	}
+	return serve(ctx, &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	})
+}
+
+// serve runs srv until ctx ends, then lets open requests finish.
+func serve(ctx context.Context, srv *http.Server) error {
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+	slog.Info("listening", "addr", srv.Addr)
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	return srv.Shutdown(ctx)
+}
+
+// cleanUp deletes expired sessions now and then until ctx ends.
+func cleanUp(ctx context.Context, service *auth.Service) {
+	ticker := time.NewTicker(cleanupInterval)
+	defer ticker.Stop()
+	for {
+		if err := service.DeleteExpired(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("clean up sessions", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

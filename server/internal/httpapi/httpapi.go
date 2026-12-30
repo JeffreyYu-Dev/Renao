@@ -1,0 +1,100 @@
+// Package httpapi serves the server's HTTP API.
+package httpapi
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+
+	"github.com/gin-gonic/gin"
+
+	"server/internal/auth"
+)
+
+const maxBodySize = 16 << 10
+
+// Options are what the API needs to run.
+type Options struct {
+	Auth      *auth.Service
+	Signer    *auth.Signer
+	Providers map[string]auth.Provider
+
+	// PublicURL is where browsers reach this API. WebURL is where they go after
+	// signing in on the web.
+	PublicURL, WebURL *url.URL
+	// MobileRedirectURI is where the phone app gets its login code. Empty turns
+	// phone sign-in off.
+	MobileRedirectURI string
+}
+
+type api struct {
+	Options
+}
+
+// New returns the API's handler.
+func New(opts Options) (http.Handler, error) {
+	a := &api{Options: opts}
+
+	r := gin.New()
+	// Don't believe X-Forwarded-For from just anyone.
+	if err := r.SetTrustedProxies(nil); err != nil {
+		return nil, err
+	}
+	// Query strings hold login codes, so they stay out of the log.
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.Recovery(), limitBody)
+
+	r.GET("/healthz", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	public := r.Group("/auth", noStore)
+	public.GET("/:provider", a.startLogin)
+	public.GET("/:provider/callback", a.finishLogin)
+	public.POST("/token", a.redeemCode)
+	public.POST("/refresh", a.refresh)
+	public.POST("/logout", a.logout)
+
+	// Everything in this group needs a signed-in user. Add new routes here.
+	protected := r.Group("", noStore, a.requireAuth)
+	protected.GET("/me", a.me)
+	protected.GET("/sessions", a.listSessions)
+	protected.DELETE("/sessions/:id", a.endSession)
+	protected.POST("/auth/logout-all", a.logoutAll)
+
+	// Cookies are sent by the browser on its own, so other sites mustn't be able
+	// to make it send requests that change something.
+	csrf := http.NewCrossOriginProtection()
+	webOrigin := opts.WebURL.Scheme + "://" + opts.WebURL.Host
+	if err := csrf.AddTrustedOrigin(webOrigin); err != nil {
+		return nil, fmt.Errorf("trust %s: %w", webOrigin, err)
+	}
+	return csrf.Handler(r), nil
+}
+
+func limitBody(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodySize)
+}
+
+func noStore(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+}
+
+// fail ends the request with an error the caller can read.
+func fail(c *gin.Context, status int, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": message})
+}
+
+// failWith picks the response for err. Unexpected errors are logged, and their
+// details kept from the caller.
+func failWith(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, auth.ErrInvalidToken):
+		fail(c, http.StatusUnauthorized, "invalid or expired token")
+	case errors.Is(err, auth.ErrNotFound):
+		fail(c, http.StatusNotFound, "not found")
+	default:
+		slog.ErrorContext(c.Request.Context(), "request failed", "path", c.FullPath(), "err", err)
+		fail(c, http.StatusInternalServerError, "something went wrong")
+	}
+}

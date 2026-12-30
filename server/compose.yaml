@@ -1,0 +1,32 @@
+# Runs the server and Postgres for development.
+services:
+  server:
+    build: .
+    env_file: .env
+    environment:
+      # Inside Docker, Postgres isn't on localhost, and the server has to accept
+      # connections from outside its container.
+      DATABASE_URL: postgres://renao:renao@postgres:5432/renao
+      ADDR: ":8080"
+    ports:
+      - "127.0.0.1:8080:8080" # only this computer can connect
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: renao
+      POSTGRES_PASSWORD: renao
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U renao
+      interval: 2s
+      retries: 15
+
+volumes:
+  postgres:
