@@ -66,6 +66,10 @@ skipped, and without `TEST_BUCKET_URL` those that need a bucket.
 | `POST /uploads/:id/stored`     | yes       | These were sent. The server looks for them in the bucket |
 | `POST /uploads/:id/finish`     | yes       | Makes the new versions, and answers for each file |
 | `POST /libraries/:id/changes`  | yes       | Moves and deletes, up to 1,000 at once          |
+| `GET /libraries/:id/changes?after=41` | yes | Files that changed since then, oldest first, 1,000 at a time |
+| `POST /libraries/:id/versions` | yes       | The chunk lists of up to 100 versions           |
+| `POST /libraries/:id/links`    | yes       | Signed links to get up to 100 chunks. Never log them |
+| `GET /events?library=<id>`     | yes       | Stays open, and says when a library changed. See [Downloads](#downloads) |
 
 Browsers use cookies. Apps send `Authorization: Bearer <access token>`, and put
 `{"refresh_token": "..."}` in the body of refresh and logout.
@@ -78,7 +82,9 @@ library. It also sends the id of the user it's for, and gets a 409 if somebody e
 signed in since. Somebody else's library is a 404 everywhere. Who may use one is decided in
 one place, `MayUse` in `internal/libraries`.
 
-The last six may have a body of 8 MB and take 2 minutes. Others get 16 KB and 15 seconds.
+Those about uploads, changes, versions and links may have a body of 8 MB and take 2 minutes.
+`/events` has no limit, but each line has to arrive within 30 seconds. Others get 16 KB and 15
+seconds.
 
 To protect a new route, add it to the `protected` group in
 `internal/httpapi/httpapi.go`. Its handler gets the user from `identity(c)`.
@@ -107,6 +113,23 @@ An upload that isn't finished runs out 30 days after its last chunk. Nothing rem
 nor chunks that no version uses. That's
 [piece 6](../docs/superpowers/specs/2026-12-30-file-sync/6-cleanup.md).
 
+## Downloads
+
+Each library counts its changes in `last_change`, and each file has the number of its latest one.
+A daemon asks for what changed after the last number it knows. It gets each file as it is now, also
+deleted ones, and not the steps in between.
+
+`/events` only says that there's news. It takes up to 1,000 libraries, each as `library=<id>`, and
+sends lines of JSON: first the number of each, then each new one.
+
+    {"library": "7f3a…", "change": 57}
+
+- An empty line each minute shows that it's still there. The server also checks then whether the
+  device is still signed in, and ends it if not.
+- Postgres `NOTIFY` tells all servers, in the same transaction as the change. Each server listens
+  with one connection. If that breaks, it reads the numbers again.
+- A slow reader only gets the latest number, and holds up nobody.
+
 ## The bucket
 
 It holds only encrypted chunks, under random names. Only `internal/bucket` knows S3, so
@@ -120,7 +143,7 @@ another bucket needs only other settings:
 | `BUCKET_REGION`     | `auto` if empty, which is right for Cloudflare R2                  |
 
 **Before production, run its tests on R2.** They show whether links there fix the size and the
-checksum, and refuse to overwrite. So far they've only run on SeaweedFS. Use an empty bucket made
+checksum, refuse to overwrite, and get exactly one object (`TestDownload`). So far they've only run on SeaweedFS. Use an empty bucket made
 for this:
 
     TEST_BUCKET_URL=https://<account>.r2.cloudflarestorage.com TEST_BUCKET_NAME=<name> \
@@ -131,7 +154,7 @@ for this:
 - `cmd/server`: starts everything
 - `internal/auth`: users, sessions, tokens and providers
 - `internal/libraries`: libraries, and who may use them
-- `internal/files`: uploads, files and their versions, moves and deletes
+- `internal/files`: uploads, files and their versions, moves and deletes, and telling who watches
 - `internal/bucket`: signs links and checks objects. The only part that knows S3
 - `internal/keys`: makes library keys, and encrypts them with the master key. In production,
   a key service has to do that before real people's files go in. It only needs another

@@ -11,7 +11,7 @@ merged before the next one starts.
 | [1. Notice every change](1-notice-changes.md) | `renao status` lists what changed, including while the daemon was off | Built 2026-12-30 |
 | [2. Libraries and keys](2-libraries-and-keys.md) | A folder belongs to a library and an account | Built 2026-12-30 |
 | [3. Upload](3-upload.md) | Files reach the bucket encrypted, and uploads resume | Built 2026-12-30. Before production: [test R2](3-upload.md#the-bucket) |
-| [4. Download](4-download.md) | A second computer gets the files, and downloads resume | Approved, not built |
+| [4. Download](4-download.md) | A second computer gets the files, and downloads resume | Built 2026-12-31. Before production: [test R2](3-upload.md#the-bucket) |
 | [5. Conflicts and clashes](5-conflicts.md) | Two edits to one file never lose either | Changed: check |
 | [6. History and cleanup](6-cleanup.md) | Deleted files can be restored for 30 days, then the space is freed | Changed: check |
 | [7. Show it in the app](7-app.md) | The app shows real syncing. Needs Figma designs first | A list, no design yet |

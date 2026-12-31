@@ -1,0 +1,75 @@
+# Handoff: piece 5, two edits and clashing names
+
+For a new chat. Everything it needs is in the repo and here.
+
+## What to do
+
+1. Read `CLAUDE.md`, `daemon/README.md`, `server/README.md`, and in
+   `docs/superpowers/specs/2026-12-30-file-sync/` the files `README.md`, `5-conflicts.md` and `4-download.md`.
+   Skim `6-cleanup.md`, which decides what of the history stays.
+2. `5-conflicts.md` changed after it was approved, so ask Jeffrey about it, and about the open questions below.
+3. Write the plan in `docs/superpowers/plans`, show it, and wait for a yes.
+4. Build it on a new branch from an up-to-date `main`, tests first. One review of the whole branch at the
+   end. Ask before pushing.
+
+**Done when** no order of edits on two computers loses anybody's work, and everything that needs a person is in
+one list. Showing it in the app is piece 7, and needs Figma first.
+
+## Where things are
+
+- Pieces 1 to 4 are done: noticing changes, libraries and keys, uploading, downloading. Check that `download` is
+  in `main`.
+- **What waits now.** An edit that came second is `outdated` in `files`, and the version that was first waits as `outdated`
+  in `incoming`. Neither side is touched. Two files at one path are `name_taken` in both tables.
+- **The rules** for one file are in `decide` in `arrived.go`, without disk or network. A new outcome belongs there,
+  with a line in `TestDecide`. `TestDecideEnds` checks that they never go in circles.
+- **The disk** is only changed by `placer` in `place.go`. It notes what it does before it does it, and checks before and after.
+- **Server:** `internal/files/commit.go` answers `outdated`. Side branches begin there. `changes_since.go` lists
+  what changed, and has to list a file when its side branches change.
+- **API:** `renao status` and `renao changes` show what waits, through `sync.proto`. `renao settle` is new.
+- `TestRandomComputers` in `computers_test.go` has two computers change the same files, with crashes. At its end,
+  `settleOne` copies what waits to a new name and deletes the original. With piece 5 it should settle with the
+  real choices, and check that every content that was ever saved is in the history.
+
+## Open questions for Jeffrey
+
+- **Where an edit's side branch is made.** Proposal: the daemon sends an outdated edit again as a side branch by itself,
+  without asking, because then the server has it too.
+- **Two files at one path when a folder is joined.** The spec calls them two edits of one file. Now they're two files, and
+  one has to be renamed. Proposal: as in the spec, a side branch of the file on the server.
+- **`.DS_Store` and such.** The last edit wins without a question. Proposal: exactly the four names in the spec.
+
+## Watch out for
+
+- **Outdated edits from before this piece** have no chunks on the server anymore, or never had. They're sent again.
+- **Never change a row that's `sending` or `asked`.** An answer is on its way.
+- **Old news.** Compare change numbers, as `answer` in `incoming.go` does. A list that was asked for before an answer
+  can come after it.
+- **The random test finds what nobody thinks of.** In piece 4 it found four bugs, each of which stopped a folder or a file
+  for good. Run it with 5,000 seeds after each change to `place.go` or `arrived.go`.
+- **Memory.** 8.7 MB idle, and 29 MB at its peak while downloading 1 GB. The limits are 15 MB and 75 MB.
+- Never change an existing migration. The next ones are `0005` for the server and `0007` for the daemon.
+
+## Before production
+
+- Run the bucket tests on R2. See [The bucket](../../../server/README.md#the-bucket). It needs a bucket and keys
+  from Jeffrey.
+
+## Small things left
+
+None of these blocks piece 5.
+
+- A file that's edited within 2 seconds of its arrival goes up after 6 seconds instead of 2.
+- Chunks are fetched in batches of up to 8 MB, and a batch begins once the last one is saved. On a slow connection to a
+  server far away, a longer list could be faster.
+- `._` files, which macOS makes on exFAT drives, sync like any others. Downloads make some too.
+- A file in `.renao/incoming` that ends in `.old` and that the table doesn't know stays there for good, because it
+  could be somebody's only copy.
+- Everything under "Small things left" in [the last handoff](2026-12-30-download.md#small-things-left).
+
+## Tests
+
+    cd daemon && go vet ./... && go test -race ./...
+    cd server && TEST_DATABASE_URL=postgres://renao:renao@localhost:5432/renao \
+      TEST_BUCKET_URL=http://localhost:8333 go test ./...
+    cd client && cargo test

@@ -28,7 +28,8 @@ v4  Updated lab results
 1. The MacBook commits an edit based on v4. The server says "outdated", because it's at v5.
 2. If v5 has the same contents, they agree and nothing else happens.
 3. Otherwise the MacBook saves its edit as a side branch. Since piece 3 such edits wait, marked `outdated` in the
-   daemon's `files` table, so those from before this piece have to become side branches too. Their
+   daemon's `files` table, so those from before this piece have to become side branches too. Since piece 4, the
+   newer version from elsewhere waits beside it in `incoming`, also as `outdated`, and isn't downloaded. Their
    chunks may be gone from the server by then, and are sent again if so. It's v6, and the server has both.
 4. The app says that the file was changed in two places.
 
@@ -61,7 +62,7 @@ the others are in the history.
 
 ### Deletes
 
-Deleted here and edited there: the edit wins, and the file comes back.
+Deleted here and edited there: the edit wins, and the file comes back. This works since piece 4.
 
 ### Joining two folders that already have files
 
@@ -70,9 +71,9 @@ There's no agreed version, so:
 
 | | |
 | --- | --- |
-| Same path, same contents | They agree. Nothing is sent |
-| Same path, other contents | Two edits, as above. One answer can settle all of them |
-| Only on one side | Copied to the other. Nothing is deleted |
+| Same path, same contents | They agree. Nothing is sent. Since piece 4 |
+| Same path, other contents | Two edits, as above. One answer can settle all of them. Since piece 4 both wait, as `name_taken` |
+| Only on one side | Copied to the other. Nothing is deleted. Since piece 4 |
 
 ## Clashing names
 
@@ -85,15 +86,16 @@ because Postgres can't index very long names. The name is always
 kept and shown as the person wrote it.
 
 The second file isn't uploaded. It stays where it is, and the person is asked to rename it. Once they
-do, it uploads. This works since piece 3, in `renao status`. Still missing: a file called `Photo` against a
+do, it uploads. This works since piece 3, in `renao status`. Since piece 4, a file from the server whose name another
+one has here waits in the same way. Still missing: a file called `Photo` against a
 folder in `photo/x.jpg`.
 
 Changing only capitals, `photo.jpg` to `Photo.jpg`, is a rename of one file and works.
 
 ## Needs attention
 
-Everything that needs a person is in the daemon's `files` table, in `waiting`, and goes through `WatchSync`. The
-reasons about uploading are there since piece 3:
+Everything that needs a person is in the daemon's `files` table, or in `incoming` if it's about a download, in `waiting`,
+and goes through `WatchSync`. The reasons about uploading are there since piece 3, and those about downloading since piece 4:
 
 | Reason | What helps |
 | ------ | ---------- |
@@ -103,7 +105,7 @@ reasons about uploading are there since piece 3:
 | No room on this computer | Free some space |
 | No room in the cloud | Free some space there |
 | Too large, over 100 GB | Nothing for now |
-| Upload keeps failing | It tries again by itself each hour |
+| Upload or download keeps failing | It tries again by itself each hour |
 
 One file never holds up the rest. The daemon sends the reason, and the app picks the words. Until the
 app shows them, `renao status` does.

@@ -11,9 +11,9 @@ It runs on macOS and Linux.
     go run ./cmd/daemon         # until you stop it
     go run ./cmd/renao login    # in another terminal. help lists the others
 
-`renao status` shows how each folder is doing, and `renao changes` lists what was added,
-edited, moved and deleted and isn't uploaded yet. Changes upload by themselves. Nothing is
-downloaded yet.
+`renao status` shows how each folder is doing. `renao changes` lists what was added, edited,
+moved and deleted and isn't uploaded yet, and what can't be downloaded. Both ways go by
+themselves: a change is on another computer about 2 seconds after the file is quiet.
 
 To sync a folder with one on another computer:
 
@@ -27,7 +27,7 @@ Signing in needs the server. See `../server/README.md`.
 | `RENAO_SERVER_URL`  | The server        | `http://localhost:8080`    |
 | `RENAO_SYNC_FOLDER` | A folder to sync, once signed in, until some are chosen in the app | Nothing |
 | `RENAO_SOCKET`      | The local socket  | See `internal/socket`      |
-| `RENAO_UPLOADS_AT_ONCE` | How many chunks are sent at once, 1 to 16 | 4 |
+| `RENAO_UPLOADS_AT_ONCE` | How many chunks are sent at once, 1 to 16. As many are fetched | 4 |
 | `RENAO_UPLOAD_LIMIT` | How fast all uploads together may be, in KB (1,000 bytes) a second | No limit |
 
 The chosen folders are in the database. To see the steps after a first sign-in again,
@@ -37,6 +37,13 @@ stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
 ## Test it
 
     go vet ./... && go test -race ./...
+
+`TestRandomComputers` has two computers change the same files at random, with crashes. After
+changing how files are put in place, run it with more seeds, about half a second each:
+
+    SEEDS=1000 go test -run TestRandomComputers -timeout 60m ./internal/syncengine
+
+`SEED` says which one is the first. The same seed can go another way, because of timing.
 
 ## Parts
 
@@ -52,9 +59,9 @@ stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
 | `../api`                 | The contract between the daemon and everyone else       |
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
-| `internal/syncengine`    | Notices what changes in the folders, and uploads it. See [Noticing changes](#noticing-changes) and [Uploading](#uploading) |
+| `internal/syncengine`    | Notices what changes in the folders, uploads it, and downloads what changes elsewhere. See [Noticing changes](#noticing-changes), [Uploading](#uploading) and [Downloading](#downloading) |
 | `internal/folders`       | Which folders sync on this computer, for each person, and their libraries |
-| `internal/cloud`         | Calls to the server for syncing, and sending to signed links. Makes libraries, and keeps their keys in memory |
+| `internal/cloud`         | Calls to the server for syncing, and sending to and fetching from signed links. Makes libraries, and keeps their keys in memory |
 | `internal/chunks`        | Splits files into chunks, names, compresses and encrypts them, and back. No disk or network |
 | `internal/database`      | Opens the SQLite database and updates its tables        |
 | `internal/session`       | Who's signed in, their name and picture, the tokens and the keychain |
@@ -152,6 +159,7 @@ After each look, `sender.go` sends what the `files` table says has changed.
 | File in `syncengine` | What it does                                                    |
 | -------------------- | --------------------------------------------------------------- |
 | `sender.go`          | What to send next, for one folder. Moves and deletes go first    |
+| `worker.go`          | Waits for work or after trouble, for uploads and downloads       |
 | `upload.go`          | One upload, from splitting to finishing                         |
 | `outbox.go`          | Open uploads and what has to be sent, in the database           |
 | `agreed.go`          | What an answer changes in the table. No disk, no network        |
@@ -185,6 +193,52 @@ Chunks are 512 KB to 2 MB, set in `chunks/split.go`. To compare other sizes on a
 
 What it said is in [the spec](../docs/superpowers/specs/2026-12-30-file-sync/3-upload.md#tuning-chunk-sizes).
 
+## Downloading
+
+`listen.go` keeps one connection open, on which the server says that a library changed.
+`receiver.go` then asks what changed, and keeps that in the `incoming` table until it's done.
+
+    news → what has to be done? → copy or fetch chunks → decrypt → check → put in place
+
+| File in `syncengine`    | What it does                                                    |
+| ----------------------- | --------------------------------------------------------------- |
+| `listen.go`             | Hears that there's news, for all folders                        |
+| `incoming.go`           | The `incoming` table: what the server has that isn't here yet   |
+| `arrived.go`            | The rules for one file. No disk, no network                     |
+| `receiver.go`           | What to do next, for one folder. Deletes and moves go first     |
+| `order.go`              | Moves that are in each other's way                              |
+| `download.go`           | Puts new versions together in `.renao/incoming`                 |
+| `place.go`              | Puts, moves and removes files in the folder                     |
+| `ground.go`, `swap_*.go` | Folders and paths that can't lead anywhere else                |
+
+- **Nothing here is lost.** A file is only replaced, moved or removed if it's still what the server
+  and this computer agreed on. That's checked just before and again after, when the old one is in
+  `.renao/incoming`. If somebody saved in between, it goes back, or is kept beside the
+  new one as `name (kept 2026-12-31 10.04).txt`.
+- **Noted before it's done.** `incoming.doing` says what is about to happen on disk. After a crash,
+  that's finished or undone before anything else.
+- **Whole files only.** A version is hashed before it goes in the folder, so a program never sees half
+  of one. An unfinished file stays in `.renao/incoming`, and goes on from there.
+- **Only what's new is fetched.** Chunks that the old file has are copied from it.
+- **Paths from the server** are refused if they're absolute, have `..`, start with `.renao` or go
+  through a link.
+- **Never change a row that's `sending` or `asked`.** An answer is on its way. News about that file
+  waits as `queued`.
+- **Lanes of their own.** Large files and small ones go side by side, as with uploads.
+- **100 MB always stays free** on the disk.
+- **Drives that can't swap files,** such as exFAT, get plain renames. There's an instant without the
+  file there, but still no loss.
+
+What can't be downloaded waits, and the file here stays as it is:
+
+| Reason                | Tried again, besides when it changes there or here   |
+| --------------------- | ---------------------------------------------------- |
+| Changed here too      | No. It counts as a change here. [Piece 5](../docs/superpowers/specs/2026-12-30-file-sync/5-conflicts.md) settles these |
+| The name is taken     | Each hour. Another file is here at its path          |
+| No room               | Each hour                                            |
+| Can't be saved here   | Each hour. A folder may be read-only, or the path is refused |
+| Downloading fails     | Each hour. A chunk is damaged or missing             |
+
 ## Add something to the API
 
 1. **Contract:** change or add a `.proto` in `../api/renao/daemon/v1`, with one
@@ -212,6 +266,7 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | Daemon with its database     | 5.6 MB  | none                  |
 | Daemon, signed in, with a library | 7.1 MB | none                |
 | Daemon with uploading added  | 7.4 MB  | none                  |
+| Daemon with downloading added, on 2026-12-31 | 8.7 MB | none     |
 
 With files, on the same day. "At the start" is the first look at a folder,
 and the peak is at most 1 MB more:
@@ -237,6 +292,16 @@ While uploading to a server and a bucket on the same computer, on the same day:
 
 Killing it 20 times while it sent a 2 GB file cost 1.5 MB a time on average, sent again. The most
 it can cost is 4 chunks, 8 MB.
+
+While downloading the same, on 2026-12-31:
+
+| What               | Time  | Peak  | 5 minutes later | CPU time |
+| ------------------ | ----- | ----- | --------------- | -------- |
+| A 1 GB file        | 6.0 s | 29 MB | 15 MB           | 4.3 s    |
+| 10,000 small files | 7.7 s | 20 MB | 20 MB           | 6.3 s    |
+
+Killing it 20 times while it downloaded a 2 GB file cost 16 chunks in all, fetched again. The most it can
+cost is 4 chunks each time.
 
 Keep it under 15 MB with an empty folder. It may take more with many files, up to about
 75 MB, if it goes down again. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a
