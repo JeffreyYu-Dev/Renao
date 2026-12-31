@@ -87,3 +87,29 @@ func same(now row) row {
 	}
 	return now
 }
+
+// applied returns the row after the server answered to a move or a delete of sent. It
+// returns no row if the file is gone on both sides.
+func applied(sent File, o Outcome, retry int64, now row) row {
+	if o.Result != committed {
+		if now.File == sent {
+			now.Waiting, now.RetryAt = refusal(o.Result), retry
+		}
+		return now
+	}
+	if sent.Change == Deleted {
+		if now.Change == Deleted {
+			return row{}
+		}
+		// It's back here, so it's a new one, as it would be a moment later.
+		now.Change, now.MovedFrom = Added, ""
+		return row{File: now.File}
+	}
+	if now.MovedFrom = sent.Path; now.MovedFrom == now.Path {
+		now.MovedFrom = ""
+	}
+	if now.Change == None || now.Change == Moved {
+		now = same(now)
+	}
+	return now
+}

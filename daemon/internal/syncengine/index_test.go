@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"daemon/internal/database"
@@ -202,7 +203,27 @@ func TestFolderGone(t *testing.T) {
 	expectFiles(t, files, err)
 }
 
+// plan returns how SQLite carries out a query.
+func plan(t *testing.T, db *sql.DB, query string, args ...any) (steps []string) {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var step string
+		if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
 // Looking files up by id mustn't read the whole table, because it happens for each batch.
+// Nor can finding what to upload, because that happens for each upload.
 func TestLookingUpIsQuick(t *testing.T) {
 	db := newDatabase(t)
 	for name, test := range map[string]struct {
@@ -213,26 +234,20 @@ func TestLookingUpIsQuick(t *testing.T) {
 		"by id": {selectByID, []any{1, "[1]"}, []string{"SEARCH files USING INTEGER PRIMARY KEY (rowid=?)"}},
 		"twins": {selectTwins, []any{"[1]", 1}, []string{"SEARCH f USING INTEGER PRIMARY KEY (rowid=?)",
 			"SEARCH twin USING INDEX files_added (folder_id=? AND inode=?)"}},
+		"to change":    {selectRows + selectToChange, []any{1, 0, 1}, []string{"SEARCH files USING INDEX files_to_change (folder_id=?)"}},
+		"large ones":   {selectRows + selectLarge + selectToUpload, []any{1, 0, "[]", 1}, []string{"SEARCH files USING INDEX files_large (folder_id=?)"}},
+		"small ones":   {selectRows + selectSmall + selectToUpload, []any{1, 0, "[]", 1}, []string{"SEARCH files USING INDEX files_changed (folder_id=?)"}},
+		"next try":     {selectRetryAt, []any{1}, []string{"SEARCH files USING INDEX files_waiting (folder_id=?)"}},
+		"waiting ones": {selectWaiting, []any{1}, []string{"SEARCH files USING COVERING INDEX files_waiting (folder_id=?)"}},
 	} {
-		rows, err := db.Query("EXPLAIN QUERY PLAN "+test.query, test.args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var plan []string
-		for rows.Next() {
-			var id, parent, unused int
-			var step string
-			if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
-				t.Fatal(err)
-			}
-			plan = append(plan, step)
-		}
-		rows.Close()
+		steps := plan(t, db, test.query, test.args...)
 		for _, want := range test.want {
-			if !slices.Contains(plan, want) {
-				t.Errorf("%s: got %q, want %q", name, plan, want)
+			if !slices.Contains(steps, want) {
+				t.Errorf("%s: got %q, want %q", name, steps, want)
 			}
+		}
+		if strings.HasSuffix(name, " ones") && slices.Contains(steps, "USE TEMP B-TREE FOR ORDER BY") {
+			t.Errorf("%s has to be sorted: %q", name, steps)
 		}
 	}
 }

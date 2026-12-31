@@ -70,6 +70,9 @@ func (x index) twins(ctx context.Context, ids []int64) (map[int64][]File, error)
 
 // list returns ids as json_each reads them.
 func list(ids []int64) string {
+	if len(ids) == 0 {
+		return "[]" // null would be read as one id, which is like no other
+	}
 	text, _ := json.Marshal(ids) // numbers always work
 	return string(text)
 }

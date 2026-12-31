@@ -23,6 +23,8 @@ type Folder struct {
 	ID     int64
 	Path   string
 	Marker string // see MakeMarker
+	// Library is where its files go on the server. Without one they aren't uploaded.
+	Library string
 }
 
 // Phase is what an engine is doing.
@@ -38,9 +40,14 @@ const (
 type State struct {
 	Folder     Folder
 	Phase      Phase
-	Changes    int // files that have to be uploaded
+	Changes    int // files that aren't on the server as they are here
 	Skipped    int // links and other things that can't sync
 	Unreadable int // folders that the daemon isn't allowed in
+
+	// Changes that can't be uploaded for now.
+	Outdated  int // the file was changed on another computer first
+	NameTaken int // another file has that name on the server
+	Failing   int // the file can't be read, is too large, or its upload fails
 }
 
 // timing is how long an engine waits for things.
@@ -50,15 +57,24 @@ type timing struct {
 	marker     time.Duration // between checks that the folder is there
 	everything time.Duration // between looks at everything
 	unwatched  time.Duration // the same, if there are no events
+
+	retry        time.Duration // after an upload failed. Then twice as long each time
+	longestRetry time.Duration
 }
 
 var usual = timing{
-	quiet:      2 * time.Second,
-	longest:    5 * time.Minute,
-	marker:     30 * time.Second,
-	everything: 6 * time.Hour,
-	unwatched:  10 * time.Minute,
+	quiet:        2 * time.Second,
+	longest:      5 * time.Minute,
+	marker:       30 * time.Second,
+	everything:   6 * time.Hour,
+	unwatched:    10 * time.Minute,
+	retry:        time.Second,
+	longestRetry: 5 * time.Minute,
 }
+
+// tellEvery is the least time between two counts of what's left while uploading. With
+// many files, counting takes a while.
+const tellEvery = time.Second
 
 // manyFiles is how many a look has to compare before its memory is worth freeing.
 const manyFiles = 1000
@@ -76,14 +92,20 @@ type engine struct {
 	looked func()          // for tests, whenever what was found is about to be used
 	step   func(string)    // for tests, after each step of an upload
 
-	// table is held during a whole look, and while what the server said is read or saved.
-	// Until a look ends, a file that moved can be in the table as added.
-	table sync.Mutex
+	uploads *uploads // nil if nothing is uploaded
 
-	looker  looker
-	queue   *queue
+	// table is held during a whole look, and while what the server said is read or saved.
+	// Until a look ends, a file that moved can be in the table as added. While files are
+	// uploaded, it also guards what's below up to stale.
+	table   sync.Mutex
 	state   State
 	leftOut leftOut
+	looks   int       // that have ended
+	told    time.Time // when the state was last counted
+	stale   bool      // and whether something was uploaded since
+
+	looker looker
+	queue  *queue
 
 	compared int // files in the last look
 }
@@ -147,6 +169,9 @@ func (e *engine) sync(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	everything := time.Now()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	started, uploading := false, func() {} // tells the senders that there may be more
 	for {
 		select {
 		case <-ctx.Done():
@@ -184,6 +209,19 @@ func (e *engine) sync(ctx context.Context) {
 				debug.FreeOSMemory()
 			}
 			e.queue.finish(again, time.Now())
+			if err == nil {
+				if !started && e.uploads != nil && e.folder.Library != "" {
+					// Only now, because before the first look the table may be long out of date.
+					started = true
+					wake, wait := e.uploads.start(ctx, e)
+					defer func() {
+						stop()
+						wait()
+					}()
+					uploading = wake
+				}
+				uploading()
+			}
 		}
 		next := everything
 		if at, ok := e.queue.next(); ok && at.Before(next) {
@@ -236,6 +274,7 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 		return nil, err
 	}
 	e.leftOut = left
+	e.looks++
 	return c.again, e.update(ctx)
 }
 
@@ -274,11 +313,27 @@ func (e *engine) update(ctx context.Context) error {
 	if next.Changes, err = e.index.count(ctx); err != nil {
 		return err
 	}
+	waiting, err := e.index.waiting(ctx)
+	if err != nil {
+		return err
+	}
+	next.Outdated, next.NameTaken = waiting[outdated], waiting[nameTaken]
+	next.Failing = waiting[unreadable] + waiting[tooLarge] + waiting[failing]
+	e.told, e.stale = time.Now(), false
 	if next != e.state {
 		e.state = next
 		e.report(next)
 	}
 	return nil
+}
+
+// tell updates the state after something was uploaded, but not too often unless it's the
+// last time.
+func (e *engine) tell(ctx context.Context, last bool) error {
+	if !e.stale || !last && time.Since(e.told) < tellEvery {
+		return nil
+	}
+	return e.update(ctx)
 }
 
 // leftOut is what doesn't sync, by folder.

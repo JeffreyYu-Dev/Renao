@@ -27,7 +27,7 @@ func newSending(t *testing.T, db *sql.DB, folder Folder, server Server) *sending
 	times := fast
 	times.quiet = 0
 	e := newEngine(db, folder, times, func(State) {})
-	return &sending{e, newUploader(e, server, uuid.MustParse(testLibrary), testKeys(t), make(chan struct{}, 4))}
+	return &sending{e, newUploader(e, server, uuid.MustParse(testLibrary), testKeys(t), newLane(make(chan struct{}, 4)))}
 }
 
 // pass looks at everything, carries on with open uploads, and sends what changed.
@@ -35,7 +35,7 @@ func (s *sending) pass(ctx context.Context) error {
 	if _, err := s.look(ctx, nil, true); err != nil {
 		return err
 	}
-	open, err := s.index.openUploads(ctx)
+	open, err := s.index.openUploads(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func TestUpload(t *testing.T) {
 	if got := server.history("small"); !slices.Equal(got, []string{"small", "larger"}) {
 		t.Errorf("the history is %q", got)
 	}
-	if open, err := s.index.openUploads(t.Context()); err != nil || len(open) != 0 {
+	if open, err := s.index.openUploads(t.Context(), false); err != nil || len(open) != 0 {
 		t.Errorf("%v are still open, %v", open, err)
 	}
 }

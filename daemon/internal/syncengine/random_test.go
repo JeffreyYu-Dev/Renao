@@ -3,6 +3,7 @@ package syncengine
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -11,7 +12,9 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"uuid"
 )
 
 // disk lists the files in root with their contents.
@@ -49,6 +52,45 @@ func TestRandom(t *testing.T) {
 	}
 }
 
+// randomChange does something to the files in root, and returns the paths that have events.
+func randomChange(r *rand.Rand, root string, i int) (touched []string) {
+	somewhere := func() string { // few names, so that they often meet
+		p := ""
+		for range 1 + r.IntN(3) {
+			p = path.Join(p, string(rune('a'+r.IntN(4))))
+		}
+		return p
+	}
+	from, to := somewhere(), somewhere()
+	full := func(p string) string { return filepath.Join(root, p) }
+	switch r.IntN(6) {
+	case 0, 1: // add or edit
+		if os.MkdirAll(filepath.Dir(full(to)), 0o700) == nil {
+			os.WriteFile(full(to), fmt.Appendf(nil, "%*d", 1+r.IntN(20), i), 0o600)
+		}
+		for p := to; p != ""; p = parent(p) { // new folders have events too
+			touched = append(touched, p)
+		}
+		return touched
+	case 2: // rename or move, maybe over another
+		os.Rename(full(from), full(to))
+	case 3:
+		os.RemoveAll(full(from))
+	case 4: // swap
+		os.Rename(full(from), full("swap"))
+		os.Rename(full(to), full(from))
+		os.Rename(full("swap"), full(to))
+		touched = append(touched, "swap")
+	case 5: // save as editors do
+		if info, err := os.Lstat(full(to)); err == nil && info.Mode().IsRegular() {
+			os.WriteFile(full("temporary"), fmt.Append(nil, "new", i), 0o600)
+			os.Rename(full("temporary"), full(to))
+			touched = append(touched, "temporary")
+		}
+	}
+	return append(touched, from, to)
+}
+
 func testRandom(t *testing.T, r *rand.Rand) {
 	db := newDatabase(t)
 	folder := newFolder(t, db)
@@ -65,43 +107,7 @@ func testRandom(t *testing.T, r *rand.Rand) {
 	}
 
 	var touched []string
-	somewhere := func() string { // few names, so that they often meet
-		p := ""
-		for range 1 + r.IntN(3) {
-			p = path.Join(p, string(rune('a'+r.IntN(4))))
-		}
-		return p
-	}
-	step := func(i int) {
-		from, to := somewhere(), somewhere()
-		full := func(p string) string { return filepath.Join(root, p) }
-		switch r.IntN(6) {
-		case 0, 1: // add or edit
-			if os.MkdirAll(filepath.Dir(full(to)), 0o700) == nil {
-				os.WriteFile(full(to), fmt.Appendf(nil, "%*d", 1+r.IntN(20), i), 0o600)
-			}
-			for p := to; p != ""; p = parent(p) { // new folders have events too
-				touched = append(touched, p)
-			}
-			return
-		case 2: // rename or move, maybe over another
-			os.Rename(full(from), full(to))
-		case 3:
-			os.RemoveAll(full(from))
-		case 4: // swap
-			os.Rename(full(from), full("swap"))
-			os.Rename(full(to), full(from))
-			os.Rename(full("swap"), full(to))
-			touched = append(touched, "swap")
-		case 5: // save as editors do
-			if info, err := os.Lstat(full(to)); err == nil && info.Mode().IsRegular() {
-				os.WriteFile(full("temporary"), fmt.Append(nil, "new", i), 0o600)
-				os.Rename(full("temporary"), full(to))
-				touched = append(touched, "temporary")
-			}
-		}
-		touched = append(touched, from, to)
-	}
+	step := func(i int) { touched = append(touched, randomChange(r, root, i)...) }
 
 	for i := range 30 {
 		step(i)
@@ -187,4 +193,141 @@ func testRandom(t *testing.T, r *rand.Rand) {
 	again, err := x.all(t.Context())
 	slices.SortFunc(files, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
 	expectFiles(t, again, err, files...)
+}
+
+// Whatever happens to the files, the daemon and the network, and whenever, in the end the
+// server has exactly what's in the folder, and nothing that never was.
+func TestRandomUploads(t *testing.T) {
+	seeds := uint64(500)
+	if raceEnabled {
+		seeds = 30 // it makes the database very slow
+	}
+	for seed := range seeds {
+		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
+			t.Parallel()
+			testRandomUploads(t, rand.New(rand.NewPCG(seed, 2)))
+		})
+	}
+}
+
+func testRandomUploads(t *testing.T, r *rand.Rand) {
+	db, server := newDatabase(t), newMemoryServer(t)
+	folder := newFolder(t, db)
+	folder.Library = testLibrary
+	var (
+		mu      sync.Mutex // chunks are sent at the same time
+		s       *sender
+		changed int
+		ever    = map[string]bool{} // all contents that were on disk
+		calm    bool
+		kill    = func() {}
+	)
+	change := func() {
+		randomChange(r, folder.Path, changed)
+		changed++
+		for _, content := range disk(t, folder.Path) {
+			ever[content] = true
+		}
+	}
+	look := func() {
+		if again, err := s.look(t.Context(), nil, true); err != nil || len(again) > 0 {
+			t.Errorf("again %q, %v", again, err)
+		}
+	}
+	trouble := func(string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		switch n := r.IntN(30); {
+		case calm:
+		case n < 2:
+			return errors.New("no answer")
+		case n == 2: // it ran out
+			server.mu.Lock()
+			clear(server.uploads)
+			server.mu.Unlock()
+		case n < 5: // while the server is being asked
+			change()
+			look()
+		}
+		return nil
+	}
+	server.before, server.after = trouble, trouble
+	start := func() { // as the daemon does
+		times := fast
+		times.quiet = 0
+		e := newEngine(db, folder, times, func(State) {})
+		e.batch = 1 + r.IntN(5)
+		e.step = func(string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if calm {
+				return
+			}
+			switch r.IntN(12) {
+			case 0:
+				kill()
+			case 1, 2:
+				change()
+			case 3:
+				change()
+				look()
+			}
+		}
+		lanes := newUploads(server, nil, Limits{AtOnce: 1 + r.IntN(4)}).lanes
+		s = &sender{uploader: newUploader(e, server, uuid.MustParse(testLibrary), testKeys(t), lanes[0]), wake: make(chan struct{}, 1)}
+		look()
+	}
+
+	start()
+	for range 40 {
+		for range r.IntN(4) {
+			change()
+		}
+		if r.IntN(3) > 0 {
+			look()
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		kill = stop
+		s.everything(ctx)
+		if ctx.Err() != nil {
+			start()
+		}
+		stop()
+		if r.IntN(5) == 0 {
+			rewind(t, s.index) // an hour later
+		}
+	}
+
+	calm = true
+	for range 10 {
+		look()
+		rewind(t, s.index)
+		if err := s.everything(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(changes(t, s.index)) == 0 {
+			break
+		}
+	}
+	if left := changes(t, s.index); len(left) > 0 {
+		rows, _ := s.index.rows(t.Context(), `change <> 'none'`)
+		t.Errorf("not everything was sent: %+v", rows)
+	}
+	expectSame(t, server, folder)
+	for _, file := range server.files {
+		for _, version := range file.history {
+			if !ever[string(version.content)] {
+				t.Errorf("%s once had %q, which never was on disk", file.path, version.content)
+			}
+		}
+	}
+	files, err := s.index.rows(t.Context(), `true`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if there := server.files[f.ServerFile]; there == nil || there.path != f.Path || there.newest().id != f.ServerVersion || f.Sending {
+			t.Errorf("%+v isn't what the server has: %+v", f, there)
+		}
+	}
 }

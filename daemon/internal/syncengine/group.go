@@ -17,17 +17,23 @@ const (
 
 // Group syncs all chosen folders. It's safe for concurrent use.
 type Group struct {
-	db    *sql.DB
-	times timing
+	db      *sql.DB
+	uploads *uploads
+	times   timing
 
 	mu      sync.Mutex
 	states  []State       // nil until the folders are known
 	changed chan struct{} // closed and replaced at every change
 }
 
-// NewGroup returns a Group that remembers files in db.
-func NewGroup(db *sql.DB) *Group {
-	return &Group{db: db, times: usual, changed: make(chan struct{})}
+// NewGroup returns a Group that remembers files in db, and uploads them to server. Without
+// a server it only notices what changes.
+func NewGroup(db *sql.DB, server Server, keys Keys, limits Limits) *Group {
+	g := &Group{db: db, times: usual, changed: make(chan struct{})}
+	if server != nil {
+		g.uploads = newUploads(server, keys, limits)
+	}
+	return g
 }
 
 // Run syncs whichever folders came last, until the channel closes.
@@ -58,7 +64,9 @@ func (g *Group) start(ctx context.Context, folder Folder) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		newEngine(g.db, folder, g.times, g.report).run(ctx)
+		e := newEngine(g.db, folder, g.times, g.report)
+		e.uploads = g.uploads
+		e.run(ctx)
 	}()
 	return func() {
 		cancel()

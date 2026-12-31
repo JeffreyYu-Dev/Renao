@@ -13,6 +13,10 @@ ALTER TABLE files ADD COLUMN waiting TEXT NOT NULL DEFAULT ''
 ALTER TABLE files ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0; -- in seconds. 0 is not by itself
 
 CREATE INDEX files_waiting ON files (folder_id, waiting) WHERE waiting <> '';
+-- What has to be moved or deleted there before anything is uploaded.
+CREATE INDEX files_to_change ON files (folder_id, id) WHERE (change = 'deleted' OR moved_from <> '');
+-- Large files, which aren't uploaded together with others.
+CREATE INDEX files_large ON files (folder_id, dir, name) WHERE change <> 'none' AND size > 8388608;
 
 -- Uploads that aren't finished. They're saved before the server hears of them.
 CREATE TABLE uploads (

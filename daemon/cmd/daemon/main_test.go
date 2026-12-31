@@ -177,7 +177,7 @@ func TestSyncsChosenFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group := syncengine.NewGroup(db)
+	group := syncengine.NewGroup(db, nil, nil, syncengine.Limits{})
 	var syncing sync.WaitGroup
 	defer syncing.Wait()
 	ctx, stop := context.WithCancel(t.Context())

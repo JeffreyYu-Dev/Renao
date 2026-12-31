@@ -15,7 +15,7 @@ func TestGroup(t *testing.T) {
 	if err := os.RemoveAll(away.Path); err != nil {
 		t.Fatal(err)
 	}
-	g := NewGroup(db)
+	g := NewGroup(db, nil, nil, Limits{})
 	g.times = fast
 	folders, done := make(chan []Folder), make(chan struct{})
 	go func() {

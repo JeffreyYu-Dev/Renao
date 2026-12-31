@@ -6,7 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
+	"time"
 
 	"daemon/internal/chunks"
 )
@@ -33,16 +36,18 @@ type executor interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+const selectRows = `
+	SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from, sending,
+		server_file, server_version, server_executable, content_id, waiting, retry_at
+	FROM files WHERE folder_id = ? AND `
+
 // rows returns the files of the folder for which condition is true, in order.
 func (x index) rows(ctx context.Context, condition string, args ...any) ([]row, error) {
 	return x.rowsIn(ctx, x.db, condition, args...)
 }
 
 func (x index) rowsIn(ctx context.Context, db executor, condition string, args ...any) ([]row, error) {
-	found, err := db.QueryContext(ctx, `
-		SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from, sending,
-			server_file, server_version, server_executable, content_id, waiting, retry_at
-		FROM files WHERE folder_id = ? AND `+condition, append([]any{x.folder}, args...)...)
+	found, err := db.QueryContext(ctx, selectRows+condition, append([]any{x.folder}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +108,81 @@ func (x index) atOnce(ctx context.Context, do func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// openUploads returns the ids of the uploads that aren't finished.
-func (x index) openUploads(ctx context.Context) (ids []string, err error) {
-	rows, err := x.db.QueryContext(ctx, `SELECT id FROM uploads WHERE folder_id = ? ORDER BY rowid`, x.folder)
+const (
+	// isReady is true for what isn't being sent and doesn't wait, or not any longer.
+	isReady = `NOT sending AND (waiting = '' OR retry_at > 0 AND retry_at <= ?)`
+
+	// These begin as their indexes do, or SQLite wouldn't use those. The size is batchBytes.
+	selectToChange = `(change = 'deleted' OR moved_from <> '') AND server_file <> '' AND ` + isReady + ` ORDER BY id LIMIT ?`
+	selectLarge    = `change <> 'none' AND size > 8388608`
+	selectSmall    = `change <> 'none' AND size <= 8388608`
+	selectToUpload = ` AND change IN ('added', 'edited') AND moved_from = '' AND ` + isReady + `
+		AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY dir, name LIMIT ?`
+
+	selectRetryAt = `SELECT coalesce(min(retry_at), 0) FROM files WHERE folder_id = ? AND waiting <> '' AND retry_at > 0`
+	selectWaiting = `SELECT waiting, count(*) FROM files WHERE folder_id = ? AND waiting <> '' GROUP BY waiting`
+)
+
+// toChange returns what has to be moved or deleted on the server, up to limit files.
+func (x index) toChange(ctx context.Context, now time.Time, limit int) ([]row, error) {
+	return x.rows(ctx, selectToChange, now.Unix(), limit)
+}
+
+// toUpload returns the files that go into one upload: a large one, or as many small ones
+// as fit in a batch. except has ids.
+func (x index) toUpload(ctx context.Context, now time.Time, large bool, except map[int64]bool) ([]row, error) {
+	which, limit := selectSmall, batchFiles
+	if large {
+		which, limit = selectLarge, 1
+	}
+	rows, err := x.rows(ctx, which+selectToUpload, now.Unix(), list(slices.Collect(maps.Keys(except))), limit)
+	if err != nil {
+		return nil, err
+	}
+	var size int64
+	for i, r := range rows {
+		if size += r.Stat.Size; i > 0 && size > batchBytes {
+			return rows[:i], nil
+		}
+	}
+	return rows, nil
+}
+
+// retryAt returns when a file is next worth another try, in seconds, or 0.
+func (x index) retryAt(ctx context.Context) (at int64, err error) {
+	err = x.db.QueryRowContext(ctx, selectRetryAt, x.folder).Scan(&at)
+	return at, err
+}
+
+// waiting returns how many files wait, by reason.
+func (x index) waiting(ctx context.Context) (map[string]int, error) {
+	rows, err := x.db.QueryContext(ctx, selectWaiting, x.folder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var why string
+		var n int
+		if err := rows.Scan(&why, &n); err != nil {
+			return nil, err
+		}
+		counts[why] = n
+	}
+	return counts, rows.Err()
+}
+
+// forgetNameTaken lets files try again that couldn't have their names.
+func (x index) forgetNameTaken(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE files SET waiting = '', retry_at = 0 WHERE folder_id = ? AND waiting <> '' AND waiting = 'name_taken'`, x.folder)
+	return err
+}
+
+// openUploads returns the ids of the uploads that aren't finished, of large files or of
+// small ones.
+func (x index) openUploads(ctx context.Context, large bool) (ids []string, err error) {
+	rows, err := x.db.QueryContext(ctx, `SELECT id FROM uploads WHERE folder_id = ? AND large = ? ORDER BY rowid`, x.folder, large)
 	if err != nil {
 		return nil, err
 	}

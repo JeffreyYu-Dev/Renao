@@ -19,6 +19,9 @@ var fast = timing{
 	marker:     20 * time.Millisecond,
 	everything: time.Hour, // events have to be enough
 	unwatched:  time.Hour,
+
+	retry:        5 * time.Millisecond,
+	longestRetry: 100 * time.Millisecond,
 }
 
 // newFolder makes a folder with a marker, and adds it to db.
@@ -57,7 +60,7 @@ func (s *states) phase() Phase {
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); !ok(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("never happened: ", what)
 		}

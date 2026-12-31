@@ -78,7 +78,7 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if err != nil {
 		return err
 	}
-	group := syncengine.NewGroup(db)
+	group := syncengine.NewGroup(db, nil, nil, syncengine.Limits{})
 	// It has to be done before the database closes.
 	var syncing sync.WaitGroup
 	defer syncing.Wait()

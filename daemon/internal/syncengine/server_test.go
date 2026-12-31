@@ -38,12 +38,16 @@ type memoryServer struct {
 	sent     map[chunks.Name]int // how often each chunk was sent
 	bytes    int64               // of all chunks that were sent
 	versions int
-	light    bool // forgets what's in the chunks, for very large files
-	invalid  int  // answers that mean the engine did something wrong
+	light    bool     // forgets what's in the chunks, for very large files
+	invalid  int      // answers that mean the engine did something wrong
+	calls    []string // that were answered, in order, without those about chunks
+	refused  int      // files that were outdated or had no room
 
 	// before is called before each call, with its name. An error is the answer. after is
 	// the same, once it's done, so the answer gets lost.
 	before, after func(call string) error
+	// sending is called before each chunk is taken.
+	sending func(ctx context.Context, sealed []byte) error
 }
 
 type memoryFile struct {
@@ -66,7 +70,8 @@ type memoryUpload struct {
 func newMemoryServer(t testing.TB) *memoryServer {
 	nothing := func(string) error { return nil }
 	return &memoryServer{t: t, files: map[string]*memoryFile{}, uploads: map[string]*memoryUpload{},
-		bucket: map[chunks.Name][]byte{}, sent: map[chunks.Name]int{}, before: nothing, after: nothing}
+		bucket: map[chunks.Name][]byte{}, sent: map[chunks.Name]int{}, before: nothing, after: nothing,
+		sending: func(context.Context, []byte) error { return nil }}
 }
 
 // call runs do as one request.
@@ -75,6 +80,9 @@ func (s *memoryServer) call(ctx context.Context, name string, do func() error) e
 		return err
 	}
 	s.mu.Lock()
+	if slices.Contains([]string{"start", "finish", "changes"}, name) {
+		s.calls = append(s.calls, name)
+	}
 	err := do()
 	if errors.Is(err, ErrInvalid) {
 		s.invalid++
@@ -154,6 +162,9 @@ func (s *memoryServer) Links(ctx context.Context, upload string, sealed []Sealed
 }
 
 func (s *memoryServer) Send(ctx context.Context, link Link, sealed []byte) error {
+	if err := s.sending(ctx, sealed); err != nil {
+		return err
+	}
 	return s.call(ctx, "send", func() error {
 		var name, sum []byte
 		var size int
@@ -215,8 +226,17 @@ func (s *memoryServer) FinishUpload(ctx context.Context, upload string) (files [
 			u.result = append(u.result, s.commit(u, file))
 		}
 		files = u.result
+		s.count(files)
 		return nil
 	})
+}
+
+func (s *memoryServer) count(outcomes []Outcome) {
+	for _, o := range outcomes {
+		if o.Result != committed {
+			s.refused++
+		}
+	}
 }
 
 func (s *memoryServer) commit(u *memoryUpload, file NewVersion) Outcome {
@@ -314,6 +334,7 @@ func (s *memoryServer) SendChanges(ctx context.Context, library string, changes 
 		for i := range moving {
 			s.files[changes[i].FileID].path = changes[i].Path
 		}
+		s.count(outcomes)
 		return nil
 	})
 }
@@ -341,6 +362,15 @@ func (s *memoryServer) history(path string) (all []string) {
 		}
 	}
 	return all
+}
+
+// answered returns the calls since the last time, and how many files were refused.
+func (s *memoryServer) answered() (calls []string, refused int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	calls, refused = s.calls, s.refused
+	s.calls, s.refused = nil, 0
+	return calls, refused
 }
 
 func (s *memoryServer) versionCount() int {
