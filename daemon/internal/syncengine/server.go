@@ -3,6 +3,7 @@ package syncengine
 import (
 	"context"
 	"errors"
+	"time"
 
 	"daemon/internal/chunks"
 )
@@ -16,6 +17,8 @@ var (
 	ErrLinkEnded = errors.New("the bucket doesn't accept the link")
 	// ErrRefused means that the bucket doesn't accept a chunk.
 	ErrRefused = errors.New("the bucket doesn't accept the chunk")
+	// ErrStorageFull means that the account has no room for an upload.
+	ErrStorageFull = errors.New("the storage is full")
 )
 
 // Upload is one large file, or many small ones.
@@ -73,6 +76,7 @@ const (
 	outdated  = "outdated"   // the file was changed on another computer first
 	nameTaken = "name_taken" // another file has that name
 	branched  = "branched"   // the file was changed on another computer first, so it's on a side branch
+	gone      = "gone"       // the file was deleted so long ago that nothing is left of it
 )
 
 // Outcome is the server's answer to a change. A refusal has no ids, but if a new file's exact path is
@@ -103,8 +107,28 @@ type Branch struct {
 	Device      string // where it was made
 }
 
+// FileVersion is what a file was at one moment.
+type FileVersion struct {
+	ID         string
+	Number     int
+	Size       int64
+	CreatedAt  time.Time
+	Device     string // where it was made
+	Title, Tag string
+	Newest     bool   // on the main line
+	Branch     string // the open side branch that it's the newest of, or empty
+}
+
+// DeletedFile is one that can still be brought back.
+type DeletedFile struct {
+	ID, Path          string
+	Size              int64
+	DeletedAt, GoneAt time.Time
+	Change            int64 // the library's number when it was deleted
+}
+
 const (
-	maxListed  = 1000 // files that ChangesAfter returns at once
+	maxListed  = 1000 // files or versions that are listed at once
 	maxSettled = 1000 // files that can be settled at once
 )
 
@@ -124,6 +148,16 @@ type Server interface {
 	// Settle ends all side branches of up to maxSettled files. If there's something newer than what
 	// was seen, a file is outdated, and nothing happens to it.
 	Settle(ctx context.Context, library string, files []Settling) ([]Outcome, error)
+
+	// History returns the versions of a file with a number below before, or all if that's 0. The newest
+	// comes first. If there are maxListed, there may be more.
+	History(ctx context.Context, file string, before int) ([]FileVersion, error)
+	// DeletedFiles returns those that were deleted at a change below before, or all if that's 0. The last
+	// one comes first. If there are maxListed, there may be more.
+	DeletedFiles(ctx context.Context, library string, before int64) ([]DeletedFile, error)
+	// Restore makes a version the newest again, and brings the file back if it's deleted. Without a
+	// version it's the newest.
+	Restore(ctx context.Context, file, version string) (Outcome, error)
 
 	// ChangesAfter returns the files that changed after a number, the oldest change first. If
 	// there are maxListed, there may be more.

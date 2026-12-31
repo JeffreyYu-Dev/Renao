@@ -30,6 +30,7 @@ func (n *news) edit(u *upload, position int) map[string]any {
 	case file["version_id"] == sent.BasedOn:
 		n.versions[sent.BasedOn] = maps.Clone(file)
 		maps.Copy(file, next)
+		n.history[sent.FileID] = append(n.history[sent.FileID], next["version_id"].(string))
 		outcome["result"] = "committed"
 	case sent.Side && file["branches"] == nil:
 		branch := uuid.New().String()
@@ -81,13 +82,25 @@ func (f *fakeServer) settleRoute(mux *http.ServeMux, mayUse func(w http.Response
 	})
 }
 
-// Two whole daemons change the same file before it syncs. Somebody settles it with renao on one of them.
-func TestSettleTwoComputers(t *testing.T) {
-	t.Parallel()
+// buildRenao returns what runs renao in folder, for the daemon whose socket is in dir.
+func buildRenao(t *testing.T) (run func(dir, folder string, args ...string) (string, error)) {
+	t.Helper()
 	renao := filepath.Join(t.TempDir(), "renao")
 	if out, err := exec.Command("go", "build", "-o", renao, "../renao").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
+	return func(dir, folder string, args ...string) (string, error) {
+		cmd := exec.Command(renao, args...)
+		cmd.Dir, cmd.Env = folder, append(os.Environ(), "RENAO_SOCKET="+filepath.Join(dir, "daemon.sock"))
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+}
+
+// Two whole daemons change the same file before it syncs. Somebody settles it with renao on one of them.
+func TestSettleTwoComputers(t *testing.T) {
+	t.Parallel()
+	run := buildRenao(t)
 	server := newServer(t)
 	macDir, linuxDir := shortDir(t), shortDir(t)
 	mac := startComputer(t, server, "ada", macDir)
@@ -105,14 +118,6 @@ func TestSettleTwoComputers(t *testing.T) {
 	}
 	eventually(t, "nothing is left to do", func() bool { return rests(mac, a, 0)() && rests(linux, b, 0)() })
 
-	// run runs renao in folder, as somebody does on that computer.
-	run := func(dir, folder string, args ...string) (string, error) {
-		t.Helper()
-		cmd := exec.Command(renao, args...)
-		cmd.Dir, cmd.Env = folder, append(os.Environ(), "RENAO_SOCKET="+filepath.Join(dir, "daemon.sock"))
-		out, err := cmd.CombinedOutput()
-		return string(out), err
-	}
 	linux.stop()
 	write(t, b, map[string]string{"Soil report.txt": "edited on linux"})
 	write(t, a, map[string]string{"Soil report.txt": "edited on the mac"})

@@ -154,6 +154,8 @@ const (
 	WaitReason_WAIT_REASON_NO_ROOM WaitReason = 6
 	// It can't be saved at its path.
 	WaitReason_WAIT_REASON_UNWRITABLE WaitReason = 7
+	// The account has no room for it.
+	WaitReason_WAIT_REASON_STORAGE_FULL WaitReason = 8
 )
 
 // Enum value maps for WaitReason.
@@ -167,16 +169,18 @@ var (
 		5: "WAIT_REASON_FAILING",
 		6: "WAIT_REASON_NO_ROOM",
 		7: "WAIT_REASON_UNWRITABLE",
+		8: "WAIT_REASON_STORAGE_FULL",
 	}
 	WaitReason_value = map[string]int32{
-		"WAIT_REASON_UNSPECIFIED": 0,
-		"WAIT_REASON_OUTDATED":    1,
-		"WAIT_REASON_NAME_TAKEN":  2,
-		"WAIT_REASON_UNREADABLE":  3,
-		"WAIT_REASON_TOO_LARGE":   4,
-		"WAIT_REASON_FAILING":     5,
-		"WAIT_REASON_NO_ROOM":     6,
-		"WAIT_REASON_UNWRITABLE":  7,
+		"WAIT_REASON_UNSPECIFIED":  0,
+		"WAIT_REASON_OUTDATED":     1,
+		"WAIT_REASON_NAME_TAKEN":   2,
+		"WAIT_REASON_UNREADABLE":   3,
+		"WAIT_REASON_TOO_LARGE":    4,
+		"WAIT_REASON_FAILING":      5,
+		"WAIT_REASON_NO_ROOM":      6,
+		"WAIT_REASON_UNWRITABLE":   7,
+		"WAIT_REASON_STORAGE_FULL": 8,
 	}
 )
 
@@ -940,7 +944,7 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x12CHANGE_KIND_EDITED\x10\x02\x12\x15\n" +
 	"\x11CHANGE_KIND_MOVED\x10\x03\x12\x17\n" +
 	"\x13CHANGE_KIND_DELETED\x10\x04\x12\x18\n" +
-	"\x14CHANGE_KIND_DOWNLOAD\x10\x05*\xe4\x01\n" +
+	"\x14CHANGE_KIND_DOWNLOAD\x10\x05*\x82\x02\n" +
 	"\n" +
 	"WaitReason\x12\x1b\n" +
 	"\x17WAIT_REASON_UNSPECIFIED\x10\x00\x12\x18\n" +
@@ -950,7 +954,8 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x15WAIT_REASON_TOO_LARGE\x10\x04\x12\x17\n" +
 	"\x13WAIT_REASON_FAILING\x10\x05\x12\x17\n" +
 	"\x13WAIT_REASON_NO_ROOM\x10\x06\x12\x1a\n" +
-	"\x16WAIT_REASON_UNWRITABLE\x10\a*w\n" +
+	"\x16WAIT_REASON_UNWRITABLE\x10\a\x12\x1c\n" +
+	"\x18WAIT_REASON_STORAGE_FULL\x10\b*w\n" +
 	"\fSettleChoice\x12\x1d\n" +
 	"\x19SETTLE_CHOICE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12SETTLE_CHOICE_MINE\x10\x01\x12\x18\n" +

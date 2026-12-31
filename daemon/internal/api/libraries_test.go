@@ -27,7 +27,7 @@ func (f *fakeLibraries) Libraries(context.Context) ([]cloud.Library, error) { re
 func TestLibraries(t *testing.T) {
 	chosen := &fakeFolders{status: folders.Status{User: "ada", Folders: []folders.Folder{{Path: "/a", Library: "1"}, {Path: "/b"}}}}
 	server := &fakeLibraries{list: []cloud.Library{{ID: "1", Name: "Documents"}, {ID: "2", Name: "Projects"}}}
-	client := daemonv1.NewLibraryServiceClient(dialAll(t, &fakeSession{}, chosen, nil, server))
+	client := daemonv1.NewLibraryServiceClient(dialAll(t, &fakeSession{}, chosen, nil, nil, server))
 
 	got, err := client.ListLibraries(t.Context(), &daemonv1.ListLibrariesRequest{})
 	want := &daemonv1.ListLibrariesResponse{Libraries: []*daemonv1.Library{

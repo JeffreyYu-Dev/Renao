@@ -168,6 +168,7 @@ func (f *fakeServer) uploadRoutes(mux *http.ServeMux, user func(r *http.Request)
 	})
 	f.downloadRoutes(mux, mayUse)
 	f.settleRoute(mux, mayUse)
+	f.historyRoutes(mux, mayUse)
 	mux.HandleFunc("PUT /bucket/{chunk}", func(w http.ResponseWriter, r *http.Request) {
 		if f.send(w, r) {
 			return

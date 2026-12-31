@@ -50,7 +50,7 @@ type State struct {
 	// Changes that can't be uploaded for now.
 	Outdated  int // the file has two edits, or was changed on another computer first
 	NameTaken int // another file has that name on the server
-	Failing   int // the file can't be read, is too large, or its upload fails
+	Failing   int // the file can't be read, is too large or has no room on the server, or its upload fails
 
 	ToDownload      int   // files that the server has and this computer doesn't
 	ToDownloadBytes int64 // what's left of them
@@ -373,7 +373,7 @@ func (e *engine) update(ctx context.Context) error {
 		return err
 	}
 	next.Outdated, next.NameTaken = next.Outdated+waiting[Outdated], waiting[NameTaken]
-	next.Failing = waiting[Unreadable] + waiting[TooLarge] + waiting[Failing]
+	next.Failing = waiting[Unreadable] + waiting[TooLarge] + waiting[StorageFull] + waiting[Failing]
 	if err := e.countNews(ctx, &next); err != nil {
 		return err
 	}

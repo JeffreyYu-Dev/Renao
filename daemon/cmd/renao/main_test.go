@@ -37,8 +37,9 @@ type fakeDaemon struct {
 	provider daemonv1.Provider
 	ended    bool
 	sessions []*daemonv1.Session
-	// Both are nil in an older daemon.
+	// These are nil in an older daemon.
 	sync      *fakeSync
+	history   *fakeHistory
 	libraries *fakeLibraries
 }
 
@@ -121,6 +122,9 @@ func try(t *testing.T, fake *fakeDaemon, args ...string) (printed, opened string
 	daemonv1.RegisterSessionServiceServer(srv, fake)
 	if fake.sync != nil {
 		daemonv1.RegisterSyncServiceServer(srv, fake.sync)
+	}
+	if fake.history != nil {
+		daemonv1.RegisterHistoryServiceServer(srv, fake.history)
 	}
 	if fake.libraries != nil {
 		daemonv1.RegisterLibraryServiceServer(srv, fake.libraries)

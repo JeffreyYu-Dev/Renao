@@ -49,6 +49,8 @@ var waitReasons = map[syncengine.Reason]daemonv1.WaitReason{
 	syncengine.Failing:    daemonv1.WaitReason_WAIT_REASON_FAILING,
 	syncengine.NoRoom:     daemonv1.WaitReason_WAIT_REASON_NO_ROOM,
 	syncengine.Unwritable: daemonv1.WaitReason_WAIT_REASON_UNWRITABLE,
+
+	syncengine.StorageFull: daemonv1.WaitReason_WAIT_REASON_STORAGE_FULL,
 }
 
 var choices = map[daemonv1.SettleChoice]syncengine.Choice{
@@ -119,13 +121,18 @@ func (s *syncService) Settle(req *daemonv1.SettleRequest, stream grpc.ServerStre
 		}
 		return stream.Send(resp)
 	})
+	return answer("settle files", err)
+}
+
+// answer turns what the engine says into an error for the caller. what is what it was doing.
+func answer(what string, err error) error {
 	switch {
 	case errors.Is(err, syncengine.ErrNoFolder):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, session.ErrSignedOut), errors.Is(err, cloud.ErrSignedOut):
 		return errSignedOut
 	case errors.Is(err, syncengine.ErrNoAnswer):
-		slog.Warn("can't settle files", "err", err)
+		slog.Warn("can't "+what, "err", err)
 		// Not Unavailable, which means that the daemon isn't running.
 		return status.Error(codes.FailedPrecondition, "can't reach the server")
 	}

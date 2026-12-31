@@ -302,6 +302,9 @@ func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) erro
 			u.lookAgain(file.File)
 		}
 		return u.settle(ctx, p, nil, func(int) Reason { return "" })
+	case errors.Is(err, ErrStorageFull):
+		slog.Warn("no room for an upload", "folder", u.folder.Path, "files", len(upload.files), "err", err)
+		return u.settle(ctx, p, nil, func(int) Reason { return StorageFull })
 	case errors.Is(err, ErrInvalid):
 	case errors.Is(err, ErrRefused), errors.Is(err, ErrLinkEnded):
 		if u.tries[p.ID]++; u.tries[p.ID] < maxTries {
@@ -535,6 +538,8 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 			}
 			var next row
 			switch {
+			case answer.Result == gone:
+				next = startAgain(now)
 			case taken:
 				next = pathTaken(file.File, answer.FileID, now)
 			case outcomes != nil && reason == "":

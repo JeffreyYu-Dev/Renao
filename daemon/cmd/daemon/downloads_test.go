@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,13 +23,14 @@ type news struct {
 	change   int                       // the number of the last change
 	chunks   map[string]any            // by version
 	versions map[string]map[string]any // what else there is to know about those of edited files
+	history  map[string][]string       // the ids of each file's versions on the main line, by its id
 	changed  chan struct{}             // closed and replaced at every change
 }
 
 // newsOf is called with the lock.
 func (f *fakeServer) newsOf(library string) *news {
 	if f.news[library] == nil {
-		f.news[library] = &news{chunks: map[string]any{}, versions: map[string]map[string]any{}, changed: make(chan struct{})}
+		f.news[library] = &news{chunks: map[string]any{}, versions: map[string]map[string]any{}, history: map[string][]string{}, changed: make(chan struct{})}
 	}
 	return f.news[library]
 }
@@ -37,6 +39,8 @@ func (f *fakeServer) newsOf(library string) *news {
 func (n *news) add(u *upload, position int) map[string]any {
 	added := n.version(u, position)
 	added["id"], added["path"] = uuid.New().String(), u.Files[position].Path
+	n.versions[added["version_id"].(string)] = maps.Clone(added)
+	n.history[added["id"].(string)] = []string{added["version_id"].(string)}
 	n.tell(added)
 	return added
 }

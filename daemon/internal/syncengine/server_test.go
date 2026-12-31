@@ -53,7 +53,8 @@ type memoryServer struct {
 	bytesOut int64                  // of all chunks that were fetched
 	all      int                    // calls of any kind
 
-	computers int // that tests have made for it
+	full      bool // the account has no room for any more chunks
+	computers int  // that tests have made for it
 
 	// before is called before each call, with its name. An error is the answer. after is
 	// the same, once it's done, so the answer gets lost. Setting them needs mu if there are calls.
@@ -68,6 +69,7 @@ type memoryFile struct {
 	path    string
 	paths   []string // all it ever had, if changed was told
 	deleted bool
+	gone    bool  // for good. The history stays here only for the tests
 	change  int64 // the library's number when it last changed
 	// main is the newest version on the main line. Without one, that's the last in history.
 	main     string
@@ -111,7 +113,7 @@ func (s *memoryServer) call(ctx context.Context, name string, do func() error) e
 	}
 	s.mu.Lock()
 	s.all++
-	if slices.Contains([]string{"start", "finish", "changes", "settle"}, name) {
+	if slices.Contains([]string{"start", "finish", "changes", "settle", "restore"}, name) {
 		s.calls = append(s.calls, name)
 	}
 	err := do()
@@ -156,6 +158,9 @@ func (s *memoryServer) StartUpload(ctx context.Context, library string, u Upload
 			}
 		}
 		if s.uploads[u.ID] == nil {
+			if s.full && len(s.missing(&memoryUpload{Upload: u})) > 0 {
+				return ErrStorageFull
+			}
 			s.uploads[u.ID] = &memoryUpload{Upload: u}
 		}
 		missing = s.missing(s.uploads[u.ID])
@@ -361,6 +366,8 @@ func (s *memoryServer) commit(device string, u *memoryUpload, file NewVersion) O
 		s.files[id] = old
 	case old == nil:
 		return Outcome{Result: outdated}
+	case old.gone:
+		return Outcome{Result: gone}
 	case old.deleted:
 		same := old.newest().same(next)
 		if !same && old.newest().id != file.BasedOn {
@@ -447,6 +454,9 @@ func (s *memoryServer) ChangesAfter(ctx context.Context, library string, change 
 				newest := f.newest()
 				list = append(list, Remote{Change: f.change, FileID: id, VersionID: newest.id, Path: f.path, Size: int64(len(newest.content)),
 					ModifiedNS: newest.modified, ContentID: testKeys(s.t).Name(newest.content), Executable: newest.executable, Deleted: f.deleted, Device: newest.device})
+				if f.gone {
+					list[len(list)-1] = Remote{Change: f.change, FileID: id, VersionID: newest.id, Deleted: true}
+				}
 				for _, b := range f.branches {
 					last := &list[len(list)-1]
 					last.Branches = append(last.Branches, Branch{ID: b.id, Version: b.version, Device: b.device})
@@ -467,6 +477,9 @@ func (s *memoryServer) Versions(ctx context.Context, library string, versions []
 		known := map[string][]chunks.Chunk{}
 		for _, f := range s.files {
 			for _, version := range f.history {
+				if f.gone {
+					break
+				}
 				known[version.id] = append([]chunks.Chunk{}, version.chunks...)
 			}
 		}

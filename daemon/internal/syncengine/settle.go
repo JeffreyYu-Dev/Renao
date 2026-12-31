@@ -114,7 +114,7 @@ func (s settler) some(ctx context.Context, inside string, files []string) (settl
 	if err != nil {
 		return 0, nil, err
 	}
-	rows = slices.DeleteFunc(rows, func(r row) bool { return !s.means(inside, r.Path) })
+	rows = slices.DeleteFunc(rows, func(r row) bool { return !means(s.folder.Path, inside, r.Path) })
 	versions, err := s.index.versionsOf(ctx, rows)
 	if err != nil {
 		return 0, nil, err
@@ -192,9 +192,9 @@ func devices(versions []Branch) (names []string) {
 	return names
 }
 
-// means says whether path is what somebody called name, or in it. Both are inside the folder. On most Macs
-// other capitals are the same file, so then the disk decides.
-func (s settler) means(name, path string) bool {
+// means says whether path is what somebody called name, or in it. Both are inside the folder at root. On most
+// Macs other capitals are the same file, so then the disk decides.
+func means(root, name, path string) bool {
 	if name == "" {
 		return true
 	}
@@ -209,7 +209,7 @@ func (s settler) means(name, path string) bool {
 	if !strings.EqualFold(spelling(start), spelling(name)) {
 		return false
 	}
-	a, errA := os.Lstat(filepath.Join(s.folder.Path, start))
-	b, errB := os.Lstat(filepath.Join(s.folder.Path, name))
+	a, errA := os.Lstat(filepath.Join(root, start))
+	b, errB := os.Lstat(filepath.Join(root, name))
 	return errA == nil && errB == nil && os.SameFile(a, b)
 }

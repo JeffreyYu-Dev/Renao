@@ -91,7 +91,7 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	syncing.Go(func() { group.Run(ctx, roots(chosen.Watch(ctx))) })
 	syncing.Go(func() { follow(account.Watch(ctx), chosen.SetUser) })
 	syncing.Go(func() { keeper.Run(ctx, wanted(chosen.Watch(ctx)), chosen.MadeLibrary) })
-	srv := api.NewServer(account, chosen, group, server)
+	srv := api.NewServer(account, chosen, group, group, server)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
 

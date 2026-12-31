@@ -16,6 +16,9 @@ const (
 	TooLarge   Reason = "too_large"
 	Failing    Reason = "failing" // the server or the bucket doesn't accept it, or doesn't have it
 
+	// Only for uploads.
+	StorageFull Reason = "storage_full" // the account has no room for it
+
 	// Only for downloads.
 	Queued     Reason = "queued"  // something else comes first
 	NoRoom     Reason = "no_room" // on this computer's disk
@@ -29,7 +32,7 @@ const tryAgain = time.Hour
 // to the file can help.
 func retryAt(why Reason, now time.Time) int64 {
 	switch why {
-	case Outdated, NameTaken, Unreadable, Failing, NoRoom, Unwritable:
+	case Outdated, NameTaken, Unreadable, Failing, StorageFull, NoRoom, Unwritable:
 		return now.Add(tryAgain).Unix()
 	default:
 		return 0
@@ -110,6 +113,16 @@ func pathTaken(sent File, file string, now row) row {
 	return now
 }
 
+// startAgain returns the row after the server said that nothing is left of the file there. So it's a new
+// one. It returns no row if it's deleted here too.
+func startAgain(now row) row {
+	if now.Change == Deleted {
+		return row{}
+	}
+	now.Change, now.MovedFrom, now.Sending = Added, "", false
+	return row{File: now.File}
+}
+
 // same returns the row of a file whose contents turned out to be what the server has.
 func same(now row) row {
 	now.Waiting, now.RetryAt = "", 0
@@ -131,11 +144,7 @@ func applied(sent row, o Outcome, retry int64, now row) row {
 		o.Result == outdated && sent.Change != Deleted:
 		// The server has deleted it, or a move wouldn't be outdated, and it's still here or back. So
 		// it's a new one, as it would be a moment later.
-		if now.Change == Deleted {
-			return row{}
-		}
-		now.Change, now.MovedFrom = Added, ""
-		return row{File: now.File}
+		return startAgain(now)
 	case o.Result != committed:
 		if now.File == sent.File {
 			now.Waiting, now.RetryAt = refusal(o.Result), retry

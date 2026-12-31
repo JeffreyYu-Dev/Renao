@@ -154,6 +154,12 @@ func (c *Client) try(ctx context.Context, most limits, method, path, token strin
 		err = ErrSomebodyElse
 	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusRequestEntityTooLarge:
 		err = syncengine.ErrInvalid
+	case resp.StatusCode == http.StatusInsufficientStorage:
+		var reply struct {
+			Missing int64 `json:"missing_bytes"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, most.reply)).Decode(&reply) // it's full either way
+		err = fmt.Errorf("%w: %d bytes are missing", syncengine.ErrStorageFull, reply.Missing)
 	case resp.StatusCode != http.StatusOK:
 		err = errors.New(resp.Status)
 	case json.NewDecoder(io.LimitReader(resp.Body, most.reply)).Decode(out) != nil:

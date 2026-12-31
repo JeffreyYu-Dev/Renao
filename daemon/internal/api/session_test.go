@@ -79,10 +79,10 @@ func connect(t *testing.T, fake *fakeSession) daemonv1.SessionServiceClient {
 // dial serves the fakes on a real socket and connects to it.
 func dial(t *testing.T, fake *fakeSession, folders Folders, sync Sync) *grpc.ClientConn {
 	t.Helper()
-	return dialAll(t, fake, folders, sync, nil)
+	return dialAll(t, fake, folders, sync, nil, nil)
 }
 
-func dialAll(t *testing.T, fake *fakeSession, folders Folders, sync Sync, libraries Libraries) *grpc.ClientConn {
+func dialAll(t *testing.T, fake *fakeSession, folders Folders, sync Sync, history History, libraries Libraries) *grpc.ClientConn {
 	t.Helper()
 	fake.left = make(chan struct{})
 	dir, err := os.MkdirTemp("/tmp", "renao") // t.TempDir is too long for a socket
@@ -95,7 +95,7 @@ func dialAll(t *testing.T, fake *fakeSession, folders Folders, sync Sync, librar
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(fake, folders, sync, libraries)
+	srv := NewServer(fake, folders, sync, history, libraries)
 	go srv.Serve(l)
 	t.Cleanup(srv.Stop)
 

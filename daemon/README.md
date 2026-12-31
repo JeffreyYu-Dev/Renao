@@ -22,6 +22,15 @@ If a file was changed on two computers, each keeps its own until somebody choose
 
 With a folder, that's for all such files in it. See [Two edits](#two-edits).
 
+To get something back:
+
+    go run ./cmd/renao deleted                       # what can still be brought back, and for how long
+    go run ./cmd/renao restore <file>                # a deleted file
+    go run ./cmd/renao history <file>                # its versions, also if it's deleted
+    go run ./cmd/renao restore <file> <version>      # an old version becomes the newest
+
+See [History](#history).
+
 To sync a folder with one on another computer:
 
     go run ./cmd/renao libraries                      # what there is in this account
@@ -66,7 +75,7 @@ crashes. After changing how files are put in place, run it with more seeds, abou
 | `../api`                 | The contract between the daemon and everyone else       |
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
-| `internal/syncengine`    | Notices what changes in the folders, uploads it, and downloads what changes elsewhere. See [Noticing changes](#noticing-changes), [Uploading](#uploading), [Downloading](#downloading) and [Two edits](#two-edits) |
+| `internal/syncengine`    | Notices what changes in the folders, uploads it, and downloads what changes elsewhere. See [Noticing changes](#noticing-changes), [Uploading](#uploading), [Downloading](#downloading), [Two edits](#two-edits) and [History](#history) |
 | `internal/folders`       | Which folders sync on this computer, for each person, and their libraries |
 | `internal/cloud`         | Calls to the server for syncing, and sending to and fetching from signed links. Makes libraries, and keeps their keys in memory |
 | `internal/chunks`        | Splits files into chunks, names, compresses and encrypts them, and back. No disk or network |
@@ -196,6 +205,7 @@ After each look, `sender.go` sends what the `files` table says has changed.
 | Can't be read         | Each hour                                            |
 | Too large, over 100 GB | No                                                  |
 | Sending fails         | Each hour, after 5 tries in a row                    |
+| The storage is full   | Each hour. Moves, deletes and files whose chunks the server has still go |
 
 Chunks are 512 KB to 2 MB, set in `chunks/split.go`. To compare other sizes on a folder of yours:
 
@@ -290,6 +300,20 @@ a side branch of the same file, by itself. So the server has both, and nothing c
   back. Elsewhere the side branch becomes the main line, because an edit beats a delete.
 - **If the daemon's database is lost,** files that were edited since they last synced count as changed on two
   computers after the folder is connected again. There's no telling what they were based on.
+
+## History
+
+The server keeps the versions. Nothing about them is in the daemon's database, so without the server there's no
+history. `history.go` in `syncengine` finds out which file is meant, and asks.
+
+- **A path is the file that's here,** also if it was moved. If there's none, it's the last one that was deleted there.
+  To get back a file whose name another one has now, rename that one first.
+- **`renao restore`** changes nothing on this computer. The server makes a new version with the old chunks, and that
+  comes back as news. So nothing is sent, and it can be undone in the same way.
+- **It's refused** while the file has an edit that isn't on the server yet, or that would become a second edit. Also if
+  it has two edits already.
+- **Files that are gone for good.** 30 days after a delete, the server has nothing left of a file but its id. If a
+  computer was off for that long, its copy goes too. If somebody edited or moved that copy, it's uploaded as a new file.
 
 ## Add something to the API
 

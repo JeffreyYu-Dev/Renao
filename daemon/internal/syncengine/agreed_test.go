@@ -124,7 +124,7 @@ func TestApplyWithPathTaken(t *testing.T) {
 
 func TestRetryAt(t *testing.T) {
 	now := time.Unix(1000, 0)
-	for why, want := range map[Reason]int64{Outdated: 4600, NameTaken: 4600, TooLarge: 0, "": 0, Queued: 0} {
+	for why, want := range map[Reason]int64{Outdated: 4600, NameTaken: 4600, StorageFull: 4600, TooLarge: 0, "": 0, Queued: 0} {
 		if got := retryAt(why, now); got != want {
 			t.Errorf("%q: got %d, want %d", why, got, want)
 		}
@@ -211,6 +211,23 @@ func TestApplied(t *testing.T) {
 		now := row{File: test.now, ServerFile: "f", ServerVersion: "v", ContentID: id, Asked: Moved}
 		if got := applied(row{File: test.sent, Asked: test.asked}, Outcome{Result: test.result, FileID: "f", VersionID: "newest"}, 60, now); got != test.want {
 			t.Errorf("%s:\ngot  %+v\nwant %+v", what, got, test.want)
+		}
+	}
+}
+
+// The server has nothing left of the file, so it's a new one.
+func TestStartsAgain(t *testing.T) {
+	stat := Stat{Size: 1}
+	for change, want := range map[Change]row{
+		None:    {File: File{ID: 1, Path: "b", Stat: stat, Change: Added}},
+		Edited:  {File: File{ID: 1, Path: "b", Stat: stat, Change: Added}},
+		Moved:   {File: File{ID: 1, Path: "b", Stat: stat, Change: Added}},
+		Deleted: {},
+	} {
+		now := row{File: File{ID: 1, Path: "b", Stat: stat, Change: change, MovedFrom: "a", Sending: true}, ServerFile: "f", ServerVersion: "v", Branch: "s",
+			ServerExecutable: true, ContentID: chunks.Name{1}, Asked: Moved, Waiting: Failing, RetryAt: 5}
+		if got := startAgain(now); got != want {
+			t.Errorf("%s: got %+v, want %+v", change, got, want)
 		}
 	}
 }

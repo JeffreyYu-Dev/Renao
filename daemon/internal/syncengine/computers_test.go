@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -51,6 +52,8 @@ type world struct {
 	written map[string]bool // all contents that the test wrote. Each is another one
 	calm    bool
 	stop    func()
+
+	restored atomic.Int32
 	// Of the server's versions: their contents, by id.
 	versions map[string]string
 }
@@ -485,6 +488,37 @@ func (c *randomComputer) settle() (settled int, left []Unsettled, err error) {
 	return settled, left, err
 }
 
+// restore brings back a deleted file or an old version, as somebody would.
+func (c *randomComputer) restore() {
+	var paths []string
+	c.server.mu.Lock()
+	for _, f := range c.server.files {
+		if f.deleted && !f.gone {
+			paths = append(paths, f.path)
+		}
+	}
+	c.server.mu.Unlock()
+	if len(paths) == 0 || c.pick(3) == 0 {
+		for _, r := range c.all() {
+			paths = append(paths, r.Path)
+		}
+	}
+	if slices.Sort(paths); len(paths) == 0 {
+		return
+	}
+	h := historian{c.x, c.server.from(c.name), c.folder}
+	_, err := h.restore(c.t.Context(), paths[c.pick(len(paths))], c.pick(4))
+	for _, known := range []error{ErrNoFile, ErrNoVersion, ErrStillHere, ErrNotSent, ErrStillSyncing, ErrTwoEdits, ErrNameTaken, ErrNoAnswer} {
+		if errors.Is(err, known) {
+			return
+		}
+	}
+	if err != nil {
+		c.t.Error(err)
+	}
+	c.restored.Add(1)
+}
+
 // decide does what somebody has to do once all computers have come to rest. It returns false if there's
 // nothing to do.
 func (w *world) decide(nth int) bool {
@@ -620,6 +654,12 @@ func testRandomComputers(t *testing.T, r *rand.Rand) {
 			if w.chance(3) && !survives(func() { c.settle() }) { // without an answer it's as with others
 				c.start()
 			}
+			if w.chance(3) {
+				c.restore()
+			}
+		}
+		if w.chance(8) {
+			server.clean() // as if a month went by
 		}
 		w.run()
 	}
@@ -674,6 +714,7 @@ func testRandomComputers(t *testing.T, r *rand.Rand) {
 		}
 	}
 	server.expectHistories(t, w.versions)
+	t.Logf("%d were restored", w.restored.Load())
 	versions, change := server.versionCount(), server.change
 	for i := range 10 {
 		for _, c := range w.computers {

@@ -110,6 +110,8 @@ enum WaitReason {
   WAIT_REASON_NO_ROOM = 6;
   // It can't be saved at its path.
   WAIT_REASON_UNWRITABLE = 7;
+  // The account has no room for it.
+  WAIT_REASON_STORAGE_FULL = 8;
 }
 
 message SettleRequest {

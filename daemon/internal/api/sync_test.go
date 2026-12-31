@@ -99,6 +99,7 @@ func TestListChanges(t *testing.T) {
 		file("7", syncengine.Download, "", syncengine.NoRoom),
 		file("8", syncengine.Download, "", syncengine.Unwritable),
 		file("9", syncengine.Download, "", syncengine.Failing),
+		file("10", syncengine.Added, "", syncengine.StorageFull),
 	}}
 	want := []*daemonv1.FileChange{
 		{Path: "added", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED},
@@ -114,6 +115,7 @@ func TestListChanges(t *testing.T) {
 		{Path: "7", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_NO_ROOM},
 		{Path: "8", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_UNWRITABLE},
 		{Path: "9", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
+		{Path: "10", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_STORAGE_FULL},
 	}
 	for i := len(want); i < 1203; i++ {
 		fake.files = append(fake.files, file(fmt.Sprint(i), syncengine.Added, "", ""))

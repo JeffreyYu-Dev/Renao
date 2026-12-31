@@ -109,10 +109,10 @@ func TestFileCalls(t *testing.T) {
 func TestFileErrors(t *testing.T) {
 	status := 0
 	c := newClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
-	for code, want := range map[int]error{404: syncengine.ErrNotThere, 400: syncengine.ErrInvalid, 413: syncengine.ErrInvalid, 500: nil, 503: nil} {
+	for code, want := range map[int]error{404: syncengine.ErrNotThere, 400: syncengine.ErrInvalid, 413: syncengine.ErrInvalid, 507: syncengine.ErrStorageFull, 500: nil, 503: nil} {
 		status = code
 		_, err := c.Missing(t.Context(), "u")
-		for _, known := range []error{syncengine.ErrNotThere, syncengine.ErrInvalid, ErrNotFound} {
+		for _, known := range []error{syncengine.ErrNotThere, syncengine.ErrInvalid, syncengine.ErrStorageFull, ErrNotFound} {
 			should := known == want || known == ErrNotFound && want == syncengine.ErrNotThere
 			if err == nil || errors.Is(err, known) != should {
 				t.Errorf("%d: got %v", code, err)

@@ -310,3 +310,41 @@ func TestEditsMigration(t *testing.T) {
 		}
 	}
 }
+
+// Building the table of files anew loses nothing, whatever a file was in the middle of.
+func TestStorageFullMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "renao.db")
+	db := openBefore(t, file, "0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql", "0004_accounts.sql", "0005_uploads.sql", "0006_downloads.sql", "0007_conflicts.sql")
+	exec(t, db, `
+		INSERT INTO folders (id, user_id, path, position, marker, library_id, on_server) VALUES (3, 'ada', '/a', 0, 'ma', 'l', 1);
+		INSERT INTO files (id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from, server_file, server_version,
+				server_executable, content_id, sending, asked, waiting, retry_at, branch) VALUES
+			(2, 3, 'd', 'x', 10, 11, 12, 1, 'edited', 'old/x', 'f', 'v', 1, x'01', 1, 'moved', 'failing', 99, 'b'),
+			(7, 3, '', 'y', 20, 21, 22, 0, 'added', '', '', '', 0, NULL, 0, '', '', 0, '')`)
+	const (
+		all = `SELECT group_concat(concat_ws('|', id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from, server_file,
+			server_version, server_executable, coalesce(hex(content_id), 'none'), sending, asked, waiting, retry_at, branch), ' ' ORDER BY id) FROM files`
+		columns = `SELECT group_concat(name || type || "notnull" || coalesce(dflt_value, '') || pk, ' ' ORDER BY name) FROM pragma_table_info('files')`
+		indexes = `SELECT group_concat(name || coalesce(sql, ''), ' ' ORDER BY name) FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'files' AND sql IS NOT NULL`
+	)
+	before := map[string]string{}
+	for _, query := range []string{all, columns, indexes} {
+		before[query] = value[string](t, db, query)
+	}
+	db.Close()
+
+	db = mustOpen(t, file)
+	for query, want := range before {
+		if got := value[string](t, db, query); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	exec(t, db, `UPDATE files SET waiting = 'storage_full' WHERE id = 7`)
+	if got := value[int](t, db, `SELECT count(*) FROM pragma_foreign_key_check`); got != 0 {
+		t.Errorf("%d broken references", got)
+	}
+	exec(t, db, `DELETE FROM folders WHERE id = 3`)
+	if got := value[int](t, db, `SELECT count(*) FROM files`); got != 0 {
+		t.Errorf("%d are left without their folder", got)
+	}
+}

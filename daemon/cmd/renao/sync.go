@@ -120,6 +120,8 @@ var waitReasons = map[daemonv1.WaitReason]string{
 	daemonv1.WaitReason_WAIT_REASON_FAILING:    "sending fails",
 	daemonv1.WaitReason_WAIT_REASON_NO_ROOM:    "no room on this computer",
 	daemonv1.WaitReason_WAIT_REASON_UNWRITABLE: "can't be saved here",
+
+	daemonv1.WaitReason_WAIT_REASON_STORAGE_FULL: "your storage is full",
 }
 
 func showChanges(ctx context.Context, client daemonv1.SyncServiceClient, out io.Writer) error {

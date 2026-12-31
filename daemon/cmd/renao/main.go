@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -41,6 +42,11 @@ const usage = `usage: renao <command>
                          With a folder, that's for all such files in it
   settle <file> theirs <computer>
                          the same, if there are more than two
+  history <file>         list the versions of a file, also of a deleted one
+  deleted                list the deleted files that can still be brought back
+  restore <file> [version]
+                         bring a deleted file back, or make an old version the
+                         newest. That can be undone in the same way
 
 The daemon has to be running. RENAO_SOCKET is where it is, if not in the usual
 place.`
@@ -82,6 +88,17 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 		}
 		return explain(settle(ctx, daemonv1.NewSyncServiceClient(conn), args[1], args[2], computer, out))
 	}
+	history := daemonv1.NewHistoryServiceClient(conn)
+	if len(args) == 2 && args[0] == "history" {
+		return explain(showHistory(ctx, history, args[1], out))
+	}
+	if (len(args) == 2 || len(args) == 3) && args[0] == "restore" {
+		version := ""
+		if len(args) == 3 {
+			version = args[2]
+		}
+		return explain(restore(ctx, history, args[1], version, out))
+	}
 	switch command := strings.Join(args, " "); command {
 	case "login", "login github":
 		err = login(ctx, client, daemonv1.Provider_PROVIDER_GITHUB, open, out)
@@ -95,6 +112,8 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 		}
 	case "changes":
 		err = showChanges(ctx, daemonv1.NewSyncServiceClient(conn), out)
+	case "deleted":
+		err = showDeleted(ctx, history, time.Now(), out)
 	case "libraries":
 		err = showLibraries(ctx, libraries, out)
 	case "help", "-h", "--help":

@@ -1,0 +1,78 @@
+// What files were, and how to get that back.
+//
+// Add fields and calls freely, but never reuse or renumber them: an app and a
+// daemon of different ages have to understand each other.
+
+syntax = "proto3";
+
+package renao.daemon.v1;
+
+option go_package = "daemon/internal/api/daemonv1";
+
+service HistoryService {
+  // Lists the versions of a file, the newest first, in parts, then ends. The file may be deleted.
+  rpc ListVersions(ListVersionsRequest) returns (stream ListVersionsResponse);
+
+  // Lists the files that can still be brought back, folder by folder, the last deleted first, in
+  // parts, then ends.
+  rpc ListDeleted(ListDeletedRequest) returns (stream ListDeletedResponse);
+
+  // Makes an old version of a file the newest, or brings a deleted file back. That's a new version,
+  // so it can be undone in the same way. The file here changes a moment later.
+  rpc Restore(RestoreRequest) returns (RestoreResponse);
+}
+
+message ListVersionsRequest {
+  // The full path of a file, or of where it was.
+  string path = 1;
+}
+
+message ListVersionsResponse {
+  repeated FileVersion versions = 1;
+}
+
+message FileVersion {
+  // 1 is the first one. Some are missing, because older days keep only their last one.
+  int64 number = 1;
+  int64 size = 2;
+  // When it reached the server, in seconds since 1970.
+  int64 created_at = 3;
+  // The computer that it was made on.
+  string computer = 4;
+  // Either may be empty.
+  string title = 5;
+  string tag = 6;
+  // It's what the file is now, or was when it was deleted.
+  bool newest = 7;
+  // It's the newest of another edit, and nobody has settled that yet.
+  bool other_edit = 8;
+}
+
+message ListDeletedRequest {}
+
+message ListDeletedResponse {
+  // The full path.
+  string folder = 1;
+  repeated DeletedFile files = 2;
+}
+
+message DeletedFile {
+  // Inside the folder, with /.
+  string path = 1;
+  int64 size = 2;
+  // In seconds since 1970. After gone_at it can't be brought back.
+  int64 deleted_at = 3;
+  int64 gone_at = 4;
+}
+
+message RestoreRequest {
+  // The full path of a file, or of where it was. If several were deleted there, it's the last one.
+  string path = 1;
+  // Which version, or 0 for the newest one of a deleted file.
+  int64 version = 2;
+}
+
+message RestoreResponse {
+  // The number of the version that's the newest now.
+  int64 version = 1;
+}
