@@ -1,6 +1,7 @@
 # Server
 
-Users, sign-in, sessions and libraries, on Postgres.
+Users, sign-in, sessions, libraries, and the files in them. Everything about files is in
+Postgres, and their encrypted contents are in a bucket. They never pass through the server.
 
 ## Run it
 
@@ -15,26 +16,28 @@ than before.
 This starts the server on http://localhost:8080, Postgres and a bucket. The server creates
 and updates its tables when it starts.
 
-The bucket is for encrypted chunks, and nothing uses it yet. It's called `renao`, on
-http://localhost:8333, with the key `renao` and the secret `renao-development`. It runs
-SeaweedFS.
+The bucket is called `renao`, on http://localhost:8333, with the key `renao` and the secret
+`renao-development`. It runs SeaweedFS. See [The bucket](#the-bucket).
 
 - After changing the code, run the same command again.
 - `docker compose logs -f server` shows the log.
 - `docker compose down` stops them and keeps the data. Add `-v` to delete the
   data too.
 
-To run the server without a container, start only Postgres:
+To run the server without a container, start only the other two. The `BUCKET_` settings have
+to be in `.env` then, as in `.env.example`:
 
-    docker compose up -d postgres
+    docker compose up -d postgres seaweedfs
     go run ./cmd/server
 
 ## Test it
 
-    TEST_DATABASE_URL=postgres://renao:renao@localhost:5432/renao go test ./...
+    TEST_DATABASE_URL=postgres://renao:renao@localhost:5432/renao \
+    TEST_BUCKET_URL=http://localhost:8333 go test ./...
 
-Each test makes its own schema and removes it, so your data is safe. Without
-`TEST_DATABASE_URL`, tests that need Postgres are skipped.
+Each test makes its own schema and removes it, so your data is safe. In the bucket, tests
+only touch objects they made. Without `TEST_DATABASE_URL`, tests that need Postgres are
+skipped, and without `TEST_BUCKET_URL` those that need a bucket.
 
 ## Routes
 
@@ -57,6 +60,12 @@ Each test makes its own schema and removes it, so your data is safe. Without
 | `POST /libraries`              | yes       | Makes one, with `{"id", "user_id", "name"}`     |
 | `PATCH /libraries/:id`         | yes       | Renames it, with `{"name": "..."}`              |
 | `GET /libraries/:id/key`       | yes       | Its key, in base64. Never log it                |
+| `POST /libraries/:id/uploads`  | yes       | Starts an upload, and says which chunks are missing |
+| `GET /uploads/:id`             | yes       | Which chunks are still missing                  |
+| `POST /uploads/:id/links`      | yes       | Signed links for up to 100 chunks. Never log them |
+| `POST /uploads/:id/stored`     | yes       | These were sent. The server looks for them in the bucket |
+| `POST /uploads/:id/finish`     | yes       | Makes the new versions, and answers for each file |
+| `POST /libraries/:id/changes`  | yes       | Moves and deletes, up to 1,000 at once          |
 
 Browsers use cookies. Apps send `Authorization: Bearer <access token>`, and put
 `{"refresh_token": "..."}` in the body of refresh and logout.
@@ -69,14 +78,61 @@ library. It also sends the id of the user it's for, and gets a 409 if somebody e
 signed in since. Somebody else's library is a 404 everywhere. Who may use one is decided in
 one place, `MayUse` in `internal/libraries`.
 
+The last six may have a body of 8 MB and take 2 minutes. Others get 16 KB and 15 seconds.
+
 To protect a new route, add it to the `protected` group in
 `internal/httpapi/httpapi.go`. Its handler gets the user from `identity(c)`.
+
+## Uploads
+
+An upload is one large file, or up to 100 small ones. The daemon picks its id.
+
+1. **Start** sends the names of all chunks and what each file is based on. From then on, a
+   chunk is a number: its position in that list.
+2. **Links** makes a signed link for each chunk, for 15 minutes. It fixes the size and the
+   SHA-256 of the encrypted chunk, and never overwrites. So a leaked link can't do any harm.
+3. **Stored** checks that they're in the bucket.
+4. **Finish** makes the versions in one transaction. It locks the library first, so the
+   numbers in `last_change` appear in order. Asking twice gives the same answer.
+
+Each file gets its own answer, in `finish` and in `changes`:
+
+| Result       | Meaning                                                              |
+| ------------ | -------------------------------------------------------------------- |
+| `committed`  | The server has it. If it had exactly this before, there's no new version |
+| `outdated`   | Somebody changed it since the version it's based on. Nothing changed |
+| `name_taken` | Another file has that name, apart from capitals and accents. Nothing changed |
+
+An upload that isn't finished runs out 30 days after its last chunk. Nothing removes it yet,
+nor chunks that no version uses. That's
+[piece 6](../docs/superpowers/specs/2026-12-30-file-sync/6-cleanup.md).
+
+## The bucket
+
+It holds only encrypted chunks, under random names. Only `internal/bucket` knows S3, so
+another bucket needs only other settings:
+
+| Setting             | What it is                                                         |
+| ------------------- | ------------------------------------------------------------------ |
+| `BUCKET_URL`        | Where the server reaches it                                        |
+| `BUCKET_PUBLIC_URL` | Where people's computers reach it. Links are signed for this one. `BUCKET_URL` if empty |
+| `BUCKET_NAME`, `BUCKET_KEY`, `BUCKET_SECRET` | Which one, and how to sign in             |
+| `BUCKET_REGION`     | `auto` if empty, which is right for Cloudflare R2                  |
+
+**Before production, run its tests on R2.** They show whether links there fix the size and the
+checksum, and refuse to overwrite. So far they've only run on SeaweedFS. Use an empty bucket made
+for this:
+
+    TEST_BUCKET_URL=https://<account>.r2.cloudflarestorage.com TEST_BUCKET_NAME=<name> \
+    TEST_BUCKET_KEY=<key> TEST_BUCKET_SECRET=<secret> go test -v ./internal/bucket
 
 ## Layout
 
 - `cmd/server`: starts everything
 - `internal/auth`: users, sessions, tokens and providers
 - `internal/libraries`: libraries, and who may use them
+- `internal/files`: uploads, files and their versions, moves and deletes
+- `internal/bucket`: signs links and checks objects. The only part that knows S3
 - `internal/keys`: makes library keys, and encrypts them with the master key. In production,
   a key service has to do that before real people's files go in. It only needs another
   `Wrapper`

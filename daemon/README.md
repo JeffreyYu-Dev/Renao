@@ -12,7 +12,8 @@ It runs on macOS and Linux.
     go run ./cmd/renao login    # in another terminal. help lists the others
 
 `renao status` shows how each folder is doing, and `renao changes` lists what was added,
-edited, moved and deleted. Nothing is uploaded yet.
+edited, moved and deleted and isn't uploaded yet. Changes upload by themselves. Nothing is
+downloaded yet.
 
 To sync a folder with one on another computer:
 
@@ -26,6 +27,8 @@ Signing in needs the server. See `../server/README.md`.
 | `RENAO_SERVER_URL`  | The server        | `http://localhost:8080`    |
 | `RENAO_SYNC_FOLDER` | A folder to sync, once signed in, until some are chosen in the app | Nothing |
 | `RENAO_SOCKET`      | The local socket  | See `internal/socket`      |
+| `RENAO_UPLOADS_AT_ONCE` | How many chunks are sent at once, 1 to 16 | 4 |
+| `RENAO_UPLOAD_LIMIT` | How fast all uploads together may be, in KB (1,000 bytes) a second | No limit |
 
 The chosen folders are in the database. To see the steps after a first sign-in again,
 stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
@@ -42,17 +45,17 @@ stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
     renao login ┘                                ├─ session ─→ server
                                                  ├─ folders
                                                  ├─ cloud ───→ server
-                                                 └─ syncengine (the core)
+                                                 └─ syncengine (the core), through cloud ─→ server, bucket
 
 | Part                     | What it does                                            |
 | ------------------------ | ------------------------------------------------------- |
 | `../api`                 | The contract between the daemon and everyone else       |
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
-| `internal/syncengine`    | Notices what changes in the folders. See [Noticing changes](#noticing-changes) |
+| `internal/syncengine`    | Notices what changes in the folders, and uploads it. See [Noticing changes](#noticing-changes) and [Uploading](#uploading) |
 | `internal/folders`       | Which folders sync on this computer, for each person, and their libraries |
-| `internal/cloud`         | Calls to the server for syncing. Makes libraries, and keeps their keys in memory |
-| `internal/chunks`        | The two keys made from a library's key. Uploading adds the rest |
+| `internal/cloud`         | Calls to the server for syncing, and sending to signed links. Makes libraries, and keeps their keys in memory |
+| `internal/chunks`        | Splits files into chunks, names, compresses and encrypts them, and back. No disk or network |
 | `internal/database`      | Opens the SQLite database and updates its tables        |
 | `internal/session`       | Who's signed in, their name and picture, the tokens and the keychain |
 | `internal/api`           | Translates between the contract and the features        |
@@ -68,9 +71,11 @@ Rules that keep each part easy to replace:
 - `internal/api` says what it needs from a feature in a small interface.
 - When the core needs the server, give it something with
   `AccessToken(ctx) (string, error)`. `session.Account` has that. There must be only
-  one `Account`, because each refresh replaces the token.
+  one `Account`, because each refresh replaces the token. If the server refuses a token,
+  call `Forget(token)`, and the next one is new. `cloud.Client` does that by itself, once.
 - A feature that fails is logged, and syncing goes on.
-- Tokens and keys never go through the API or into the log. A library's key is never on disk.
+- Tokens, keys and signed links never go through the API or into the log. A library's key is
+  never on disk. `*url.Error` has the whole link in it, so never pass one on.
 - Send facts through the API, such as bytes and times. Whoever shows them picks the
   words.
 - Push changes in a stream. Don't poll.
@@ -138,6 +143,48 @@ the daemon is off, so it also looks at everything when it starts and every 6 hou
 - **Memory.** Never hold all files at once. Each folder that's listed is compared, saved
   and forgotten before the next one.
 
+## Uploading
+
+After each look, `sender.go` sends what the `files` table says has changed.
+
+    split → name → is it there already? → compress → encrypt → bucket → finish
+
+| File in `syncengine` | What it does                                                    |
+| -------------------- | --------------------------------------------------------------- |
+| `sender.go`          | What to send next, for one folder. Moves and deletes go first    |
+| `upload.go`          | One upload, from splitting to finishing                         |
+| `outbox.go`          | Open uploads and what has to be sent, in the database           |
+| `agreed.go`          | What an answer changes in the table. No disk, no network        |
+| `server.go`          | What it needs from the server. `cloud.Client` does it           |
+
+- **Saved before it's sent.** The chunk list and the upload's id are in the database before the
+  server hears of them, and moves and deletes are noted too. After a crash it asks what's
+  missing and sends only that.
+- **Two lanes for the whole computer:** files over 8 MB, and the rest. So a large video doesn't
+  hold up a small edit. They share the chunks that may be sent at once, and large files leave at
+  least one of those to small ones.
+- **Files that change while they're sent.** Each chunk is hashed again just before. If it differs,
+  the file is split again, and only new chunks are sent. A file that never stops changing, such as
+  the disk of a running virtual machine, waits until it rests.
+- **Only touched, not changed:** nothing is sent.
+- **Without internet** it tries again after 1 second, then twice as long each time, up to 5 minutes.
+- **Files that wait.** One file never holds up others. `renao status` counts these, and
+  `renao changes` says why. The file on disk always stays as it is:
+
+| Reason                | Tried again, besides when it changes here            |
+| --------------------- | ---------------------------------------------------- |
+| Changed elsewhere too | No. [Piece 5](../docs/superpowers/specs/2026-12-30-file-sync/5-conflicts.md) settles these |
+| The name is taken     | Each hour, and when a move or delete frees a name    |
+| Can't be read         | Each hour                                            |
+| Too large, over 100 GB | No                                                  |
+| Sending fails         | Each hour, after 5 tries in a row                    |
+
+Chunks are 512 KB to 2 MB, set in `chunks/split.go`. To compare other sizes on a folder of yours:
+
+    CHUNK_CORPUS=<folder> go test -run '^$' -bench ChunkSizes ./internal/chunks
+
+What it said is in [the spec](../docs/superpowers/specs/2026-12-30-file-sync/3-upload.md#tuning-chunk-sizes).
+
 ## Add something to the API
 
 1. **Contract:** change or add a `.proto` in `../api/renao/daemon/v1`, with one
@@ -164,6 +211,7 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | Daemon with set-up added     | 5.0 MB  | 0.01 s                |
 | Daemon with its database     | 5.6 MB  | none                  |
 | Daemon, signed in, with a library | 7.1 MB | none                |
+| Daemon with uploading added  | 7.4 MB  | none                  |
 
 With files, on the same day. "At the start" is the first look at a folder,
 and the peak is at most 1 MB more:
@@ -179,6 +227,16 @@ and the peak is at most 1 MB more:
 CPU time for 100,000 files: 1.8 s for the first look, 0.9 s after a restart, 2.3 s while
 copying them in, 3 s after renaming their folder, and none in an idle minute. Copying
 them in and deleting them again three times ends at 20 MB.
+
+While uploading to a server and a bucket on the same computer, on the same day:
+
+| What               | Time   | Peak  | 43 minutes later | CPU time |
+| ------------------ | ------ | ----- | ---------------- | -------- |
+| A 1 GB file        | 12.3 s | 50 MB | 19 MB            | 5.5 s    |
+| 10,000 small files | 39.1 s | 29 MB | 24 MB            | 3.4 s    |
+
+Killing it 20 times while it sent a 2 GB file cost 1.5 MB a time on average, sent again. The most
+it can cost is 4 chunks, 8 MB.
 
 Keep it under 15 MB with an empty folder. It may take more with many files, up to about
 75 MB, if it goes down again. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a

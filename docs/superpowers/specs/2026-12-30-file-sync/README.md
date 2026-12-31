@@ -10,7 +10,7 @@ merged before the next one starts.
 | ----- | ------------------------- | ------ |
 | [1. Notice every change](1-notice-changes.md) | `renao status` lists what changed, including while the daemon was off | Built 2026-12-30 |
 | [2. Libraries and keys](2-libraries-and-keys.md) | A folder belongs to a library and an account | Built 2026-12-30 |
-| [3. Upload](3-upload.md) | Files reach the bucket encrypted, and uploads resume | Approved. Versions now have parents and names: check |
+| [3. Upload](3-upload.md) | Files reach the bucket encrypted, and uploads resume | Built 2026-12-30. Before production: [test R2](3-upload.md#the-bucket) |
 | [4. Download](4-download.md) | A second computer gets the files, and downloads resume | Approved, not built |
 | [5. Conflicts and clashes](5-conflicts.md) | Two edits to one file never lose either | Changed: check |
 | [6. History and cleanup](6-cleanup.md) | Deleted files can be restored for 30 days, then the space is freed | Changed: check |
@@ -21,8 +21,8 @@ update its status here, and the READMEs of the daemon and the server.
 
 ## Why
 
-The daemon splits a changed file into chunks, logs how many there are, and stops. It
-should keep folders the same on all of somebody's computers, and carry on where it
+When this was written, the daemon split a changed file into chunks, logged how many there were,
+and stopped. It should keep folders the same on all of somebody's computers, and carry on where it
 stopped after a crash.
 
 ## Goals
@@ -145,8 +145,8 @@ same, only the place of the key differs.
 
 ## Chunk size
 
-It starts at 512 KB to 2 MB, about 1.25 MB on average. Today's is 16 to 64 KB, about
-40 KB on average. For 214 GB, the size in the app's sample data:
+It's 512 KB to 2 MB, about 1.25 MB on average. Before piece 3 it was 16 to 64 KB, about
+40 KB on average. [Piece 3](3-upload.md#tuning-chunk-sizes) compares more sizes. For 214 GB, the size in the app's sample data:
 
 | Average chunk | Objects and rows | Writing them to R2, once |
 | ------------- | ---------------- | ------------------------ |

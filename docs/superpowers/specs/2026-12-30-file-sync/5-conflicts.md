@@ -27,7 +27,9 @@ v4  Updated lab results
 
 1. The MacBook commits an edit based on v4. The server says "outdated", because it's at v5.
 2. If v5 has the same contents, they agree and nothing else happens.
-3. Otherwise the MacBook saves its edit as a side branch. It's v6, and the server has both.
+3. Otherwise the MacBook saves its edit as a side branch. Since piece 3 such edits wait, marked `outdated` in the
+   daemon's `files` table, so those from before this piece have to become side branches too. Their
+   chunks may be gone from the server by then, and are sent again if so. It's v6, and the server has both.
 4. The app says that the file was changed in two places.
 
 **Until somebody chooses, each computer keeps the file it has.** The MacBook shows the MacBook's
@@ -78,17 +80,20 @@ Linux can have `Photo.jpg` and `photo.jpg` in one folder. A Mac normally can't. 
 can also be written in two ways that look the same.
 
 The server compares names in one standard form: accents written one way (Unicode NFC), and without
-the difference between capitals and small letters. That's `path_key` in piece 3. The name is always
+the difference between capitals and small letters. `path_key` from piece 3 is the SHA-256 of that,
+because Postgres can't index very long names. The name is always
 kept and shown as the person wrote it.
 
 The second file isn't uploaded. It stays where it is, and the person is asked to rename it. Once they
-do, it uploads.
+do, it uploads. This works since piece 3, in `renao status`. Still missing: a file called `Photo` against a
+folder in `photo/x.jpg`.
 
 Changing only capitals, `photo.jpg` to `Photo.jpg`, is a rename of one file and works.
 
 ## Needs attention
 
-Everything that needs a person is in one table in the daemon, and goes through `WatchSync`:
+Everything that needs a person is in the daemon's `files` table, in `waiting`, and goes through `WatchSync`. The
+reasons about uploading are there since piece 3:
 
 | Reason | What helps |
 | ------ | ---------- |

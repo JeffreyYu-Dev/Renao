@@ -43,11 +43,14 @@ needed. A Postgres lock makes sure only one server does it at a time.
 
 It works in this order, in small batches:
 
-1. Remove uploads that ran out.
+1. Remove uploads that ran out. Edits that were refused leave chunks behind too, which step 3 finds.
 2. Remove the older versions that the table above doesn't keep, and the versions of files deleted more than 30 days ago. Also blank the path
    of those files. The id stays, so a computer that was off for months still learns about it.
 3. Find chunks that no version and no open upload uses. Move them from `chunks` to `bucket_trash`.
 4. Delete objects that have been in `bucket_trash` for 7 days, then their rows.
+
+The table is there since piece 3. The server also puts an object in it if its size is impossible, and the
+chunk then gets a new object. Nothing empties it yet.
 
 ```sql
 CREATE TABLE bucket_trash (
