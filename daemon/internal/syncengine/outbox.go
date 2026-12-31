@@ -145,7 +145,8 @@ func (x index) ask(ctx context.Context, rows []row) error {
 	}
 	// It may have deleted a file that's here again, so that's worth more than a move.
 	_, err := x.db.ExecContext(ctx, `
-		UPDATE files SET asked = CASE WHEN change = 'deleted' OR asked = 'deleted' THEN 'deleted' ELSE 'moved' END
+		UPDATE files SET waiting = '', retry_at = 0,
+			asked = CASE WHEN change = 'deleted' OR asked = 'deleted' THEN 'deleted' ELSE 'moved' END
 		WHERE +folder_id = ? AND id IN (SELECT value FROM json_each(?))`, x.folder, list(ids))
 	return err
 }

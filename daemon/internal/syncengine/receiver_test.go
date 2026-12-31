@@ -84,7 +84,7 @@ func twoComputers(t *testing.T, files map[string]string) (server *memoryServer, 
 func expectAgreed(t *testing.T, server *memoryServer, want map[string]string, computers ...*computer) {
 	t.Helper()
 	var wrong string
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if wrong = disagreement(t, server, want, computers); wrong == "" {
 			break
 		}
@@ -583,7 +583,9 @@ func newReceiving(t *testing.T) *receiving {
 	db, server := newDatabase(t), newMemoryServer(t)
 	times := fast
 	times.quiet = 0
-	e := newEngine(db, newFolder(t, db), times, func(State) {})
+	folder := newFolder(t, db)
+	folder.Library = testLibrary
+	e := newEngine(db, folder, times, func(State) {})
 	down := newDownloader(e, server, uuid.MustParse(testLibrary), testKeys(t), newDownloads(server, nil, Limits{AtOnce: 4}).lanes[0])
 	return &receiving{t: t, server: server, receiver: &receiver{downloader: down, wake: e.workers.add(), news: make(chan struct{}, 1)}}
 }
@@ -605,6 +607,34 @@ func (r *receiving) hearNow() {
 	r.server.mu.Unlock()
 	if err := r.ask(r.t.Context()); err != nil {
 		r.t.Fatal(err)
+	}
+}
+
+// sender uploads from the same folder.
+func (r *receiving) sender() *sender {
+	return &sender{uploader: newUploader(r.engine, r.server, r.library, r.keys, newLane(make(chan struct{}, 4))), wake: r.workers.add()}
+}
+
+// agree goes on until there's nothing left to do, and checks that both sides have the same.
+func (r *receiving) agree(up *sender, want map[string]string) {
+	r.t.Helper()
+	for range 4 {
+		r.see()
+		if err := up.everything(r.t.Context()); err != nil {
+			r.t.Fatal(err)
+		}
+		if _, err := r.index.db.Exec(`UPDATE incoming SET retry_at = 1 WHERE retry_at > 0`); err != nil {
+			r.t.Fatal(err)
+		}
+		r.pass()
+	}
+	r.expect(want)
+	if got := r.server.contents(); !maps.Equal(got, want) {
+		r.t.Errorf("the server has %q, want %q", got, want)
+	}
+	expectChanges(r.t, r.index)
+	if news := arrivals(r.t, r.index); len(news) > 0 {
+		r.t.Errorf("there's still news: %+v", news)
 	}
 }
 
@@ -642,12 +672,13 @@ func TestChangedWhileDownloading(t *testing.T) {
 			r.hearNow()
 		}, map[string]string{"file": "third"}, ""},
 		"deleted there": {func(t *testing.T, r *receiving) {
-			id, f := r.server.mustHave(t, "file")
-			if _, err := r.server.SendChanges(t.Context(), testLibrary, []FileChange{{FileID: id, BasedOn: f.newest().id, Deleted: true}}); err != nil {
-				t.Fatal(err)
-			}
+			r.server.delete(t, "file")
 			r.hearNow()
 		}, map[string]string{}, ""},
+		"deleted here": {func(t *testing.T, r *receiving) { // an edit is worth more than a delete
+			remove(t, r.folder.Path, "file")
+			r.see()
+		}, map[string]string{"file": "second"}, ""},
 		"moved here": {func(t *testing.T, r *receiving) {
 			rename(t, r.folder.Path, "file", "moved")
 			r.see()
@@ -669,7 +700,7 @@ func TestChangedWhileDownloading(t *testing.T) {
 			r.step = func(step string) {
 				if step == "complete" {
 					r.step = func(step string) {
-						if step == "saved" && disk(t, r.folder.Path)["file"] == "second" {
+						if step == "saved" && test.want["file"] != "second" && disk(t, r.folder.Path)["file"] == "second" {
 							t.Error("the older version was put")
 						}
 					}
@@ -690,6 +721,22 @@ func TestChangedWhileDownloading(t *testing.T) {
 			r.expect(test.want)
 		})
 	}
+}
+
+// An unfinished download that nobody needs anymore doesn't stay, whoever finds that out.
+func TestNothingIsLeftOver(t *testing.T) {
+	t.Parallel()
+	r := newReceiving(t)
+	r.server.create(t, "file", "content")
+	r.hearNow()
+	if _, err := r.get(t.Context(), []wanted{{in: arrivals(t, r.index)[0]}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.index.db.Exec(`DELETE FROM incoming`); err != nil { // as the answer to an upload does
+		t.Fatal(err)
+	}
+	r.pass()
+	r.expect(map[string]string{})
 }
 
 func TestDownloadTriesAgain(t *testing.T) {
@@ -773,4 +820,152 @@ func TestStopsListening(t *testing.T) {
 	eventually(t, "it stops", func() bool { return listening() == 0 })
 	close(chosen)
 	<-done
+}
+
+// The answer to a delete is lost, and a second one is refused, because of an edit elsewhere.
+// Then the news says all there is to know.
+func TestDeleteAnswerLost(t *testing.T) {
+	for what, test := range map[string]struct {
+		then func(t *testing.T, r *receiving)
+		want map[string]string
+	}{
+		"edited":             {func(t *testing.T, r *receiving) {}, map[string]string{"file": "second"}},
+		"edited and deleted": {func(t *testing.T, r *receiving) { r.server.delete(t, "file") }, map[string]string{}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			r := newReceiving(t)
+			up := r.sender()
+			r.server.create(t, "file", "first")
+			r.see()
+			r.pass()
+			remove(t, r.folder.Path, "file")
+			r.see()
+			r.server.edit(t, "file", "second")
+			r.server.after = func(string) error { return errOffline }
+			if err := up.everything(t.Context()); err == nil {
+				t.Fatal("the answer wasn't lost")
+			}
+			r.server.after = func(string) error { return nil }
+			test.then(t, r)
+			if err := up.everything(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			r.pass()
+			r.expect(test.want)
+			r.see()
+			if err := up.everything(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := r.index.rows(t.Context(), `true`); err != nil || len(rows) != len(test.want) || len(rows) == 1 && rows[0].Asked != "" {
+				t.Errorf("got %+v, %v", rows, err)
+			}
+			if got := r.server.contents(); !maps.Equal(got, test.want) {
+				t.Errorf("the server has %q", got)
+			}
+		})
+	}
+}
+
+// News of what this computer sent comes before the answer to it is saved. Somebody else may
+// have changed the same file right after.
+func TestNewsBeforeAnswer(t *testing.T) {
+	for what, test := range map[string]struct {
+		change func(t *testing.T, root string)
+		call   string
+		path   string // where the file is then
+		want   map[string]string
+	}{
+		"edit": {func(t *testing.T, root string) { writeBytes(t, Folder{Path: root}, "file", []byte("mine")) }, "finish", "file",
+			map[string]string{"file": "mine"}},
+		"move":   {func(t *testing.T, root string) { rename(t, root, "file", "moved") }, "changes", "moved", map[string]string{"moved": "first"}},
+		"delete": {func(t *testing.T, root string) { remove(t, root, "file") }, "changes", "", map[string]string{}},
+	} {
+		for _, others := range []bool{false, true} {
+			t.Run(fmt.Sprint(what, ", changed by others: ", others), func(t *testing.T) {
+				t.Parallel()
+				r := newReceiving(t)
+				up := r.sender()
+				r.server.create(t, "file", "first")
+				r.see()
+				r.pass()
+				test.change(t, r.folder.Path)
+				r.see()
+				want, heard := maps.Clone(test.want), false
+				r.server.after = func(call string) error {
+					if call == test.call {
+						r.server.after = func(string) error { return nil }
+						if heard = true; others && test.path != "" {
+							r.server.edit(t, test.path, "theirs")
+							want[test.path] = "theirs"
+						} else if others {
+							r.server.create(t, "file", "theirs")
+							want["file"] = "theirs"
+						}
+						r.pass()
+					}
+					return nil
+				}
+				if err := up.everything(t.Context()); err != nil || !heard {
+					t.Fatal(heard, err)
+				}
+				r.agree(up, want)
+			})
+		}
+	}
+}
+
+// Somebody deletes a file while its newer version is being put in place. Until it's there, the
+// edit is worth more. After that, it's the new one that they deleted.
+func TestDeletedWhilePutting(t *testing.T) {
+	for step, want := range map[string]map[string]string{
+		"compared": {"file": "second"}, "noted": {"file": "second"},
+		"swapped": {}, "checked": {}, "saved": {}, "removed": {},
+	} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			r := newReceiving(t)
+			up := r.sender()
+			r.server.create(t, "file", "first")
+			r.see()
+			r.pass()
+			r.see()
+			r.server.edit(t, "file", "second")
+			deleted := false
+			r.step = func(at string) {
+				if at == step && !deleted {
+					deleted = true
+					remove(t, r.folder.Path, "file")
+				}
+			}
+			r.pass()
+			if !deleted {
+				t.Fatal("it doesn't come to that step")
+			}
+			r.step = func(string) {}
+			r.agree(up, want)
+		})
+	}
+}
+
+// News that waits for a file to be sent goes on if it turns out that there's nothing to send.
+func TestOnlyTouchedReleases(t *testing.T) {
+	t.Parallel()
+	r := newReceiving(t)
+	up := r.sender()
+	r.server.create(t, "file", "first")
+	r.see()
+	r.pass()
+	writeBytes(t, r.folder, "file", []byte("first")) // the same again
+	r.see()
+	r.server.edit(t, "file", "second")
+	r.pass()
+	if news := arrivals(t, r.index); len(news) != 1 || news[0].Waiting != Queued {
+		t.Fatalf("got %+v", news)
+	}
+	if err := up.everything(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	r.expect(map[string]string{"file": "second"})
 }

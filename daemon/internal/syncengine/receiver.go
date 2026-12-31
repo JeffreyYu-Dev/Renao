@@ -109,11 +109,13 @@ func (r *receiver) rest(ctx context.Context) error {
 	defer r.table.Unlock()
 	delete(r.underWay, r.downloader)
 	r.arrived.Store(0)
-	var err error
-	if r.progress {
-		err = r.tidy(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	return errors.Join(err, r.tell(ctx, true))
+	if err := r.tidy(ctx); err != nil {
+		slog.Debug("can't tidy up", "folder", r.folder.Path, "err", err) // the next time will do
+	}
+	return r.tell(ctx, true)
 }
 
 // tidy removes unfinished downloads that turned out not to be needed.

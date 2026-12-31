@@ -344,7 +344,7 @@ func keptName(name string, at time.Time, nth int) string {
 	return stem + added + ending
 }
 
-// savePut saves the row of a file that was put in place.
+// savePut saves the row of a file that was put in place. After a crash, the place may be gone.
 func (p *placer) savePut(ctx context.Context, tx *sql.Tx, g *ground, j *putJob) error {
 	now := row{File: File{Change: None}}
 	if j.mine != nil {
@@ -353,16 +353,19 @@ func (p *placer) savePut(ctx context.Context, tx *sql.Tx, g *ground, j *putJob) 
 	if j.replaces {
 		now = same(now)
 	} else {
-		name, err := j.at.spelled(j.name)
-		if err != nil {
-			name = j.name // it's gone already, and the next look says so
+		now.Path = j.path
+		if j.at != nil {
+			if name, err := j.at.spelled(j.name); err == nil { // or it's gone already, and the next look says so
+				now.Path = path.Join(j.at.path, name)
+			}
 		}
-		now.Path = path.Join(j.at.path, name)
-		now.Change, now.MovedFrom, now.Waiting, now.RetryAt = None, "", "", 0
+		now.Change, now.MovedFrom, now.Asked, now.Waiting, now.RetryAt = None, "", "", "", 0
 	}
 	now.Stat = j.stat
-	if found, err := j.at.find(j.name); err == nil && p.matches(found, j.stat) {
-		now.Stat = statOf(found)
+	if j.at != nil {
+		if found, err := j.at.find(j.name); err == nil && p.matches(found, j.stat) {
+			now.Stat = statOf(found)
+		}
 	}
 	now.ServerFile, now.ServerVersion, now.ServerExecutable, now.ContentID = j.in.FileID, j.in.VersionID, j.in.Executable, j.in.ContentID
 	now, err := p.index.placeRow(ctx, tx, now)
@@ -851,15 +854,15 @@ func (p *placer) finishRemove(ctx context.Context, g *ground, id int64) error {
 		return p.refuse(ctx, in, in.Put.Path, errChanged)
 	default:
 		at, name, err := g.place(in.Put.Path, false)
+		var found fs.FileInfo
 		if err == nil {
-			var found fs.FileInfo
-			if found, err = at.find(name); err == nil && found != nil { // it didn't happen, or there's a new one
-				p.unsettled = false
-				return p.finish(ctx, id)
-			}
+			found, err = at.find(name)
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+		_, isBlocked := errors.AsType[*blockedError](err)
+		if err == nil && found != nil || err != nil && !isBlocked && !errors.Is(err, fs.ErrNotExist) {
+			// It didn't happen, or there's a new one, or nobody can tell. So it begins again.
+			p.unsettled = false
+			return p.finish(ctx, id)
 		}
 	}
 	if err := p.index.atOnce(ctx, func(tx *sql.Tx) error {
@@ -931,14 +934,11 @@ func (p *placer) recoverPut(ctx context.Context, g *ground, in incoming) error {
 	if left != nil && (p.loose || p.matches(left, in.Put.Stat)) {
 		return p.finish(ctx, in.ID) // it never happened, or it was undone
 	}
-	if j.at, j.name, err = g.place(in.Put.Path, true); err != nil {
-		return err
+	if j.at, j.name, err = g.place(in.Put.Path, false); err != nil {
+		j.at = nil // its folder is gone by now, or closed
 	}
-	if j.old = left != nil; j.old {
-		found, err := j.at.find(j.name)
-		if err != nil {
-			return err
-		}
+	if j.old = left != nil; j.old && j.at != nil {
+		found, _ := j.at.find(j.name)
 		if j.replaces && !p.matches(left, mine.Stat) && p.matches(found, in.Put.Stat) {
 			// Somebody saved the old one in that instant.
 			if err := p.giveBack(g, in.Put.Version, j.at, j.name, in.Put.Stat); err != nil {
@@ -948,7 +948,11 @@ func (p *placer) recoverPut(ctx context.Context, g *ground, in incoming) error {
 		}
 	}
 	// It was put there. Whatever happened to it since, the next look finds out.
-	if err := flush(j.at, g.incoming); err != nil {
+	spots := []*spot{g.incoming}
+	if j.at != nil {
+		spots = append(spots, j.at)
+	}
+	if err := flush(spots...); err != nil {
 		return err
 	}
 	if err := p.index.atOnce(ctx, func(tx *sql.Tx) error { return p.savePut(ctx, tx, g, j) }); err != nil || !j.old {

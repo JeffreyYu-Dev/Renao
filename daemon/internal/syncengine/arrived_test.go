@@ -92,6 +92,7 @@ func TestDecide(t *testing.T) {
 		"new, another is on its way":     {news("v1", "a", 1), nil, other(None, "").with(func(r *row) { r.Asked = Moved }), wait(Queued)},
 		"new, another's delete goes up":  {news("v1", "a", 1), nil, other(Deleted, ""), wait(Queued)},
 		"new, another is there":          {news("v1", "a", 1), nil, other(None, ""), wait(NameTaken)},
+		"new, another was refused again": {news("v1", "a", 1), nil, other(Moved, NameTaken).with(func(r *row) { r.Asked = Moved }), wait(NameTaken)},
 		"new, another was refused there": {news("v1", "a", 1), nil, other(Added, NameTaken), wait(NameTaken)},
 	} {
 		check := func(what string, mine *row, want result) {
@@ -104,8 +105,15 @@ func TestDecide(t *testing.T) {
 		check(what, test.mine, test.want)
 		if test.mine != nil {
 			check(what+", being sent", test.mine.with(func(r *row) { r.Sending = true }), wait(Queued))
-			check(what+", asked to move", test.mine.with(func(r *row) { r.Asked = Moved }), wait(Queued))
-			check(what+", asked to delete", test.mine.with(func(r *row) { r.Asked = Deleted }), wait(Queued))
+			for _, asked := range []Change{Moved, Deleted} {
+				want := wait(Queued)
+				if test.mine.Waiting != "" { // the last answer is here, and only an earlier one was lost
+					if want = test.want; want.next.ServerFile != "" {
+						want.next.Asked = asked
+					}
+				}
+				check(fmt.Sprint(what, ", asked: ", asked), test.mine.with(func(r *row) { r.Asked = asked }), want)
+			}
 		}
 	}
 }

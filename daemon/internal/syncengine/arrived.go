@@ -58,7 +58,9 @@ func decide(in incoming, mine, there *row) (do action, next row, why Reason) {
 		}
 		return arrive(nil, there)
 	}
-	if mine.Sending || mine.Asked != "" { // the answer changes the row
+	// The answer changes the row. If the last one was a refusal, an earlier one may be lost, and
+	// then the news tells what it was.
+	if mine.Sending || mine.Asked != "" && mine.Waiting == "" {
 		return toWait, row{}, Queued
 	}
 	if in.Deleted {
@@ -108,7 +110,7 @@ func arrive(mine, there *row) (do action, next row, why Reason) {
 	switch {
 	case there == nil || mine != nil && there.ID == mine.ID:
 		return toDownload, row{}, ""
-	case there.Sending || there.Asked != "" || there.Change != None && there.Waiting == "":
+	case there.Sending || (there.Asked != "" || there.Change != None) && there.Waiting == "":
 		return toWait, row{}, Queued // it goes up first. It may be the same file, or make room
 	default:
 		return toWait, row{}, NameTaken

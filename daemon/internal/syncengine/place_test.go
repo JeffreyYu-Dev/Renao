@@ -1014,3 +1014,93 @@ func TestLookInReadOnlyFolder(t *testing.T) {
 		t.Errorf("putting says %v", err)
 	}
 }
+
+// After a crash, a person can do anything before the daemon is back. What was interrupted can't
+// always be finished then, but that never keeps the rest of the folder from syncing.
+func TestChangedAfterCrash(t *testing.T) {
+	for what, do := range map[string]func(p *placing) error{
+		"put": func(p *placing) error {
+			return p.put(p.t.Context(), []finished{p.download(p.news("", "d/new", []byte("new"), nil), []byte("new"))})
+		},
+		"replace": func(p *placing) error {
+			in := p.news(rowAt(p.t, p.index, "d/c").ServerFile, "d/c", []byte("c2"), nil)
+			return p.put(p.t.Context(), []finished{p.download(in, []byte("c2"))})
+		},
+		"move": func(p *placing) error {
+			c := rowAt(p.t, p.index, "d/c")
+			return p.move(p.t.Context(), []moving{{p.news(c.ServerFile, "d/e", nil, nil), c}})
+		},
+		"swap": func(p *placing) error {
+			b, c := rowAt(p.t, p.index, "d/b"), rowAt(p.t, p.index, "d/c")
+			return p.move(p.t.Context(), []moving{{p.news(b.ServerFile, "d/c", nil, nil), b}, {p.news(c.ServerFile, "d/b", nil, nil), c}})
+		},
+		"remove": func(p *placing) error {
+			c := rowAt(p.t, p.index, "d/c")
+			return p.remove(p.t.Context(), []removing{{p.news(c.ServerFile, "d/c", nil, func(r *Remote) { r.Deleted = true }), c}})
+		},
+	} {
+		for _, step := range []string{"noted", "aside", "swapped", "checked", "saved", "removed"} {
+			for how, change := range map[string]func(t *testing.T, dir string){
+				"a file has its place": func(t *testing.T, dir string) {
+					if err := errors.Join(os.RemoveAll(dir), os.WriteFile(dir, []byte("mine"), 0o600)); err != nil {
+						t.Fatal(err)
+					}
+				},
+				"it's gone": func(t *testing.T, dir string) {
+					if err := os.RemoveAll(dir); err != nil {
+						t.Fatal(err)
+					}
+				},
+				"it's closed": func(t *testing.T, dir string) {
+					if err := os.Chmod(dir, 0); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { os.Chmod(dir, 0o700) })
+				},
+			} {
+				for _, loose := range []bool{false, true} {
+					t.Run(fmt.Sprint(what, ", ", step, ", ", how, ", without swaps: ", loose), func(t *testing.T) {
+						t.Parallel()
+						db := newDatabase(t)
+						p := newPlacing(t, db, newFolder(t, db))
+						if loose {
+							p.swapFiles = func(from, to *os.File, old, new string) error { return errNoSwap }
+						}
+						write(t, p.folder.Path, "d/b", "d/c", "other")
+						p.agree()
+						if !p.crashes(step, 1, func() error { return do(p) }) {
+							t.Skip("it doesn't come to that step")
+						}
+						dir := filepath.Join(p.folder.Path, "d")
+						change(t, dir)
+						p = p.restart()
+						p.see()
+						if how == "it's closed" {
+							if err := os.Chmod(dir, 0o700); err != nil {
+								t.Fatal(err)
+							}
+							p.see()
+						}
+						writeBytes(t, p.folder, "other", []byte("edited"))
+						p.see()
+						if got := rowAt(t, p.index, "other"); got.Change != Edited {
+							t.Errorf("an edit isn't noticed: %+v", got)
+						}
+						if how == "a file has its place" && p.read("d") != "mine" {
+							t.Errorf("d is %q", p.read("d"))
+						}
+						if left, err := p.index.incoming(t.Context(), db, `doing <> ''`); err != nil || len(left) > 0 {
+							t.Errorf("it's still doing %+v, %v", left, err)
+						}
+						left, err := os.ReadDir(filepath.Join(p.folder.Path, hidden, unfinished))
+						for _, file := range left {
+							if strings.HasSuffix(file.Name(), aside) {
+								t.Errorf("%s stays in .renao, %v", file.Name(), err)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}

@@ -523,6 +523,16 @@ func (s *memoryServer) edit(t testing.TB, path, content string) {
 	s.write(t, f, content)
 }
 
+// delete is a delete on another computer.
+func (s *memoryServer) delete(t testing.TB, path string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, f := s.mustHave(t, path)
+	f.deleted = true
+	s.changed(f)
+}
+
 // create is a new file on another computer.
 func (s *memoryServer) create(t testing.TB, path, content string) {
 	t.Helper()
@@ -554,6 +564,20 @@ func (s *memoryServer) touch(t testing.TB, path string) {
 	defer s.mu.Unlock()
 	_, f := s.mustHave(t, path)
 	s.changed(f)
+}
+
+// has says whether a version has this content.
+func (s *memoryServer) has(version, content string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.files {
+		for _, v := range f.history {
+			if v.id == version {
+				return string(v.content) == content
+			}
+		}
+	}
+	return false
 }
 
 func (s *memoryServer) newestOf(id string) []byte {

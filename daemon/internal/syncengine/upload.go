@@ -143,7 +143,13 @@ func (u *uploader) set(ctx context.Context, file row, to func(now row) row) erro
 		return err
 	}
 	u.stale = true
-	return u.index.setRow(ctx, u.index.db, to(now))
+	if err := u.index.atOnce(ctx, func(tx *sql.Tx) error {
+		return errors.Join(u.index.setRow(ctx, tx, to(now)), u.index.release(ctx, tx, now.ServerFile, now.ID))
+	}); err != nil {
+		return err
+	}
+	u.more() // news may have waited for it
+	return nil
 }
 
 // save keeps an upload in the table. Files that have changed since are left out.
