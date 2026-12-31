@@ -116,11 +116,11 @@ func (u *uploader) lookAgain(file File) {
 }
 
 // whyNot returns why a file that can't be read has to wait.
-func whyNot(err error) string {
+func whyNot(err error) Reason {
 	if errors.Is(err, errTooLarge) {
-		return tooLarge
+		return TooLarge
 	}
-	return unreadable
+	return Unreadable
 }
 
 var errTooLarge = errors.New("the file is too large")
@@ -276,7 +276,7 @@ func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) erro
 		return u.awayOr(err)
 	}
 	slog.Error("an upload fails", "folder", u.folder.Path, "upload", p.ID, "files", len(upload.files), "err", err)
-	return u.settle(ctx, p, nil, failing)
+	return u.settle(ctx, p, nil, Failing)
 }
 
 func (u *uploader) awayOr(err error) error {
@@ -439,7 +439,7 @@ func (u *uploader) seal(tools *tools, p *parcel, positions []int) (bodies [][]by
 
 // settle saves what became of an upload, and forgets it. Without outcomes it didn't work
 // out, and why says why its files have to wait, if they do.
-func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, why string) error {
+func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, why Reason) error {
 	u.table.Lock()
 	defer u.table.Unlock()
 	more := false
@@ -485,11 +485,14 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 }
 
 // refusal returns why a file waits after the server's answer.
-func refusal(result string) string {
-	if result == outdated || result == nameTaken {
-		return result
+func refusal(result string) Reason {
+	switch result {
+	case outdated:
+		return Outdated
+	case nameTaken:
+		return NameTaken
 	}
-	return failing // a newer server may have others
+	return Failing // a newer server may have others
 }
 
 // parcel is an upload as the server knows it, and where to read its chunks.

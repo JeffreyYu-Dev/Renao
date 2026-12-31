@@ -294,7 +294,7 @@ func TestRefusedChunk(t *testing.T) {
 	}
 	mu.Unlock()
 	large := rowAt(t, index{db, folder.ID}, "large")
-	if left := time.Until(time.Unix(large.RetryAt, 0)); large.Waiting != failing || left < 59*time.Minute || left > time.Hour {
+	if left := time.Until(time.Unix(large.RetryAt, 0)); large.Waiting != Failing || left < 59*time.Minute || left > time.Hour {
 		t.Errorf("got %+v", large)
 	}
 	stop()

@@ -135,10 +135,14 @@ func below(dir string) (from, to string) {
 }
 
 // changed returns up to limit files with a change, in order, after one.
-func (x index) changed(ctx context.Context, after File, limit int) ([]File, error) {
+func (x index) changed(ctx context.Context, after File, limit int) ([]Unsent, error) {
 	dir, name := split(after.Path)
-	return x.query(ctx, selectFiles+`AND change <> 'none' AND (dir, name) > (?, ?) ORDER BY dir, name LIMIT ?`,
-		x.folder, dir, name, limit)
+	rows, err := x.rows(ctx, `change <> 'none' AND (dir, name) > (?, ?) ORDER BY dir, name LIMIT ?`, dir, name, limit)
+	files := make([]Unsent, len(rows))
+	for i, r := range rows {
+		files[i] = Unsent{File: r.File, Waiting: r.Waiting}
+	}
+	return files, err
 }
 
 // count returns how many files have a change.

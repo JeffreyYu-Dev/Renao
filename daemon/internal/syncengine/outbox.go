@@ -155,15 +155,15 @@ func (x index) retryAt(ctx context.Context) (at int64, err error) {
 }
 
 // waiting returns how many files wait, by reason.
-func (x index) waiting(ctx context.Context) (map[string]int, error) {
+func (x index) waiting(ctx context.Context) (map[Reason]int, error) {
 	rows, err := x.db.QueryContext(ctx, selectWaiting, x.folder)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	counts := map[string]int{}
+	counts := map[Reason]int{}
 	for rows.Next() {
-		var why string
+		var why Reason
 		var n int
 		if err := rows.Scan(&why, &n); err != nil {
 			return nil, err

@@ -390,7 +390,7 @@ func TestUnreadableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := s.index.rows(t.Context(), `change <> 'none'`)
-	if err != nil || len(rows) != 1 || rows[0].Path != "closed" || rows[0].Waiting != unreadable {
+	if err != nil || len(rows) != 1 || rows[0].Path != "closed" || rows[0].Waiting != Unreadable {
 		t.Errorf("got %+v, %v", rows, err)
 	}
 	if left := time.Until(time.Unix(rows[0].RetryAt, 0)); left < 59*time.Minute || left > time.Hour {

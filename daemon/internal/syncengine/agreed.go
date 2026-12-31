@@ -6,11 +6,15 @@ import (
 	"daemon/internal/chunks"
 )
 
-// Why a file waits, besides outdated and nameTaken.
+// Reason is why a file can't be uploaded for now. It's empty if it can.
+type Reason string
+
 const (
-	unreadable = "unreadable"
-	tooLarge   = "too_large"
-	failing    = "failing"
+	Outdated   Reason = "outdated"   // the file was changed on another computer first
+	NameTaken  Reason = "name_taken" // another file has that name on the server
+	Unreadable Reason = "unreadable"
+	TooLarge   Reason = "too_large"
+	Failing    Reason = "failing" // the server or the bucket doesn't accept it
 )
 
 // tryAgain is how long a file waits if something else than an edit may help.
@@ -18,9 +22,9 @@ const tryAgain = time.Hour
 
 // retryAt returns when to try a file again that waits for this reason, or 0 if only a change
 // to the file can help.
-func retryAt(why string, now time.Time) int64 {
+func retryAt(why Reason, now time.Time) int64 {
 	switch why {
-	case nameTaken, unreadable, failing:
+	case NameTaken, Unreadable, Failing:
 		return now.Add(tryAgain).Unix()
 	default:
 		return 0
@@ -33,7 +37,7 @@ type row struct {
 	ServerFile, ServerVersion string
 	ServerExecutable          bool
 	ContentID                 chunks.Name // what's in that version
-	Waiting                   string      // why it can't be uploaded, or empty
+	Waiting                   Reason
 	RetryAt                   int64
 }
 
@@ -65,7 +69,7 @@ func accepted(sent sentFile, o Outcome, now row) row {
 
 // notSent returns the row after an upload of sent didn't work out. why is a reason to wait,
 // or empty. It returns no row if there's nothing left of the file.
-func notSent(sent File, why string, retry int64, now row) row {
+func notSent(sent File, why Reason, retry int64, now row) row {
 	now.Sending, now.Waiting, now.RetryAt = false, "", 0
 	if now.ServerFile == "" { // so it's as new as before
 		if now.Change == Deleted {

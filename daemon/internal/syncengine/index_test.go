@@ -185,7 +185,7 @@ func TestChangedInParts(t *testing.T) {
 		for _, f := range part {
 			got = append(got, f.Path)
 		}
-		after = part[len(part)-1]
+		after = part[len(part)-1].File
 	}
 	if len(got) != 1203 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 1203 {
 		t.Errorf("got %d, some of them more than once", len(got))

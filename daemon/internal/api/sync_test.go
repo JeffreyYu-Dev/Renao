@@ -15,7 +15,7 @@ import (
 
 type fakeSync struct {
 	states []syncengine.State
-	files  []syncengine.File
+	files  []syncengine.Unsent
 	err    error // after all files
 }
 
@@ -26,7 +26,7 @@ func (f *fakeSync) Watch(context.Context) <-chan []syncengine.State {
 	return states
 }
 
-func (f *fakeSync) Changes(_ context.Context, each func(string, []syncengine.File) error) error {
+func (f *fakeSync) Changes(_ context.Context, each func(string, []syncengine.Unsent) error) error {
 	for start := 0; start < len(f.files); start += 500 {
 		if err := each("/a", f.files[start:min(start+500, len(f.files))]); err != nil {
 			return err
@@ -37,7 +37,7 @@ func (f *fakeSync) Changes(_ context.Context, each func(string, []syncengine.Fil
 
 func TestWatchSync(t *testing.T) {
 	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, &fakeSync{states: []syncengine.State{
-		{Folder: syncengine.Folder{ID: 1, Path: "/a", Marker: "m"}, Phase: syncengine.Watching, Changes: 1, Skipped: 2, Unreadable: 3},
+		{Folder: syncengine.Folder{ID: 1, Path: "/a", Marker: "m"}, Phase: syncengine.Watching, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6},
 		{Folder: syncengine.Folder{Path: "/b"}, Phase: syncengine.Looking},
 		{Folder: syncengine.Folder{Path: "/c"}, Phase: syncengine.Away},
 	}}))
@@ -50,7 +50,7 @@ func TestWatchSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &daemonv1.WatchSyncResponse{Folders: []*daemonv1.FolderSync{
-		{Path: "/a", Phase: daemonv1.FolderPhase_FOLDER_PHASE_WATCHING, Changes: 1, Skipped: 2, Unreadable: 3},
+		{Path: "/a", Phase: daemonv1.FolderPhase_FOLDER_PHASE_WATCHING, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6},
 		{Path: "/b", Phase: daemonv1.FolderPhase_FOLDER_PHASE_LOOKING},
 		{Path: "/c", Phase: daemonv1.FolderPhase_FOLDER_PHASE_AWAY},
 	}}
@@ -60,20 +60,33 @@ func TestWatchSync(t *testing.T) {
 }
 
 func TestListChanges(t *testing.T) {
-	fake := &fakeSync{files: []syncengine.File{
-		{Path: "added", Change: syncengine.Added},
-		{Path: "edited", Change: syncengine.Edited, MovedFrom: "before"},
-		{Path: "moved", Change: syncengine.Moved, MovedFrom: "from"},
-		{Path: "deleted", Change: syncengine.Deleted},
+	file := func(path string, change syncengine.Change, from string, waiting syncengine.Reason) syncengine.Unsent {
+		return syncengine.Unsent{File: syncengine.File{Path: path, Change: change, MovedFrom: from}, Waiting: waiting}
+	}
+	fake := &fakeSync{files: []syncengine.Unsent{
+		file("added", syncengine.Added, "", ""),
+		file("edited", syncengine.Edited, "before", ""),
+		file("moved", syncengine.Moved, "from", ""),
+		file("deleted", syncengine.Deleted, "", ""),
+		file("1", syncengine.Added, "", syncengine.Outdated),
+		file("2", syncengine.Added, "", syncengine.NameTaken),
+		file("3", syncengine.Added, "", syncengine.Unreadable),
+		file("4", syncengine.Added, "", syncengine.TooLarge),
+		file("5", syncengine.Added, "", syncengine.Failing),
 	}}
 	want := []*daemonv1.FileChange{
 		{Path: "added", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED},
 		{Path: "edited", Kind: daemonv1.ChangeKind_CHANGE_KIND_EDITED, MovedFrom: "before"},
 		{Path: "moved", Kind: daemonv1.ChangeKind_CHANGE_KIND_MOVED, MovedFrom: "from"},
 		{Path: "deleted", Kind: daemonv1.ChangeKind_CHANGE_KIND_DELETED},
+		{Path: "1", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED},
+		{Path: "2", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN},
+		{Path: "3", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_UNREADABLE},
+		{Path: "4", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_TOO_LARGE},
+		{Path: "5", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
 	}
 	for i := len(want); i < 1203; i++ {
-		fake.files = append(fake.files, syncengine.File{Path: fmt.Sprint(i), Change: syncengine.Added})
+		fake.files = append(fake.files, file(fmt.Sprint(i), syncengine.Added, "", ""))
 		want = append(want, &daemonv1.FileChange{Path: fmt.Sprint(i), Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED})
 	}
 	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, fake))

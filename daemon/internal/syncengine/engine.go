@@ -317,8 +317,8 @@ func (e *engine) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	next.Outdated, next.NameTaken = waiting[outdated], waiting[nameTaken]
-	next.Failing = waiting[unreadable] + waiting[tooLarge] + waiting[failing]
+	next.Outdated, next.NameTaken = waiting[Outdated], waiting[NameTaken]
+	next.Failing = waiting[Unreadable] + waiting[TooLarge] + waiting[Failing]
 	e.told, e.stale = time.Now(), false
 	if next != e.state {
 		e.state = next

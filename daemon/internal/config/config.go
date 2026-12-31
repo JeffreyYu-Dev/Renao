@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 )
 
 // Config is the daemon's settings.
@@ -21,6 +22,10 @@ type Config struct {
 	Database string
 	// Base is where folders are made for libraries from other computers: ~/Renao.
 	Base string
+	// UploadsAtOnce is how many chunks of files are sent at once.
+	UploadsAtOnce int // RENAO_UPLOADS_AT_ONCE
+	// UploadLimit is how many bytes a second all uploads may take. 0 is no limit.
+	UploadLimit int // RENAO_UPLOAD_LIMIT, in KB
 }
 
 // Load reads the settings.
@@ -34,6 +39,14 @@ func Load() (Config, error) {
 		if folder, err = filepath.Abs(folder); err != nil {
 			return Config{}, fmt.Errorf("RENAO_SYNC_FOLDER: %w", err)
 		}
+	}
+	atOnce, err := number("RENAO_UPLOADS_AT_ONCE", 4, 16)
+	if err != nil {
+		return Config{}, err
+	}
+	limit, err := number("RENAO_UPLOAD_LIMIT", 0, 100_000_000)
+	if err != nil {
+		return Config{}, err
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -52,7 +65,23 @@ func Load() (Config, error) {
 		SyncFolder: folder,
 		Database:   filepath.Join(dir, name, "renao.db"),
 		Base:       filepath.Join(home, "Renao"),
+
+		UploadsAtOnce: atOnce,
+		UploadLimit:   limit * 1000,
 	}, nil
+}
+
+// number reads a setting from 1 to most.
+func number(name string, unset, most int) (int, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return unset, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 || n > most {
+		return 0, fmt.Errorf("%s: must be a number from 1 to %d", name, most)
+	}
+	return n, nil
 }
 
 // parseServerURL refuses plain http, which would show tokens to the network,

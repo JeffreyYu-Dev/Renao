@@ -12,7 +12,7 @@ import (
 // Sync is what the API needs to show what syncs.
 type Sync interface {
 	Watch(ctx context.Context) <-chan []syncengine.State
-	Changes(ctx context.Context, each func(folder string, files []syncengine.File) error) error
+	Changes(ctx context.Context, each func(folder string, files []syncengine.Unsent) error) error
 }
 
 type syncService struct {
@@ -33,6 +33,14 @@ var changeKinds = map[syncengine.Change]daemonv1.ChangeKind{
 	syncengine.Deleted: daemonv1.ChangeKind_CHANGE_KIND_DELETED,
 }
 
+var waitReasons = map[syncengine.Reason]daemonv1.WaitReason{
+	syncengine.Outdated:   daemonv1.WaitReason_WAIT_REASON_OUTDATED,
+	syncengine.NameTaken:  daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN,
+	syncengine.Unreadable: daemonv1.WaitReason_WAIT_REASON_UNREADABLE,
+	syncengine.TooLarge:   daemonv1.WaitReason_WAIT_REASON_TOO_LARGE,
+	syncengine.Failing:    daemonv1.WaitReason_WAIT_REASON_FAILING,
+}
+
 func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
 	for states := range s.sync.Watch(stream.Context()) {
 		resp := &daemonv1.WatchSyncResponse{}
@@ -43,6 +51,9 @@ func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.Server
 				Changes:    int64(state.Changes),
 				Skipped:    int64(state.Skipped),
 				Unreadable: int64(state.Unreadable),
+				Outdated:   int64(state.Outdated),
+				NameTaken:  int64(state.NameTaken),
+				Failing:    int64(state.Failing),
 			})
 		}
 		if err := stream.Send(resp); err != nil {
@@ -53,13 +64,14 @@ func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.Server
 }
 
 func (s *syncService) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.ServerStreamingServer[daemonv1.ListChangesResponse]) error {
-	return s.sync.Changes(stream.Context(), func(folder string, files []syncengine.File) error {
+	return s.sync.Changes(stream.Context(), func(folder string, files []syncengine.Unsent) error {
 		resp := &daemonv1.ListChangesResponse{Folder: folder}
 		for _, file := range files {
 			resp.Changes = append(resp.Changes, &daemonv1.FileChange{
 				Path:      file.Path,
 				Kind:      changeKinds[file.Change],
 				MovedFrom: file.MovedFrom,
+				Waiting:   waitReasons[file.Waiting],
 			})
 		}
 		return stream.Send(resp)

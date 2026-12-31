@@ -135,6 +135,66 @@ func (ChangeKind) EnumDescriptor() ([]byte, []int) {
 	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{1}
 }
 
+type WaitReason int32
+
+const (
+	// It doesn't wait.
+	WaitReason_WAIT_REASON_UNSPECIFIED WaitReason = 0
+	// It was also changed on another computer, which was first.
+	WaitReason_WAIT_REASON_OUTDATED   WaitReason = 1
+	WaitReason_WAIT_REASON_NAME_TAKEN WaitReason = 2
+	WaitReason_WAIT_REASON_UNREADABLE WaitReason = 3
+	WaitReason_WAIT_REASON_TOO_LARGE  WaitReason = 4
+	WaitReason_WAIT_REASON_FAILING    WaitReason = 5
+)
+
+// Enum value maps for WaitReason.
+var (
+	WaitReason_name = map[int32]string{
+		0: "WAIT_REASON_UNSPECIFIED",
+		1: "WAIT_REASON_OUTDATED",
+		2: "WAIT_REASON_NAME_TAKEN",
+		3: "WAIT_REASON_UNREADABLE",
+		4: "WAIT_REASON_TOO_LARGE",
+		5: "WAIT_REASON_FAILING",
+	}
+	WaitReason_value = map[string]int32{
+		"WAIT_REASON_UNSPECIFIED": 0,
+		"WAIT_REASON_OUTDATED":    1,
+		"WAIT_REASON_NAME_TAKEN":  2,
+		"WAIT_REASON_UNREADABLE":  3,
+		"WAIT_REASON_TOO_LARGE":   4,
+		"WAIT_REASON_FAILING":     5,
+	}
+)
+
+func (x WaitReason) Enum() *WaitReason {
+	p := new(WaitReason)
+	*p = x
+	return p
+}
+
+func (x WaitReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WaitReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_renao_daemon_v1_sync_proto_enumTypes[2].Descriptor()
+}
+
+func (WaitReason) Type() protoreflect.EnumType {
+	return &file_renao_daemon_v1_sync_proto_enumTypes[2]
+}
+
+func (x WaitReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WaitReason.Descriptor instead.
+func (WaitReason) EnumDescriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{2}
+}
+
 type WatchSyncRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -221,12 +281,18 @@ type FolderSync struct {
 	// The full path.
 	Path  string      `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Phase FolderPhase `protobuf:"varint,2,opt,name=phase,proto3,enum=renao.daemon.v1.FolderPhase" json:"phase,omitempty"`
-	// Files that have to be uploaded.
+	// Files that aren't on the server as they are here.
 	Changes int64 `protobuf:"varint,3,opt,name=changes,proto3" json:"changes,omitempty"`
 	// Links and other things that can't sync.
 	Skipped int64 `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	// Folders inside it that the daemon isn't allowed to read.
-	Unreadable    int64 `protobuf:"varint,5,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
+	Unreadable int64 `protobuf:"varint,5,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
+	// Files that were also changed on another computer, which was first.
+	Outdated int64 `protobuf:"varint,6,opt,name=outdated,proto3" json:"outdated,omitempty"`
+	// Files whose name another one has on the server.
+	NameTaken int64 `protobuf:"varint,7,opt,name=name_taken,json=nameTaken,proto3" json:"name_taken,omitempty"`
+	// Files that can't be read or sent. Most of them are tried again.
+	Failing       int64 `protobuf:"varint,8,opt,name=failing,proto3" json:"failing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -292,6 +358,27 @@ func (x *FolderSync) GetSkipped() int64 {
 func (x *FolderSync) GetUnreadable() int64 {
 	if x != nil {
 		return x.Unreadable
+	}
+	return 0
+}
+
+func (x *FolderSync) GetOutdated() int64 {
+	if x != nil {
+		return x.Outdated
+	}
+	return 0
+}
+
+func (x *FolderSync) GetNameTaken() int64 {
+	if x != nil {
+		return x.NameTaken
+	}
+	return 0
+}
+
+func (x *FolderSync) GetFailing() int64 {
+	if x != nil {
+		return x.Failing
 	}
 	return 0
 }
@@ -391,7 +478,9 @@ type FileChange struct {
 	Path string     `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Kind ChangeKind `protobuf:"varint,2,opt,name=kind,proto3,enum=renao.daemon.v1.ChangeKind" json:"kind,omitempty"`
 	// Where it was, if it was moved. An edited or deleted file may have been moved too.
-	MovedFrom     string `protobuf:"bytes,3,opt,name=moved_from,json=movedFrom,proto3" json:"moved_from,omitempty"`
+	MovedFrom string `protobuf:"bytes,3,opt,name=moved_from,json=movedFrom,proto3" json:"moved_from,omitempty"`
+	// Why it isn't uploaded for now.
+	Waiting       WaitReason `protobuf:"varint,4,opt,name=waiting,proto3,enum=renao.daemon.v1.WaitReason" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -447,6 +536,13 @@ func (x *FileChange) GetMovedFrom() string {
 	return ""
 }
 
+func (x *FileChange) GetWaiting() WaitReason {
+	if x != nil {
+		return x.Waiting
+	}
+	return WaitReason_WAIT_REASON_UNSPECIFIED
+}
+
 var File_renao_daemon_v1_sync_proto protoreflect.FileDescriptor
 
 const file_renao_daemon_v1_sync_proto_rawDesc = "" +
@@ -454,7 +550,7 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x1arenao/daemon/v1/sync.proto\x12\x0frenao.daemon.v1\"\x12\n" +
 	"\x10WatchSyncRequest\"J\n" +
 	"\x11WatchSyncResponse\x125\n" +
-	"\afolders\x18\x01 \x03(\v2\x1b.renao.daemon.v1.FolderSyncR\afolders\"\xa8\x01\n" +
+	"\afolders\x18\x01 \x03(\v2\x1b.renao.daemon.v1.FolderSyncR\afolders\"\xfd\x01\n" +
 	"\n" +
 	"FolderSync\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x122\n" +
@@ -463,17 +559,22 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\askipped\x18\x04 \x01(\x03R\askipped\x12\x1e\n" +
 	"\n" +
 	"unreadable\x18\x05 \x01(\x03R\n" +
-	"unreadable\"\x14\n" +
+	"unreadable\x12\x1a\n" +
+	"\boutdated\x18\x06 \x01(\x03R\boutdated\x12\x1d\n" +
+	"\n" +
+	"name_taken\x18\a \x01(\x03R\tnameTaken\x12\x18\n" +
+	"\afailing\x18\b \x01(\x03R\afailing\"\x14\n" +
 	"\x12ListChangesRequest\"d\n" +
 	"\x13ListChangesResponse\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x125\n" +
-	"\achanges\x18\x02 \x03(\v2\x1b.renao.daemon.v1.FileChangeR\achanges\"p\n" +
+	"\achanges\x18\x02 \x03(\v2\x1b.renao.daemon.v1.FileChangeR\achanges\"\xa7\x01\n" +
 	"\n" +
 	"FileChange\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.renao.daemon.v1.ChangeKindR\x04kind\x12\x1d\n" +
 	"\n" +
-	"moved_from\x18\x03 \x01(\tR\tmovedFrom*w\n" +
+	"moved_from\x18\x03 \x01(\tR\tmovedFrom\x125\n" +
+	"\awaiting\x18\x04 \x01(\x0e2\x1b.renao.daemon.v1.WaitReasonR\awaiting*w\n" +
 	"\vFolderPhase\x12\x1c\n" +
 	"\x18FOLDER_PHASE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14FOLDER_PHASE_LOOKING\x10\x01\x12\x19\n" +
@@ -485,7 +586,15 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x11CHANGE_KIND_ADDED\x10\x01\x12\x16\n" +
 	"\x12CHANGE_KIND_EDITED\x10\x02\x12\x15\n" +
 	"\x11CHANGE_KIND_MOVED\x10\x03\x12\x17\n" +
-	"\x13CHANGE_KIND_DELETED\x10\x042\xbf\x01\n" +
+	"\x13CHANGE_KIND_DELETED\x10\x04*\xaf\x01\n" +
+	"\n" +
+	"WaitReason\x12\x1b\n" +
+	"\x17WAIT_REASON_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14WAIT_REASON_OUTDATED\x10\x01\x12\x1a\n" +
+	"\x16WAIT_REASON_NAME_TAKEN\x10\x02\x12\x1a\n" +
+	"\x16WAIT_REASON_UNREADABLE\x10\x03\x12\x19\n" +
+	"\x15WAIT_REASON_TOO_LARGE\x10\x04\x12\x17\n" +
+	"\x13WAIT_REASON_FAILING\x10\x052\xbf\x01\n" +
 	"\vSyncService\x12T\n" +
 	"\tWatchSync\x12!.renao.daemon.v1.WatchSyncRequest\x1a\".renao.daemon.v1.WatchSyncResponse0\x01\x12Z\n" +
 	"\vListChanges\x12#.renao.daemon.v1.ListChangesRequest\x1a$.renao.daemon.v1.ListChangesResponse0\x01B\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
@@ -502,32 +611,34 @@ func file_renao_daemon_v1_sync_proto_rawDescGZIP() []byte {
 	return file_renao_daemon_v1_sync_proto_rawDescData
 }
 
-var file_renao_daemon_v1_sync_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_renao_daemon_v1_sync_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_renao_daemon_v1_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_renao_daemon_v1_sync_proto_goTypes = []any{
 	(FolderPhase)(0),            // 0: renao.daemon.v1.FolderPhase
 	(ChangeKind)(0),             // 1: renao.daemon.v1.ChangeKind
-	(*WatchSyncRequest)(nil),    // 2: renao.daemon.v1.WatchSyncRequest
-	(*WatchSyncResponse)(nil),   // 3: renao.daemon.v1.WatchSyncResponse
-	(*FolderSync)(nil),          // 4: renao.daemon.v1.FolderSync
-	(*ListChangesRequest)(nil),  // 5: renao.daemon.v1.ListChangesRequest
-	(*ListChangesResponse)(nil), // 6: renao.daemon.v1.ListChangesResponse
-	(*FileChange)(nil),          // 7: renao.daemon.v1.FileChange
+	(WaitReason)(0),             // 2: renao.daemon.v1.WaitReason
+	(*WatchSyncRequest)(nil),    // 3: renao.daemon.v1.WatchSyncRequest
+	(*WatchSyncResponse)(nil),   // 4: renao.daemon.v1.WatchSyncResponse
+	(*FolderSync)(nil),          // 5: renao.daemon.v1.FolderSync
+	(*ListChangesRequest)(nil),  // 6: renao.daemon.v1.ListChangesRequest
+	(*ListChangesResponse)(nil), // 7: renao.daemon.v1.ListChangesResponse
+	(*FileChange)(nil),          // 8: renao.daemon.v1.FileChange
 }
 var file_renao_daemon_v1_sync_proto_depIdxs = []int32{
-	4, // 0: renao.daemon.v1.WatchSyncResponse.folders:type_name -> renao.daemon.v1.FolderSync
+	5, // 0: renao.daemon.v1.WatchSyncResponse.folders:type_name -> renao.daemon.v1.FolderSync
 	0, // 1: renao.daemon.v1.FolderSync.phase:type_name -> renao.daemon.v1.FolderPhase
-	7, // 2: renao.daemon.v1.ListChangesResponse.changes:type_name -> renao.daemon.v1.FileChange
+	8, // 2: renao.daemon.v1.ListChangesResponse.changes:type_name -> renao.daemon.v1.FileChange
 	1, // 3: renao.daemon.v1.FileChange.kind:type_name -> renao.daemon.v1.ChangeKind
-	2, // 4: renao.daemon.v1.SyncService.WatchSync:input_type -> renao.daemon.v1.WatchSyncRequest
-	5, // 5: renao.daemon.v1.SyncService.ListChanges:input_type -> renao.daemon.v1.ListChangesRequest
-	3, // 6: renao.daemon.v1.SyncService.WatchSync:output_type -> renao.daemon.v1.WatchSyncResponse
-	6, // 7: renao.daemon.v1.SyncService.ListChanges:output_type -> renao.daemon.v1.ListChangesResponse
-	6, // [6:8] is the sub-list for method output_type
-	4, // [4:6] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	2, // 4: renao.daemon.v1.FileChange.waiting:type_name -> renao.daemon.v1.WaitReason
+	3, // 5: renao.daemon.v1.SyncService.WatchSync:input_type -> renao.daemon.v1.WatchSyncRequest
+	6, // 6: renao.daemon.v1.SyncService.ListChanges:input_type -> renao.daemon.v1.ListChangesRequest
+	4, // 7: renao.daemon.v1.SyncService.WatchSync:output_type -> renao.daemon.v1.WatchSyncResponse
+	7, // 8: renao.daemon.v1.SyncService.ListChanges:output_type -> renao.daemon.v1.ListChangesResponse
+	7, // [7:9] is the sub-list for method output_type
+	5, // [5:7] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_renao_daemon_v1_sync_proto_init() }
@@ -540,7 +651,7 @@ func file_renao_daemon_v1_sync_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_renao_daemon_v1_sync_proto_rawDesc), len(file_renao_daemon_v1_sync_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,

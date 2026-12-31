@@ -42,8 +42,17 @@ func describeFolder(folder *daemonv1.FolderSync) string {
 		return "looking for changes"
 	}
 	parts := []string{"nothing to upload"}
-	if n := folder.GetChanges(); n > 0 {
+	if n := folder.GetChanges() - folder.GetOutdated() - folder.GetNameTaken() - folder.GetFailing(); n > 0 {
 		parts[0] = count(n, "change") + " to upload"
+	}
+	if n := folder.GetOutdated(); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d changed elsewhere too", n))
+	}
+	if n := folder.GetNameTaken(); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d with a name that's taken", n))
+	}
+	if n := folder.GetFailing(); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d can't be uploaded", n))
 	}
 	if n := folder.GetSkipped(); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d not synced", n))
@@ -68,6 +77,15 @@ var kinds = map[daemonv1.ChangeKind]string{
 	daemonv1.ChangeKind_CHANGE_KIND_DELETED: "deleted",
 }
 
+// waitReasons say why a change isn't uploaded for now.
+var waitReasons = map[daemonv1.WaitReason]string{
+	daemonv1.WaitReason_WAIT_REASON_OUTDATED:   "changed elsewhere too",
+	daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN: "the name is taken",
+	daemonv1.WaitReason_WAIT_REASON_UNREADABLE: "can't be read",
+	daemonv1.WaitReason_WAIT_REASON_TOO_LARGE:  "too large",
+	daemonv1.WaitReason_WAIT_REASON_FAILING:    "sending fails",
+}
+
 func showChanges(ctx context.Context, client daemonv1.SyncServiceClient, out io.Writer) error {
 	stream, err := client.ListChanges(ctx, &daemonv1.ListChangesRequest{})
 	if err != nil {
@@ -90,6 +108,9 @@ func showChanges(ctx context.Context, client daemonv1.SyncServiceClient, out io.
 			fmt.Fprintf(out, "  %-8s %s", kinds[change.GetKind()], printable(change.GetPath()))
 			if from := change.GetMovedFrom(); from != "" {
 				fmt.Fprintf(out, ", from %s", printable(from))
+			}
+			if why := waitReasons[change.GetWaiting()]; why != "" {
+				fmt.Fprintf(out, ", %s", why)
 			}
 			fmt.Fprintln(out)
 		}

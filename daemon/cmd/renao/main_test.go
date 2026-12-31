@@ -175,6 +175,9 @@ func TestStatusOfFolders(t *testing.T) {
 		{Path: "/Users/ada/Documents", Phase: watching, Changes: 3, Skipped: 2},
 		{Path: "/Users/ada/Projects", Phase: watching, Unreadable: 1},
 		{Path: "/Users/ada/Desktop", Phase: watching, Changes: 1, Skipped: 1, Unreadable: 2},
+		{Path: "/Users/ada/Work", Phase: watching, Changes: 5, Outdated: 1, NameTaken: 1},
+		{Path: "/Users/ada/Archive", Phase: watching, Changes: 2, Failing: 2, Skipped: 1},
+		{Path: "/Users/ada/Shared", Phase: watching, Changes: 6, Outdated: 2, NameTaken: 3, Failing: 1},
 		{Path: "/Volumes/USB/Photos", Phase: away, Changes: 5},
 		{Path: "/Users/ada/Music", Phase: looking},
 	}}}
@@ -182,6 +185,9 @@ func TestStatusOfFolders(t *testing.T) {
 /Users/ada/Documents: 3 changes to upload, 2 not synced
 /Users/ada/Projects: nothing to upload, 1 folder can't be read
 /Users/ada/Desktop: 1 change to upload, 1 not synced, 2 folders can't be read
+/Users/ada/Work: 3 changes to upload, 1 changed elsewhere too, 1 with a name that's taken
+/Users/ada/Archive: nothing to upload, 2 can't be uploaded, 1 not synced
+/Users/ada/Shared: nothing to upload, 2 changed elsewhere too, 3 with a name that's taken, 1 can't be uploaded
 /Volumes/USB/Photos: not connected
 /Users/ada/Music: looking for changes
 `
@@ -200,12 +206,26 @@ func TestChanges(t *testing.T) {
 	fake := &fakeDaemon{sync: &fakeSync{changes: []*daemonv1.ListChangesResponse{
 		{Folder: "/a", Changes: []*daemonv1.FileChange{{Path: "notes/plan.txt", Kind: added}, {Path: "b.txt", Kind: moved, MovedFrom: "old/b.txt"}}},
 		{Folder: "/a", Changes: []*daemonv1.FileChange{{Path: "c", Kind: edited}}},
+		{Folder: "/a", Changes: []*daemonv1.FileChange{
+			{Path: "report.docx", Kind: edited, Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED},
+			{Path: "photo.jpg", Kind: moved, MovedFrom: "x.jpg", Waiting: daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN},
+			{Path: "1", Kind: added, Waiting: daemonv1.WaitReason_WAIT_REASON_UNREADABLE},
+			{Path: "2", Kind: added, Waiting: daemonv1.WaitReason_WAIT_REASON_TOO_LARGE},
+			{Path: "3", Kind: added, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
+			{Path: "4", Kind: added, Waiting: 99}, // from a newer daemon
+		}},
 		{Folder: "/b c", Changes: []*daemonv1.FileChange{{Path: "tricky\n\x1b[31m", Kind: deleted}}},
 	}}}
 	const want = `/a
   added    notes/plan.txt
   moved    b.txt, from old/b.txt
   edited   c
+  edited   report.docx, changed elsewhere too
+  moved    photo.jpg, from x.jpg, the name is taken
+  added    1, can't be read
+  added    2, too large
+  added    3, sending fails
+  added    4
 /b c
   deleted  "tricky\n\x1b[31m"
 `

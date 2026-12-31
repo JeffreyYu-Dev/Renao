@@ -78,19 +78,18 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if err != nil {
 		return err
 	}
-	group := syncengine.NewGroup(db, nil, nil, syncengine.Limits{})
+	account := session.NewAccount(session.New(cfg.ServerURL, store))
+	server := cloud.New(cfg.ServerURL, account, cfg.UploadLimit)
+	keeper := cloud.NewKeeper(server)
+	group := syncengine.NewGroup(db, server, keeper.WaitForKeys, syncengine.Limits{AtOnce: cfg.UploadsAtOnce})
 	// It has to be done before the database closes.
 	var syncing sync.WaitGroup
 	defer syncing.Wait()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	syncing.Go(func() { group.Run(ctx, roots(chosen.Watch(ctx))) })
-
-	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
+	syncing.Go(func() { group.Run(ctx, roots(chosen.Watch(ctx))) })
 	syncing.Go(func() { follow(account.Watch(ctx), chosen.SetUser) })
-	server := cloud.New(cfg.ServerURL, account, 0)
-	keeper := cloud.NewKeeper(server)
 	syncing.Go(func() { keeper.Run(ctx, wanted(chosen.Watch(ctx)), chosen.MadeLibrary) })
 	srv := api.NewServer(account, chosen, group, server)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
@@ -124,8 +123,8 @@ func follow(statuses <-chan session.Status, setUser func(id string) error) {
 // roots tells the sync engine which folders to sync, until chosen closes.
 func roots(chosen <-chan folders.Status) <-chan []syncengine.Folder {
 	return lists(chosen, func(_ string, folder folders.Folder) (syncengine.Folder, bool) {
-		// Without the library, or it would start again once the server has that.
-		return syncengine.Folder{ID: folder.ID, Path: folder.Path, Marker: folder.Marker}, true
+		// Not whether the server has the library, or it would start again once that's so.
+		return syncengine.Folder{ID: folder.ID, Path: folder.Path, Marker: folder.Marker, Library: folder.Library}, true
 	})
 }
 

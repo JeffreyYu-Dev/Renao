@@ -146,8 +146,14 @@ func (g *Group) Watch(ctx context.Context) <-chan []State {
 	return out
 }
 
-// Changes calls each with what has to be uploaded, some files of one folder at a time.
-func (g *Group) Changes(ctx context.Context, each func(folder string, files []File) error) error {
+// Unsent is a file that isn't on the server as it is here.
+type Unsent struct {
+	File
+	Waiting Reason
+}
+
+// Changes calls each with what isn't on the server yet, some files of one folder at a time.
+func (g *Group) Changes(ctx context.Context, each func(folder string, files []Unsent) error) error {
 	states, _ := g.current()
 	for _, state := range states {
 		x := index{db: g.db, folder: state.Folder.ID}
@@ -162,7 +168,7 @@ func (g *Group) Changes(ctx context.Context, each func(folder string, files []Fi
 			if err := each(state.Folder.Path, files); err != nil {
 				return err
 			}
-			after = files[len(files)-1]
+			after = files[len(files)-1].File
 		}
 	}
 	return nil

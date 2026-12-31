@@ -50,7 +50,7 @@ func TestGroup(t *testing.T) {
 	phases(State{Folder: b, Phase: Watching, Changes: 2}, State{Folder: a, Phase: Watching, Changes: 1})
 
 	var got []string
-	if err := g.Changes(t.Context(), func(folder string, files []File) error {
+	if err := g.Changes(t.Context(), func(folder string, files []Unsent) error {
 		for _, f := range files {
 			got = append(got, filepath.Join(folder, f.Path))
 		}

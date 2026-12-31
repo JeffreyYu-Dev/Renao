@@ -29,12 +29,21 @@ message FolderSync {
   // The full path.
   string path = 1;
   FolderPhase phase = 2;
-  // Files that have to be uploaded.
+  // Files that aren't on the server as they are here.
   int64 changes = 3;
   // Links and other things that can't sync.
   int64 skipped = 4;
   // Folders inside it that the daemon isn't allowed to read.
   int64 unreadable = 5;
+
+  // These are counted in changes too.
+
+  // Files that were also changed on another computer, which was first.
+  int64 outdated = 6;
+  // Files whose name another one has on the server.
+  int64 name_taken = 7;
+  // Files that can't be read or sent. Most of them are tried again.
+  int64 failing = 8;
 }
 
 enum FolderPhase {
@@ -60,6 +69,8 @@ message FileChange {
   ChangeKind kind = 2;
   // Where it was, if it was moved. An edited or deleted file may have been moved too.
   string moved_from = 3;
+  // Why it isn't uploaded for now.
+  WaitReason waiting = 4;
 }
 
 enum ChangeKind {
@@ -68,4 +79,15 @@ enum ChangeKind {
   CHANGE_KIND_EDITED = 2;
   CHANGE_KIND_MOVED = 3;
   CHANGE_KIND_DELETED = 4;
+}
+
+enum WaitReason {
+  // It doesn't wait.
+  WAIT_REASON_UNSPECIFIED = 0;
+  // It was also changed on another computer, which was first.
+  WAIT_REASON_OUTDATED = 1;
+  WAIT_REASON_NAME_TAKEN = 2;
+  WAIT_REASON_UNREADABLE = 3;
+  WAIT_REASON_TOO_LARGE = 4;
+  WAIT_REASON_FAILING = 5;
 }

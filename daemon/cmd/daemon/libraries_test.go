@@ -31,6 +31,7 @@ import (
 	"daemon/internal/database"
 	"daemon/internal/folders"
 	"daemon/internal/session"
+	"daemon/internal/syncengine"
 )
 
 // tokenOf returns a token for somebody. It's easy to find in a log.
@@ -48,6 +49,7 @@ type fakeServer struct {
 	mu        sync.Mutex
 	libraries map[string]library
 	keysSent  map[string]int
+	uploads
 }
 
 func newServer(t *testing.T) *fakeServer {
@@ -106,6 +108,7 @@ func newServer(t *testing.T) *fakeServer {
 		f.keysSent[r.PathValue("id")]++
 		reply(w, map[string][]byte{"key": found.key})
 	})
+	f.uploadRoutes(mux, user)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	var err error
@@ -140,6 +143,7 @@ type wholeComputer struct {
 	base      string
 	folders   daemonv1.FolderServiceClient
 	libraries daemonv1.LibraryServiceClient
+	sync      daemonv1.SyncServiceClient
 	stop      func()
 }
 
@@ -174,7 +178,7 @@ func startComputer(t *testing.T, server *fakeServer, user, dir string) *wholeCom
 		}
 	})
 	t.Cleanup(stop)
-	return &wholeComputer{cfg.Base, daemonv1.NewFolderServiceClient(conn), daemonv1.NewLibraryServiceClient(conn), stop}
+	return &wholeComputer{cfg.Base, daemonv1.NewFolderServiceClient(conn), daemonv1.NewLibraryServiceClient(conn), daemonv1.NewSyncServiceClient(conn), stop}
 }
 
 // set chooses a folder, once the daemon knows who is signed in.
@@ -189,7 +193,7 @@ func (c *wholeComputer) set(t *testing.T, folder string) {
 	})
 }
 
-// computer is a daemon without its socket and its sync engine.
+// computer is a daemon without its socket.
 type computer struct {
 	*folders.Folders
 	keeper *cloud.Keeper
@@ -213,14 +217,14 @@ func newComputer(t *testing.T, server *fakeServer, user string) *computer {
 		t.Fatal(err)
 	}
 	c.switchTo(t, user)
-	c.keeper = cloud.NewKeeper(cloud.New(server.url, c, 0))
+	client := cloud.New(server.url, c, 0)
+	c.keeper = cloud.NewKeeper(client)
+	group := syncengine.NewGroup(db, client, c.keeper.WaitForKeys, syncengine.Limits{AtOnce: 4})
 	ctx, stop := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		c.keeper.Run(ctx, wanted(c.Watch(ctx)), c.MadeLibrary)
-	}()
-	t.Cleanup(func() { stop(); <-done })
+	var running sync.WaitGroup
+	running.Go(func() { c.keeper.Run(ctx, wanted(c.Watch(ctx)), c.MadeLibrary) })
+	running.Go(func() { group.Run(ctx, roots(c.Watch(ctx))) })
+	t.Cleanup(func() { stop(); running.Wait() })
 	return c
 }
 
