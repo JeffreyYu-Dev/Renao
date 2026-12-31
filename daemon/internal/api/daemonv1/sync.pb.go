@@ -360,7 +360,11 @@ func (*WatchSyncRequest) Descriptor() ([]byte, []int) {
 type WatchSyncResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Without those inside another one, which sync as part of that.
-	Folders       []*FolderSync `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
+	Folders []*FolderSync `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
+	// Nothing is uploaded or downloaded until somebody ends that.
+	Paused bool `protobuf:"varint,2,opt,name=paused,proto3" json:"paused,omitempty"`
+	// How many bytes a second all uploads together may send. 0 is no limit.
+	UploadLimit   int64 `protobuf:"varint,3,opt,name=upload_limit,json=uploadLimit,proto3" json:"upload_limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -400,6 +404,20 @@ func (x *WatchSyncResponse) GetFolders() []*FolderSync {
 		return x.Folders
 	}
 	return nil
+}
+
+func (x *WatchSyncResponse) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
+}
+
+func (x *WatchSyncResponse) GetUploadLimit() int64 {
+	if x != nil {
+		return x.UploadLimit
+	}
+	return 0
 }
 
 type FolderSync struct {
@@ -705,6 +723,167 @@ func (x *FileChange) GetComputers() []string {
 	return nil
 }
 
+type SetPausedRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Paused        bool                   `protobuf:"varint,1,opt,name=paused,proto3" json:"paused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPausedRequest) Reset() {
+	*x = SetPausedRequest{}
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPausedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPausedRequest) ProtoMessage() {}
+
+func (x *SetPausedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPausedRequest.ProtoReflect.Descriptor instead.
+func (*SetPausedRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SetPausedRequest) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
+}
+
+type SetPausedResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPausedResponse) Reset() {
+	*x = SetPausedResponse{}
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPausedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPausedResponse) ProtoMessage() {}
+
+func (x *SetPausedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPausedResponse.ProtoReflect.Descriptor instead.
+func (*SetPausedResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{7}
+}
+
+type SetUploadLimitRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At least 1,000, or 0 for no limit.
+	BytesPerSecond int64 `protobuf:"varint,1,opt,name=bytes_per_second,json=bytesPerSecond,proto3" json:"bytes_per_second,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SetUploadLimitRequest) Reset() {
+	*x = SetUploadLimitRequest{}
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetUploadLimitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetUploadLimitRequest) ProtoMessage() {}
+
+func (x *SetUploadLimitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetUploadLimitRequest.ProtoReflect.Descriptor instead.
+func (*SetUploadLimitRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *SetUploadLimitRequest) GetBytesPerSecond() int64 {
+	if x != nil {
+		return x.BytesPerSecond
+	}
+	return 0
+}
+
+type SetUploadLimitResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetUploadLimitResponse) Reset() {
+	*x = SetUploadLimitResponse{}
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetUploadLimitResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetUploadLimitResponse) ProtoMessage() {}
+
+func (x *SetUploadLimitResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetUploadLimitResponse.ProtoReflect.Descriptor instead.
+func (*SetUploadLimitResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{9}
+}
+
 type SettleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The full path of a file or a folder.
@@ -718,7 +897,7 @@ type SettleRequest struct {
 
 func (x *SettleRequest) Reset() {
 	*x = SettleRequest{}
-	mi := &file_renao_daemon_v1_sync_proto_msgTypes[6]
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -730,7 +909,7 @@ func (x *SettleRequest) String() string {
 func (*SettleRequest) ProtoMessage() {}
 
 func (x *SettleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_sync_proto_msgTypes[6]
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -743,7 +922,7 @@ func (x *SettleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleRequest.ProtoReflect.Descriptor instead.
 func (*SettleRequest) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{6}
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SettleRequest) GetPath() string {
@@ -778,7 +957,7 @@ type SettleResponse struct {
 
 func (x *SettleResponse) Reset() {
 	*x = SettleResponse{}
-	mi := &file_renao_daemon_v1_sync_proto_msgTypes[7]
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -790,7 +969,7 @@ func (x *SettleResponse) String() string {
 func (*SettleResponse) ProtoMessage() {}
 
 func (x *SettleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_sync_proto_msgTypes[7]
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -803,7 +982,7 @@ func (x *SettleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleResponse.ProtoReflect.Descriptor instead.
 func (*SettleResponse) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{7}
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SettleResponse) GetSettled() int64 {
@@ -834,7 +1013,7 @@ type Unsettled struct {
 
 func (x *Unsettled) Reset() {
 	*x = Unsettled{}
-	mi := &file_renao_daemon_v1_sync_proto_msgTypes[8]
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -846,7 +1025,7 @@ func (x *Unsettled) String() string {
 func (*Unsettled) ProtoMessage() {}
 
 func (x *Unsettled) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_sync_proto_msgTypes[8]
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -859,7 +1038,7 @@ func (x *Unsettled) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unsettled.ProtoReflect.Descriptor instead.
 func (*Unsettled) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{8}
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Unsettled) GetPath() string {
@@ -888,9 +1067,11 @@ var File_renao_daemon_v1_sync_proto protoreflect.FileDescriptor
 const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\n" +
 	"\x1arenao/daemon/v1/sync.proto\x12\x0frenao.daemon.v1\"\x12\n" +
-	"\x10WatchSyncRequest\"J\n" +
+	"\x10WatchSyncRequest\"\x85\x01\n" +
 	"\x11WatchSyncResponse\x125\n" +
-	"\afolders\x18\x01 \x03(\v2\x1b.renao.daemon.v1.FolderSyncR\afolders\"\xf1\x02\n" +
+	"\afolders\x18\x01 \x03(\v2\x1b.renao.daemon.v1.FolderSyncR\afolders\x12\x16\n" +
+	"\x06paused\x18\x02 \x01(\bR\x06paused\x12!\n" +
+	"\fupload_limit\x18\x03 \x01(\x03R\vuploadLimit\"\xf1\x02\n" +
 	"\n" +
 	"FolderSync\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x122\n" +
@@ -920,7 +1101,13 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\n" +
 	"moved_from\x18\x03 \x01(\tR\tmovedFrom\x125\n" +
 	"\awaiting\x18\x04 \x01(\x0e2\x1b.renao.daemon.v1.WaitReasonR\awaiting\x12\x1c\n" +
-	"\tcomputers\x18\x05 \x03(\tR\tcomputers\"v\n" +
+	"\tcomputers\x18\x05 \x03(\tR\tcomputers\"*\n" +
+	"\x10SetPausedRequest\x12\x16\n" +
+	"\x06paused\x18\x01 \x01(\bR\x06paused\"\x13\n" +
+	"\x11SetPausedResponse\"A\n" +
+	"\x15SetUploadLimitRequest\x12(\n" +
+	"\x10bytes_per_second\x18\x01 \x01(\x03R\x0ebytesPerSecond\"\x18\n" +
+	"\x16SetUploadLimitResponse\"v\n" +
 	"\rSettleRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x125\n" +
 	"\x06choice\x18\x02 \x01(\x0e2\x1d.renao.daemon.v1.SettleChoiceR\x06choice\x12\x1a\n" +
@@ -965,11 +1152,13 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x1aSETTLE_PROBLEM_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16SETTLE_PROBLEM_SYNCING\x10\x01\x12\x18\n" +
 	"\x14SETTLE_PROBLEM_WHICH\x10\x02\x12\x1a\n" +
-	"\x16SETTLE_PROBLEM_CHANGED\x10\x032\x8c\x02\n" +
+	"\x16SETTLE_PROBLEM_CHANGED\x10\x032\xc3\x03\n" +
 	"\vSyncService\x12T\n" +
 	"\tWatchSync\x12!.renao.daemon.v1.WatchSyncRequest\x1a\".renao.daemon.v1.WatchSyncResponse0\x01\x12Z\n" +
 	"\vListChanges\x12#.renao.daemon.v1.ListChangesRequest\x1a$.renao.daemon.v1.ListChangesResponse0\x01\x12K\n" +
-	"\x06Settle\x12\x1e.renao.daemon.v1.SettleRequest\x1a\x1f.renao.daemon.v1.SettleResponse0\x01B\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
+	"\x06Settle\x12\x1e.renao.daemon.v1.SettleRequest\x1a\x1f.renao.daemon.v1.SettleResponse0\x01\x12R\n" +
+	"\tSetPaused\x12!.renao.daemon.v1.SetPausedRequest\x1a\".renao.daemon.v1.SetPausedResponse\x12a\n" +
+	"\x0eSetUploadLimit\x12&.renao.daemon.v1.SetUploadLimitRequest\x1a'.renao.daemon.v1.SetUploadLimitResponseB\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
 
 var (
 	file_renao_daemon_v1_sync_proto_rawDescOnce sync.Once
@@ -984,22 +1173,26 @@ func file_renao_daemon_v1_sync_proto_rawDescGZIP() []byte {
 }
 
 var file_renao_daemon_v1_sync_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_renao_daemon_v1_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_renao_daemon_v1_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_renao_daemon_v1_sync_proto_goTypes = []any{
-	(FolderPhase)(0),            // 0: renao.daemon.v1.FolderPhase
-	(ChangeKind)(0),             // 1: renao.daemon.v1.ChangeKind
-	(WaitReason)(0),             // 2: renao.daemon.v1.WaitReason
-	(SettleChoice)(0),           // 3: renao.daemon.v1.SettleChoice
-	(SettleProblem)(0),          // 4: renao.daemon.v1.SettleProblem
-	(*WatchSyncRequest)(nil),    // 5: renao.daemon.v1.WatchSyncRequest
-	(*WatchSyncResponse)(nil),   // 6: renao.daemon.v1.WatchSyncResponse
-	(*FolderSync)(nil),          // 7: renao.daemon.v1.FolderSync
-	(*ListChangesRequest)(nil),  // 8: renao.daemon.v1.ListChangesRequest
-	(*ListChangesResponse)(nil), // 9: renao.daemon.v1.ListChangesResponse
-	(*FileChange)(nil),          // 10: renao.daemon.v1.FileChange
-	(*SettleRequest)(nil),       // 11: renao.daemon.v1.SettleRequest
-	(*SettleResponse)(nil),      // 12: renao.daemon.v1.SettleResponse
-	(*Unsettled)(nil),           // 13: renao.daemon.v1.Unsettled
+	(FolderPhase)(0),               // 0: renao.daemon.v1.FolderPhase
+	(ChangeKind)(0),                // 1: renao.daemon.v1.ChangeKind
+	(WaitReason)(0),                // 2: renao.daemon.v1.WaitReason
+	(SettleChoice)(0),              // 3: renao.daemon.v1.SettleChoice
+	(SettleProblem)(0),             // 4: renao.daemon.v1.SettleProblem
+	(*WatchSyncRequest)(nil),       // 5: renao.daemon.v1.WatchSyncRequest
+	(*WatchSyncResponse)(nil),      // 6: renao.daemon.v1.WatchSyncResponse
+	(*FolderSync)(nil),             // 7: renao.daemon.v1.FolderSync
+	(*ListChangesRequest)(nil),     // 8: renao.daemon.v1.ListChangesRequest
+	(*ListChangesResponse)(nil),    // 9: renao.daemon.v1.ListChangesResponse
+	(*FileChange)(nil),             // 10: renao.daemon.v1.FileChange
+	(*SetPausedRequest)(nil),       // 11: renao.daemon.v1.SetPausedRequest
+	(*SetPausedResponse)(nil),      // 12: renao.daemon.v1.SetPausedResponse
+	(*SetUploadLimitRequest)(nil),  // 13: renao.daemon.v1.SetUploadLimitRequest
+	(*SetUploadLimitResponse)(nil), // 14: renao.daemon.v1.SetUploadLimitResponse
+	(*SettleRequest)(nil),          // 15: renao.daemon.v1.SettleRequest
+	(*SettleResponse)(nil),         // 16: renao.daemon.v1.SettleResponse
+	(*Unsettled)(nil),              // 17: renao.daemon.v1.Unsettled
 }
 var file_renao_daemon_v1_sync_proto_depIdxs = []int32{
 	7,  // 0: renao.daemon.v1.WatchSyncResponse.folders:type_name -> renao.daemon.v1.FolderSync
@@ -1008,16 +1201,20 @@ var file_renao_daemon_v1_sync_proto_depIdxs = []int32{
 	1,  // 3: renao.daemon.v1.FileChange.kind:type_name -> renao.daemon.v1.ChangeKind
 	2,  // 4: renao.daemon.v1.FileChange.waiting:type_name -> renao.daemon.v1.WaitReason
 	3,  // 5: renao.daemon.v1.SettleRequest.choice:type_name -> renao.daemon.v1.SettleChoice
-	13, // 6: renao.daemon.v1.SettleResponse.unsettled:type_name -> renao.daemon.v1.Unsettled
+	17, // 6: renao.daemon.v1.SettleResponse.unsettled:type_name -> renao.daemon.v1.Unsettled
 	4,  // 7: renao.daemon.v1.Unsettled.problem:type_name -> renao.daemon.v1.SettleProblem
 	5,  // 8: renao.daemon.v1.SyncService.WatchSync:input_type -> renao.daemon.v1.WatchSyncRequest
 	8,  // 9: renao.daemon.v1.SyncService.ListChanges:input_type -> renao.daemon.v1.ListChangesRequest
-	11, // 10: renao.daemon.v1.SyncService.Settle:input_type -> renao.daemon.v1.SettleRequest
-	6,  // 11: renao.daemon.v1.SyncService.WatchSync:output_type -> renao.daemon.v1.WatchSyncResponse
-	9,  // 12: renao.daemon.v1.SyncService.ListChanges:output_type -> renao.daemon.v1.ListChangesResponse
-	12, // 13: renao.daemon.v1.SyncService.Settle:output_type -> renao.daemon.v1.SettleResponse
-	11, // [11:14] is the sub-list for method output_type
-	8,  // [8:11] is the sub-list for method input_type
+	15, // 10: renao.daemon.v1.SyncService.Settle:input_type -> renao.daemon.v1.SettleRequest
+	11, // 11: renao.daemon.v1.SyncService.SetPaused:input_type -> renao.daemon.v1.SetPausedRequest
+	13, // 12: renao.daemon.v1.SyncService.SetUploadLimit:input_type -> renao.daemon.v1.SetUploadLimitRequest
+	6,  // 13: renao.daemon.v1.SyncService.WatchSync:output_type -> renao.daemon.v1.WatchSyncResponse
+	9,  // 14: renao.daemon.v1.SyncService.ListChanges:output_type -> renao.daemon.v1.ListChangesResponse
+	16, // 15: renao.daemon.v1.SyncService.Settle:output_type -> renao.daemon.v1.SettleResponse
+	12, // 16: renao.daemon.v1.SyncService.SetPaused:output_type -> renao.daemon.v1.SetPausedResponse
+	14, // 17: renao.daemon.v1.SyncService.SetUploadLimit:output_type -> renao.daemon.v1.SetUploadLimitResponse
+	13, // [13:18] is the sub-list for method output_type
+	8,  // [8:13] is the sub-list for method input_type
 	8,  // [8:8] is the sub-list for extension type_name
 	8,  // [8:8] is the sub-list for extension extendee
 	0,  // [0:8] is the sub-list for field type_name
@@ -1034,7 +1231,7 @@ func file_renao_daemon_v1_sync_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_renao_daemon_v1_sync_proto_rawDesc), len(file_renao_daemon_v1_sync_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   9,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -217,7 +217,7 @@ func newComputer(t *testing.T, server *fakeServer, user string) *computer {
 		t.Fatal(err)
 	}
 	c.switchTo(t, user)
-	client := cloud.New(server.url, c, 0)
+	client := cloud.New(server.url, c)
 	c.keeper = cloud.NewKeeper(client)
 	group := syncengine.NewGroup(db, client, c.keeper.WaitForKeys, syncengine.Limits{AtOnce: 4})
 	ctx, stop := context.WithCancel(t.Context())

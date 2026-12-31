@@ -33,7 +33,8 @@ func TestGroup(t *testing.T) {
 		var got []State
 		for timeout := time.After(10 * time.Second); ; {
 			select {
-			case got = <-states:
+			case now := <-states:
+				got = now.Folders
 			case <-timeout:
 				t.Fatalf("got %+v, want %+v", got, want)
 			}

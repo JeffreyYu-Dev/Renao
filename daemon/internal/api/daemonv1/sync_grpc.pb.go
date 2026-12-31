@@ -24,17 +24,18 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	SyncService_WatchSync_FullMethodName   = "/renao.daemon.v1.SyncService/WatchSync"
-	SyncService_ListChanges_FullMethodName = "/renao.daemon.v1.SyncService/ListChanges"
-	SyncService_Settle_FullMethodName      = "/renao.daemon.v1.SyncService/Settle"
+	SyncService_WatchSync_FullMethodName      = "/renao.daemon.v1.SyncService/WatchSync"
+	SyncService_ListChanges_FullMethodName    = "/renao.daemon.v1.SyncService/ListChanges"
+	SyncService_Settle_FullMethodName         = "/renao.daemon.v1.SyncService/Settle"
+	SyncService_SetPaused_FullMethodName      = "/renao.daemon.v1.SyncService/SetPaused"
+	SyncService_SetUploadLimit_FullMethodName = "/renao.daemon.v1.SyncService/SetUploadLimit"
 )
 
 // SyncServiceClient is the client API for SyncService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type SyncServiceClient interface {
-	// Sends each folder's state, then sends them again on each change, at most 4 times
-	// a second.
+	// Sends how it goes, then sends it again on each change, at most 4 times a second.
 	WatchSync(ctx context.Context, in *WatchSyncRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSyncResponse], error)
 	// Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
 	// parts, then ends.
@@ -42,6 +43,11 @@ type SyncServiceClient interface {
 	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
 	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
 	Settle(ctx context.Context, in *SettleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SettleResponse], error)
+	// Stops all uploads and downloads on this computer, or lets them go on. It stays like that until
+	// somebody changes it. What changes here is still noticed.
+	SetPaused(ctx context.Context, in *SetPausedRequest, opts ...grpc.CallOption) (*SetPausedResponse, error)
+	// Limits how fast all uploads together are. It stays like that until somebody changes it.
+	SetUploadLimit(ctx context.Context, in *SetUploadLimitRequest, opts ...grpc.CallOption) (*SetUploadLimitResponse, error)
 }
 
 type syncServiceClient struct {
@@ -109,12 +115,31 @@ func (c *syncServiceClient) Settle(ctx context.Context, in *SettleRequest, opts 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_SettleClient = grpc.ServerStreamingClient[SettleResponse]
 
+func (c *syncServiceClient) SetPaused(ctx context.Context, in *SetPausedRequest, opts ...grpc.CallOption) (*SetPausedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetPausedResponse)
+	err := c.cc.Invoke(ctx, SyncService_SetPaused_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *syncServiceClient) SetUploadLimit(ctx context.Context, in *SetUploadLimitRequest, opts ...grpc.CallOption) (*SetUploadLimitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetUploadLimitResponse)
+	err := c.cc.Invoke(ctx, SyncService_SetUploadLimit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SyncServiceServer is the server API for SyncService service.
 // All implementations must embed UnimplementedSyncServiceServer
 // for forward compatibility.
 type SyncServiceServer interface {
-	// Sends each folder's state, then sends them again on each change, at most 4 times
-	// a second.
+	// Sends how it goes, then sends it again on each change, at most 4 times a second.
 	WatchSync(*WatchSyncRequest, grpc.ServerStreamingServer[WatchSyncResponse]) error
 	// Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
 	// parts, then ends.
@@ -122,6 +147,11 @@ type SyncServiceServer interface {
 	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
 	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
 	Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error
+	// Stops all uploads and downloads on this computer, or lets them go on. It stays like that until
+	// somebody changes it. What changes here is still noticed.
+	SetPaused(context.Context, *SetPausedRequest) (*SetPausedResponse, error)
+	// Limits how fast all uploads together are. It stays like that until somebody changes it.
+	SetUploadLimit(context.Context, *SetUploadLimitRequest) (*SetUploadLimitResponse, error)
 	mustEmbedUnimplementedSyncServiceServer()
 }
 
@@ -140,6 +170,12 @@ func (UnimplementedSyncServiceServer) ListChanges(*ListChangesRequest, grpc.Serv
 }
 func (UnimplementedSyncServiceServer) Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error {
 	return status.Error(codes.Unimplemented, "method Settle not implemented")
+}
+func (UnimplementedSyncServiceServer) SetPaused(context.Context, *SetPausedRequest) (*SetPausedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetPaused not implemented")
+}
+func (UnimplementedSyncServiceServer) SetUploadLimit(context.Context, *SetUploadLimitRequest) (*SetUploadLimitResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetUploadLimit not implemented")
 }
 func (UnimplementedSyncServiceServer) mustEmbedUnimplementedSyncServiceServer() {}
 func (UnimplementedSyncServiceServer) testEmbeddedByValue()                     {}
@@ -195,13 +231,58 @@ func _SyncService_Settle_Handler(srv interface{}, stream grpc.ServerStream) erro
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_SettleServer = grpc.ServerStreamingServer[SettleResponse]
 
+func _SyncService_SetPaused_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetPausedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SyncServiceServer).SetPaused(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SyncService_SetPaused_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SyncServiceServer).SetPaused(ctx, req.(*SetPausedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SyncService_SetUploadLimit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetUploadLimitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SyncServiceServer).SetUploadLimit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SyncService_SetUploadLimit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SyncServiceServer).SetUploadLimit(ctx, req.(*SetUploadLimitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SyncService_ServiceDesc is the grpc.ServiceDesc for SyncService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var SyncService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "renao.daemon.v1.SyncService",
 	HandlerType: (*SyncServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "SetPaused",
+			Handler:    _SyncService_SetPaused_Handler,
+		},
+		{
+			MethodName: "SetUploadLimit",
+			Handler:    _SyncService_SetUploadLimit_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "WatchSync",

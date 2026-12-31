@@ -190,14 +190,24 @@ func TestSendErrorsHaveNoLink(t *testing.T) {
 
 func TestSpeedLimit(t *testing.T) {
 	c := newClient(t, nil)
-	c = New(c.server, c.tokens, 2<<20)
 	link := linkTo(t, func(_ http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body) })
-	began := time.Now()
-	if err := c.Send(t.Context(), link, make([]byte, 1<<20)); err != nil {
-		t.Fatal(err)
+	send := func(size int) time.Duration {
+		t.Helper()
+		began := time.Now()
+		if err := c.Send(t.Context(), link, make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(began)
 	}
-	if took := time.Since(began); took < 300*time.Millisecond || took > 3*time.Second {
+	c.LimitUploads(2 << 20)
+	if took := send(1 << 20); took < 300*time.Millisecond || took > 3*time.Second {
 		t.Errorf("1 MB at 2 MB a second took %v", took)
+	}
+	// Somebody changes it in the middle of a chunk that would take 16 seconds.
+	c.LimitUploads(64 << 10)
+	time.AfterFunc(50*time.Millisecond, func() { c.LimitUploads(0) })
+	if took := send(1 << 20); took > 5*time.Second {
+		t.Errorf("1 MB took %v after the limit was gone", took)
 	}
 }
 

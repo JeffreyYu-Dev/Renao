@@ -240,7 +240,7 @@ func TestListen(t *testing.T) {
 			}
 		}))
 		address, _ := url.Parse(server.URL)
-		c := New(address, &renewed{}, 0)
+		c := New(address, &renewed{})
 		c.silence = 150 * time.Millisecond
 		got, began := 0, time.Now()
 		err := c.Listen(t.Context(), []string{"a", "b"}, func(library string, change int64) {

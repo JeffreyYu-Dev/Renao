@@ -53,8 +53,9 @@ type memoryServer struct {
 	bytesOut int64                  // of all chunks that were fetched
 	all      int                    // calls of any kind
 
-	full      bool // the account has no room for any more chunks
-	computers int  // that tests have made for it
+	full      bool  // the account has no room for any more chunks
+	computers int   // that tests have made for it
+	limit     int64 // of bytes a second for uploads
 
 	// before is called before each call, with its name. An error is the answer. after is
 	// the same, once it's done, so the answer gets lost. Setting them needs mu if there are calls.
@@ -123,6 +124,12 @@ func (s *memoryServer) call(ctx context.Context, name string, do func() error) e
 	after := s.after
 	s.mu.Unlock()
 	return errors.Join(err, after(name), ctx.Err())
+}
+
+func (s *memoryServer) LimitUploads(bytes int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.limit = bytes
 }
 
 func (s *memoryServer) missing(u *memoryUpload) []int {

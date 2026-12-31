@@ -22,6 +22,8 @@ type Keys func(ctx context.Context, library string) (chunks.Keys, error)
 // Limits is how much the engine may do at once.
 type Limits struct {
 	AtOnce int // chunks that are being sent, and as many that are being fetched, in all folders
+	// Upload is how many bytes a second all uploads may send, until somebody chooses that. 0 is no limit.
+	Upload int64
 }
 
 // uploads is what all folders share to upload their files.

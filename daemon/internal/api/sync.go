@@ -15,12 +15,20 @@ import (
 	"daemon/internal/syncengine"
 )
 
-// Sync is what the API needs to show what syncs, and to settle files with two edits.
+// Sync is what the API needs to show and change what syncs.
 type Sync interface {
-	Watch(ctx context.Context) <-chan []syncengine.State
+	Watch(ctx context.Context) <-chan syncengine.Overview
+	SetPaused(ctx context.Context, paused bool) error
+	SetUploadLimit(ctx context.Context, bytes int64) error
 	Changes(ctx context.Context, each func(folder string, files []syncengine.Unsent) error) error
 	Settle(ctx context.Context, path string, choice syncengine.Choice, computer string, each func(settled int, left []syncengine.Unsettled) error) error
 }
+
+// The same as for RENAO_UPLOAD_LIMIT.
+const (
+	minUploadLimit = 1000
+	maxUploadLimit = 100_000_000_000
+)
 
 type syncService struct {
 	daemonv1.UnimplementedSyncServiceServer
@@ -66,9 +74,9 @@ var settleProblems = map[syncengine.Problem]daemonv1.SettleProblem{
 }
 
 func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
-	for states := range s.sync.Watch(stream.Context()) {
-		resp := &daemonv1.WatchSyncResponse{}
-		for _, state := range states {
+	for now := range s.sync.Watch(stream.Context()) {
+		resp := &daemonv1.WatchSyncResponse{Paused: now.Paused, UploadLimit: now.UploadLimit}
+		for _, state := range now.Folders {
 			resp.Folders = append(resp.Folders, &daemonv1.FolderSync{
 				Path:            state.Folder.Path,
 				Phase:           phases[state.Phase],
@@ -88,6 +96,24 @@ func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.Server
 		}
 	}
 	return nil
+}
+
+func (s *syncService) SetPaused(ctx context.Context, req *daemonv1.SetPausedRequest) (*daemonv1.SetPausedResponse, error) {
+	if err := s.sync.SetPaused(ctx, req.GetPaused()); err != nil {
+		return nil, err
+	}
+	return &daemonv1.SetPausedResponse{}, nil
+}
+
+func (s *syncService) SetUploadLimit(ctx context.Context, req *daemonv1.SetUploadLimitRequest) (*daemonv1.SetUploadLimitResponse, error) {
+	limit := req.GetBytesPerSecond()
+	if limit != 0 && (limit < minUploadLimit || limit > maxUploadLimit) {
+		return nil, status.Errorf(codes.InvalidArgument, "the limit must be 0, or from %d to %d", minUploadLimit, int64(maxUploadLimit))
+	}
+	if err := s.sync.SetUploadLimit(ctx, limit); err != nil {
+		return nil, err
+	}
+	return &daemonv1.SetUploadLimitResponse{}, nil
 }
 
 func (s *syncService) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.ServerStreamingServer[daemonv1.ListChangesResponse]) error {

@@ -31,8 +31,44 @@ func showFolders(ctx context.Context, client daemonv1.SyncServiceClient, out io.
 	if err != nil {
 		return err
 	}
+	if resp.GetPaused() {
+		fmt.Fprintln(out, "Paused. Go on with: renao resume")
+	}
+	if limit := resp.GetUploadLimit(); limit > 0 {
+		fmt.Fprintf(out, "Uploads up to %s a second\n", size(limit))
+	}
 	for _, folder := range resp.GetFolders() {
 		fmt.Fprintf(out, "%s: %s\n", printable(folder.GetPath()), describeFolder(folder))
+	}
+	return nil
+}
+
+func setPaused(ctx context.Context, client daemonv1.SyncServiceClient, paused bool, out io.Writer) error {
+	if _, err := client.SetPaused(ctx, &daemonv1.SetPausedRequest{Paused: paused}); err != nil {
+		return err
+	}
+	if paused {
+		fmt.Fprintln(out, "Paused")
+	} else {
+		fmt.Fprintln(out, "Syncing goes on")
+	}
+	return nil
+}
+
+func limitUploads(ctx context.Context, client daemonv1.SyncServiceClient, limit string, out io.Writer) error {
+	kilobytes, err := strconv.ParseInt(limit, 10, 64)
+	if limit == "off" {
+		kilobytes, err = 0, nil
+	} else if err != nil || kilobytes < 1 || kilobytes > 100_000_000 {
+		return errors.New("the limit must be a number of KB from 1 to 100000000, or off")
+	}
+	if _, err := client.SetUploadLimit(ctx, &daemonv1.SetUploadLimitRequest{BytesPerSecond: kilobytes * 1000}); err != nil {
+		return err
+	}
+	if kilobytes == 0 {
+		fmt.Fprintln(out, "Uploads are as fast as they can")
+	} else {
+		fmt.Fprintf(out, "Uploads up to %s a second\n", size(kilobytes*1000))
 	}
 	return nil
 }

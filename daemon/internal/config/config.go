@@ -24,7 +24,8 @@ type Config struct {
 	Base string
 	// UploadsAtOnce is how many chunks of files are sent at once.
 	UploadsAtOnce int // RENAO_UPLOADS_AT_ONCE
-	// UploadLimit is how many bytes a second all uploads may take. 0 is no limit.
+	// UploadLimit is how many bytes a second all uploads may take, until somebody chooses that. 0 is
+	// no limit.
 	UploadLimit int // RENAO_UPLOAD_LIMIT, in KB
 }
 

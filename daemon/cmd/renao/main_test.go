@@ -46,6 +46,8 @@ type fakeDaemon struct {
 type fakeSync struct {
 	daemonv1.UnimplementedSyncServiceServer
 	folders []*daemonv1.FolderSync
+	paused  bool
+	limit   int64
 	changes []*daemonv1.ListChangesResponse
 
 	settled   []*daemonv1.SettleResponse
@@ -64,11 +66,21 @@ func (f *fakeSync) Settle(req *daemonv1.SettleRequest, stream grpc.ServerStreami
 }
 
 func (f *fakeSync) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
-	if err := stream.Send(&daemonv1.WatchSyncResponse{Folders: f.folders}); err != nil {
+	if err := stream.Send(&daemonv1.WatchSyncResponse{Folders: f.folders, Paused: f.paused, UploadLimit: f.limit}); err != nil {
 		return err
 	}
 	<-stream.Context().Done()
 	return nil
+}
+
+func (f *fakeSync) SetPaused(_ context.Context, req *daemonv1.SetPausedRequest) (*daemonv1.SetPausedResponse, error) {
+	f.paused = req.GetPaused()
+	return &daemonv1.SetPausedResponse{}, nil
+}
+
+func (f *fakeSync) SetUploadLimit(_ context.Context, req *daemonv1.SetUploadLimitRequest) (*daemonv1.SetUploadLimitResponse, error) {
+	f.limit = req.GetBytesPerSecond()
+	return &daemonv1.SetUploadLimitResponse{}, nil
 }
 
 func (f *fakeSync) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.ServerStreamingServer[daemonv1.ListChangesResponse]) error {
@@ -389,5 +401,31 @@ a/List.txt: changed again just now. Look at it once more
 	}
 	if _, _, err := try(t, &fakeDaemon{}, "settle", "a", "mine"); err == nil || err.Error() != "The daemon is too old for this. Update it." {
 		t.Errorf("an older daemon: got %v", err)
+	}
+}
+
+func TestPauseAndLimit(t *testing.T) {
+	fake := &fakeDaemon{sync: &fakeSync{}, sessions: []*daemonv1.Session{signedIn}}
+	run := func(want string, args ...string) {
+		t.Helper()
+		if printed, _, err := try(t, fake, args...); err != nil || printed != want {
+			t.Errorf("%v: got %q, %v, want %q", args, printed, err, want)
+		}
+	}
+	run("Paused\n", "pause")
+	run("Uploads up to 5.0 MB a second\n", "limit", "5000")
+	if !fake.sync.paused || fake.sync.limit != 5_000_000 {
+		t.Errorf("got %t and %d", fake.sync.paused, fake.sync.limit)
+	}
+	run("Signed in as Ada (ada@example.com)\nPaused. Go on with: renao resume\nUploads up to 5.0 MB a second\n", "status")
+	run("Syncing goes on\n", "resume")
+	run("Uploads are as fast as they can\n", "limit", "off")
+	if fake.sync.paused || fake.sync.limit != 0 {
+		t.Errorf("got %t and %d", fake.sync.paused, fake.sync.limit)
+	}
+	for _, limit := range []string{"0", "-1", "fast", "100000001"} {
+		if _, _, err := try(t, fake, "limit", limit); err == nil {
+			t.Errorf("%s was fine", limit)
+		}
 	}
 }

@@ -32,6 +32,9 @@ const usage = `usage: renao <command>
   status                 show who is signed in, and how the folders are
   changes                list what has to be uploaded, what was changed on two
                          computers, and what can't be downloaded
+  pause                  stop all uploads and downloads on this computer
+  resume                 let them go on
+  limit <KB>|off         limit how much is uploaded in a second
   libraries              list the libraries in this account
   connect <library> [folder]
                          sync a folder with a library from another computer
@@ -99,6 +102,9 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 		}
 		return explain(restore(ctx, history, args[1], version, out))
 	}
+	if len(args) == 2 && args[0] == "limit" {
+		return explain(limitUploads(ctx, daemonv1.NewSyncServiceClient(conn), args[1], out))
+	}
 	switch command := strings.Join(args, " "); command {
 	case "login", "login github":
 		err = login(ctx, client, daemonv1.Provider_PROVIDER_GITHUB, open, out)
@@ -112,6 +118,8 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 		}
 	case "changes":
 		err = showChanges(ctx, daemonv1.NewSyncServiceClient(conn), out)
+	case "pause", "resume":
+		err = setPaused(ctx, daemonv1.NewSyncServiceClient(conn), command == "pause", out)
 	case "deleted":
 		err = showDeleted(ctx, history, time.Now(), out)
 	case "libraries":

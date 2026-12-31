@@ -52,14 +52,26 @@ type job struct {
 	retryAt func(ctx context.Context) (int64, error)
 }
 
-// work does whatever there is, whenever it's woken, until ctx ends.
+// work does whatever there is, whenever it's woken, until ctx ends. While
+// it's paused it does nothing, and carries on afterwards where it stopped.
 func (e *engine) work(ctx context.Context, j job) {
 	trouble := time.Duration(0)
 	for {
-		progress, err := j.everything(ctx)
+		if !e.pause.over(ctx) {
+			return
+		}
+		running, stop := e.pause.until(ctx)
+		progress, err := j.everything(running)
+		paused := running.Err() != nil
+		stop()
 		j.lane.rest()
 		if ctx.Err() != nil {
 			return
+		}
+		if paused {
+			e.count(ctx)
+			trouble = 0
+			continue
 		}
 		var again <-chan time.Time
 		wake := j.wake
@@ -86,5 +98,14 @@ func (e *engine) work(ctx context.Context, j job) {
 		case <-j.news:
 		case <-again:
 		}
+	}
+}
+
+// count updates the state after a pause began, which may have cut that off.
+func (e *engine) count(ctx context.Context) {
+	e.table.Lock()
+	defer e.table.Unlock()
+	if err := e.tell(ctx, true); err != nil && ctx.Err() == nil {
+		slog.Warn("can't count what's left", "folder", e.folder.Path, "err", err)
 	}
 }

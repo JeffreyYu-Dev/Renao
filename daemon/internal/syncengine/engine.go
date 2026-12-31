@@ -102,6 +102,7 @@ type engine struct {
 	uploads   *uploads   // nil if nothing is uploaded
 	downloads *downloads // nil if nothing is downloaded
 	workers   *workers   // of both
+	pause     *pause     // for both
 
 	// swap and free, but for tests.
 	swapFiles func(from, to *os.File, old, new string) error
@@ -147,6 +148,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 		fileMode:  0o644,
 		underWay:  map[*downloader][]string{},
 		workers:   &workers{},
+		pause:     newPause(),
 		unsettled: true,
 
 		looker:  looker{root: folder.Path, quiet: times.quiet},

@@ -3,6 +3,7 @@ package syncengine
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -22,19 +23,38 @@ type Group struct {
 	uploads   *uploads
 	downloads *downloads
 	times     timing
+	pause     *pause
+	choosing  sync.Mutex // held while a setting changes
 
-	mu      sync.Mutex
-	states  []State       // nil until the folders are known
-	changed chan struct{} // closed and replaced at every change
+	mu          sync.Mutex
+	states      []State       // nil until the folders are known
+	changed     chan struct{} // closed and replaced at every change
+	paused      bool
+	uploadLimit int64
+}
+
+// Overview is how syncing goes on this computer.
+type Overview struct {
+	Folders []State
+	Paused  bool // nothing is uploaded or downloaded until somebody ends that
+	// UploadLimit is how many bytes a second all uploads together may send. 0 is no limit.
+	UploadLimit int64
+}
+
+func (o Overview) equal(other Overview) bool {
+	folders := slices.Equal(o.Folders, other.Folders)
+	o.Folders, other.Folders = nil, nil
+	return folders && reflect.DeepEqual(o, other)
 }
 
 // NewGroup returns a Group that remembers files in db, and keeps them the same as on server.
 // Without a server it only notices what changes.
 func NewGroup(db *sql.DB, server Server, keys Keys, limits Limits) *Group {
-	g := &Group{db: db, server: server, times: usual, changed: make(chan struct{})}
+	g := &Group{db: db, server: server, times: usual, pause: newPause(), changed: make(chan struct{})}
 	if server != nil {
 		g.uploads, g.downloads = newUploads(server, keys, limits), newDownloads(server, keys, limits)
 	}
+	g.recall(limits)
 	return g
 }
 
@@ -76,7 +96,7 @@ func (g *Group) start(ctx context.Context, folder Folder) (stop func()) {
 	go func() {
 		defer close(done)
 		e := newEngine(g.db, folder, g.times, g.report)
-		e.uploads, e.downloads = g.uploads, g.downloads
+		e.uploads, e.downloads, e.pause = g.uploads, g.downloads, g.pause
 		e.run(ctx)
 	}()
 	return func() {
@@ -124,22 +144,30 @@ func (g *Group) current() ([]State, <-chan struct{}) {
 	return slices.Clone(g.states), g.changed
 }
 
-// Watch sends the state of each folder, and sends them again whenever one changes,
+func (g *Group) overview() (Overview, <-chan struct{}) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return Overview{Folders: slices.Clone(g.states), Paused: g.paused, UploadLimit: g.uploadLimit}, g.changed
+}
+
+// Watch sends how it goes, once the folders are known, and again whenever that changes,
 // but not too often. A slow reader misses what happened in between, but always gets
 // the latest. The channel closes when ctx ends.
-func (g *Group) Watch(ctx context.Context) <-chan []State {
-	out := make(chan []State)
+func (g *Group) Watch(ctx context.Context) <-chan Overview {
+	out := make(chan Overview)
 	go func() {
 		defer close(out)
+		var last *Overview
 		for {
-			states, changed := g.current()
-			if states != nil {
+			now, changed := g.overview()
+			if now.Folders != nil && (last == nil || !now.equal(*last)) {
 				select {
 				case <-ctx.Done():
 					return
 				case <-changed:
 					continue
-				case out <- states:
+				case out <- now:
+					last = &now
 				}
 				select {
 				case <-ctx.Done():

@@ -18,9 +18,9 @@ import (
 )
 
 type fakeSync struct {
-	states []syncengine.State
-	files  []syncengine.Unsent
-	err    error // after all files
+	now   syncengine.Overview
+	files []syncengine.Unsent
+	err   error // after all files
 
 	settled   [][]syncengine.Unsettled // what each part leaves. Each part settles 1,000
 	path      string
@@ -39,9 +39,19 @@ func (f *fakeSync) Settle(_ context.Context, path string, choice syncengine.Choi
 	return f.settleErr
 }
 
-func (f *fakeSync) Watch(context.Context) <-chan []syncengine.State {
-	states := make(chan []syncengine.State, 1)
-	states <- f.states
+func (f *fakeSync) SetPaused(_ context.Context, paused bool) error {
+	f.now.Paused = paused
+	return f.err
+}
+
+func (f *fakeSync) SetUploadLimit(_ context.Context, bytes int64) error {
+	f.now.UploadLimit = bytes
+	return f.err
+}
+
+func (f *fakeSync) Watch(context.Context) <-chan syncengine.Overview {
+	states := make(chan syncengine.Overview, 1)
+	states <- f.now
 	close(states)
 	return states
 }
@@ -56,12 +66,12 @@ func (f *fakeSync) Changes(_ context.Context, each func(string, []syncengine.Uns
 }
 
 func TestWatchSync(t *testing.T) {
-	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, &fakeSync{states: []syncengine.State{
+	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, &fakeSync{now: syncengine.Overview{Paused: true, UploadLimit: 5_000_000, Folders: []syncengine.State{
 		{Folder: syncengine.Folder{ID: 1, Path: "/a", Marker: "m"}, Phase: syncengine.Watching, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
 			ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9},
 		{Folder: syncengine.Folder{Path: "/b"}, Phase: syncengine.Looking},
 		{Folder: syncengine.Folder{Path: "/c"}, Phase: syncengine.Away},
-	}}))
+	}}}))
 	stream, err := client.WatchSync(t.Context(), &daemonv1.WatchSyncRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +80,7 @@ func TestWatchSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &daemonv1.WatchSyncResponse{Folders: []*daemonv1.FolderSync{
+	want := &daemonv1.WatchSyncResponse{Paused: true, UploadLimit: 5_000_000, Folders: []*daemonv1.FolderSync{
 		{Path: "/a", Phase: daemonv1.FolderPhase_FOLDER_PHASE_WATCHING, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
 			ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9},
 		{Path: "/b", Phase: daemonv1.FolderPhase_FOLDER_PHASE_LOOKING},
@@ -79,6 +89,26 @@ func TestWatchSync(t *testing.T) {
 	if !proto.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
+}
+
+func TestPauseAndLimit(t *testing.T) {
+	fake := &fakeSync{}
+	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, fake))
+	for _, paused := range []bool{true, false} {
+		if _, err := client.SetPaused(t.Context(), &daemonv1.SetPausedRequest{Paused: paused}); err != nil || fake.now.Paused != paused {
+			t.Errorf("paused is %t, %v", fake.now.Paused, err)
+		}
+	}
+	for limit, ok := range map[int64]bool{0: true, 1000: true, 100_000_000_000: true, -1: false, 999: false, 100_000_000_001: false} {
+		fake.now.UploadLimit = 7
+		_, err := client.SetUploadLimit(t.Context(), &daemonv1.SetUploadLimitRequest{BytesPerSecond: limit})
+		if ok && (err != nil || fake.now.UploadLimit != limit) || !ok && (status.Code(err) != codes.InvalidArgument || fake.now.UploadLimit != 7) {
+			t.Errorf("%d: got %d, %v", limit, fake.now.UploadLimit, err)
+		}
+	}
+	fake.err = errors.New("secret-token")
+	_, err := client.SetPaused(t.Context(), &daemonv1.SetPausedRequest{})
+	wantInternal(t, err)
 }
 
 func TestListChanges(t *testing.T) {

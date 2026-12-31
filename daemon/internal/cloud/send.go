@@ -24,29 +24,32 @@ const (
 // sender puts chunks in the bucket.
 type sender struct {
 	http  *http.Client
-	limit *rate.Limiter // nil without one
+	limit *rate.Limiter
 }
 
-// newSender returns a sender for up to limit bytes a second, for all chunks together. 0 is
-// no limit.
-func newSender(limit int) *sender {
-	s := &sender{http: &http.Client{
+// newSender returns a sender without a limit.
+func newSender() *sender {
+	return &sender{limit: rate.NewLimiter(rate.Inf, sendAtOnce), http: &http.Client{
 		// A link is for one address. Following a redirect would show it to another.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	if limit > 0 {
-		s.limit = rate.NewLimiter(rate.Limit(limit), sendAtOnce)
+}
+
+// LimitUploads also counts for what's being sent right now.
+func (c *Client) LimitUploads(bytes int64) {
+	limit := rate.Limit(bytes)
+	if bytes == 0 {
+		limit = rate.Inf
 	}
-	return s
+	c.sender.limit.SetLimit(limit)
 }
 
 // Send puts a sealed chunk where the link says. It's fine if it's there already. Its errors
 // never have the link or anything the bucket says, because whoever has a link can use it.
 func (c *Client) Send(ctx context.Context, link syncengine.Link, sealed []byte) error {
 	timeout := sendTimeout
-	if limit := c.sender.limit; limit != nil {
-		timeout += time.Duration(float64(mostSenders*len(sealed)) / float64(limit.Limit()) * float64(time.Second))
-	}
+	// Nothing with rate.Inf, which is the largest number there is.
+	timeout += time.Duration(float64(mostSenders*len(sealed)) / float64(c.sender.limit.Limit()) * float64(time.Second))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	body := func() io.ReadCloser {
@@ -90,9 +93,6 @@ type limited struct {
 }
 
 func (l *limited) Read(p []byte) (int, error) {
-	if l.limit == nil {
-		return l.r.Read(p)
-	}
 	n, err := l.r.Read(p[:min(len(p), sendAtOnce)])
 	if n > 0 {
 		if err := l.limit.WaitN(l.ctx, n); err != nil {

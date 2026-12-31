@@ -134,6 +134,10 @@ const (
 
 // Server is what the engine needs from it. cloud.Client is one.
 type Server interface {
+	// LimitUploads changes how many bytes a second Send may send, for all chunks together. 0 is no
+	// limit.
+	LimitUploads(bytes int64)
+
 	// StartUpload returns the positions of the chunks that have to be sent. It's safe to
 	// try again with the same id.
 	StartUpload(ctx context.Context, library string, u Upload) (missing []int, err error)

@@ -79,9 +79,9 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 		return err
 	}
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
-	server := cloud.New(cfg.ServerURL, account, cfg.UploadLimit)
+	server := cloud.New(cfg.ServerURL, account)
 	keeper := cloud.NewKeeper(server)
-	group := syncengine.NewGroup(db, server, keeper.WaitForKeys, syncengine.Limits{AtOnce: cfg.UploadsAtOnce})
+	group := syncengine.NewGroup(db, server, keeper.WaitForKeys, syncengine.Limits{AtOnce: cfg.UploadsAtOnce, Upload: int64(cfg.UploadLimit)})
 	// It has to be done before the database closes.
 	var syncing sync.WaitGroup
 	defer syncing.Wait()

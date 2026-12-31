@@ -10,8 +10,7 @@ package renao.daemon.v1;
 option go_package = "daemon/internal/api/daemonv1";
 
 service SyncService {
-  // Sends each folder's state, then sends them again on each change, at most 4 times
-  // a second.
+  // Sends how it goes, then sends it again on each change, at most 4 times a second.
   rpc WatchSync(WatchSyncRequest) returns (stream WatchSyncResponse);
 
   // Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
@@ -21,6 +20,13 @@ service SyncService {
   // Settles a file with two edits, or all of them in a folder. Sends what became of them, in
   // parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
   rpc Settle(SettleRequest) returns (stream SettleResponse);
+
+  // Stops all uploads and downloads on this computer, or lets them go on. It stays like that until
+  // somebody changes it. What changes here is still noticed.
+  rpc SetPaused(SetPausedRequest) returns (SetPausedResponse);
+
+  // Limits how fast all uploads together are. It stays like that until somebody changes it.
+  rpc SetUploadLimit(SetUploadLimitRequest) returns (SetUploadLimitResponse);
 }
 
 message WatchSyncRequest {}
@@ -28,6 +34,10 @@ message WatchSyncRequest {}
 message WatchSyncResponse {
   // Without those inside another one, which sync as part of that.
   repeated FolderSync folders = 1;
+  // Nothing is uploaded or downloaded until somebody ends that.
+  bool paused = 2;
+  // How many bytes a second all uploads together may send. 0 is no limit.
+  int64 upload_limit = 3;
 }
 
 message FolderSync {
@@ -113,6 +123,19 @@ enum WaitReason {
   // The account has no room for it.
   WAIT_REASON_STORAGE_FULL = 8;
 }
+
+message SetPausedRequest {
+  bool paused = 1;
+}
+
+message SetPausedResponse {}
+
+message SetUploadLimitRequest {
+  // At least 1,000, or 0 for no limit.
+  int64 bytes_per_second = 1;
+}
+
+message SetUploadLimitResponse {}
 
 message SettleRequest {
   // The full path of a file or a folder.

@@ -60,10 +60,9 @@ type Client struct {
 	silence time.Duration // see usualSilence
 }
 
-// New returns a Client for the server at the given URL. It sends up to limit bytes of
-// chunks a second, or as many as it can if that's 0.
-func New(server *url.URL, tokens Tokens, limit int) *Client {
-	return &Client{server: server, tokens: tokens, http: &http.Client{}, sender: newSender(limit), silence: usualSilence}
+// New returns a Client for the server at the given URL.
+func New(server *url.URL, tokens Tokens) *Client {
+	return &Client{server: server, tokens: tokens, http: &http.Client{}, sender: newSender(), silence: usualSilence}
 }
 
 // Libraries returns those of whoever is signed in.

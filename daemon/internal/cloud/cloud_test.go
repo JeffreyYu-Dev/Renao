@@ -35,7 +35,7 @@ func newClient(t *testing.T, handler http.HandlerFunc) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(address, token("ada's token"), 0)
+	return New(address, token("ada's token"))
 }
 
 func TestCalls(t *testing.T) {
