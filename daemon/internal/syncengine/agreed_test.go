@@ -99,31 +99,38 @@ func TestApplied(t *testing.T) {
 	deleted := File{Path: "a", Stat: stat, Change: Deleted}
 	for what, test := range map[string]struct {
 		sent   File
+		asked  Change // before, without an answer
 		result string
 		now    File
 		want   row // without an id, it goes
 	}{
-		"moved":                 {moved, committed, moved, row{File: File{ID: 1, Path: "b", Stat: stat, Change: None}, ContentID: id}},
-		"moved and edited":      {edited, committed, edited, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Edited}, ContentID: id}},
-		"moved, then edited":    {moved, committed, edited, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Edited}, ContentID: id}},
-		"moved on":              {moved, committed, File{Path: "c", Stat: stat, Change: Moved, MovedFrom: "a"}, row{File: File{ID: 1, Path: "c", Stat: stat, Change: Moved, MovedFrom: "b"}, ContentID: id}},
-		"moved back":            {moved, committed, File{Path: "a", Stat: stat, Change: None}, row{File: File{ID: 1, Path: "a", Stat: stat, Change: Moved, MovedFrom: "b"}, ContentID: id}},
-		"moved, then deleted":   {moved, committed, File{Path: "b", Stat: stat, Change: Deleted, MovedFrom: "a"}, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Deleted}, ContentID: id}},
-		"no room":               {moved, nameTaken, moved, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Moved, MovedFrom: "a"}, ContentID: id, Waiting: NameTaken, RetryAt: 60}},
-		"no room, but moved on": {moved, nameTaken, File{Path: "c", Stat: stat, Change: Moved, MovedFrom: "a"}, row{File: File{ID: 1, Path: "c", Stat: stat, Change: Moved, MovedFrom: "a"}, ContentID: id}},
-		"deleted":               {deleted, committed, deleted, row{}},
-		"deleted elsewhere":     {deleted, outdated, deleted, row{File: File{ID: 1, Path: "a", Stat: stat, Change: Deleted}, ContentID: id, Waiting: Outdated, RetryAt: 60}},
+		"moved":                 {moved, "", committed, moved, row{File: File{ID: 1, Path: "b", Stat: stat, Change: None}, ContentID: id}},
+		"moved and edited":      {edited, "", committed, edited, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Edited}, ContentID: id}},
+		"moved, then edited":    {moved, "", committed, edited, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Edited}, ContentID: id}},
+		"moved on":              {moved, "", committed, File{Path: "c", Stat: stat, Change: Moved, MovedFrom: "a"}, row{File: File{ID: 1, Path: "c", Stat: stat, Change: Moved, MovedFrom: "b"}, ContentID: id}},
+		"moved back":            {moved, "", committed, File{Path: "a", Stat: stat, Change: None}, row{File: File{ID: 1, Path: "a", Stat: stat, Change: Moved, MovedFrom: "b"}, ContentID: id}},
+		"moved, then deleted":   {moved, "", committed, File{Path: "b", Stat: stat, Change: Deleted, MovedFrom: "a"}, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Deleted}, ContentID: id}},
+		"no room":               {moved, "", nameTaken, moved, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Moved, MovedFrom: "a"}, ContentID: id, Waiting: NameTaken, RetryAt: 60}},
+		"no room, but moved on": {moved, "", nameTaken, File{Path: "c", Stat: stat, Change: Moved, MovedFrom: "a"}, row{File: File{ID: 1, Path: "c", Stat: stat, Change: Moved, MovedFrom: "a"}, ContentID: id}},
+		"deleted":               {deleted, "", committed, deleted, row{}},
+		"deleted elsewhere":     {deleted, "", outdated, deleted, row{File: File{ID: 1, Path: "a", Stat: stat, Change: Deleted}, ContentID: id, Waiting: Outdated, RetryAt: 60}},
 		// Then it's a new one, as it would be a moment later.
-		"deleted, and back":           {deleted, committed, File{Path: "a", Stat: later, Change: Edited}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Added}}},
-		"deleted, and back elsewhere": {deleted, committed, File{Path: "c", Stat: stat, Change: Edited, MovedFrom: "a"}, row{File: File{ID: 1, Path: "c", Stat: stat, Change: Added}}},
+		"deleted, and back":           {deleted, "", committed, File{Path: "a", Stat: later, Change: Edited}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Added}}},
+		"deleted, and back elsewhere": {deleted, "", committed, File{Path: "c", Stat: stat, Change: Edited, MovedFrom: "a"}, row{File: File{ID: 1, Path: "c", Stat: stat, Change: Added}}},
+		// Whether an earlier move or delete was done isn't known yet.
+		"no room, asked before":             {moved, Moved, nameTaken, moved, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Moved, MovedFrom: "a"}, ContentID: id, Asked: Moved, Waiting: NameTaken, RetryAt: 60}},
+		"back, asked to move":               {File{Path: "a", Stat: stat, Change: None}, Moved, committed, File{Path: "a", Stat: stat, Change: None}, row{File: File{ID: 1, Path: "a", Stat: stat, Change: None}, ContentID: id}},
+		"back, not deleted":                 {File{Path: "a", Stat: later, Change: Edited}, Deleted, committed, File{Path: "a", Stat: later, Change: Edited}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Edited}, ContentID: id}},
+		"back, but deleted":                 {File{Path: "a", Stat: later, Change: Edited}, Deleted, outdated, File{Path: "a", Stat: later, Change: Edited}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Added}}},
+		"back, but deleted, and gone again": {File{Path: "a", Stat: later, Change: Edited}, Deleted, outdated, File{Path: "a", Stat: later, Change: Deleted}, row{}},
 	} {
 		test.sent.ID, test.now.ID = 1, 1
 		if test.want.ID != 0 && test.want.Change != Added {
 			test.want.ServerFile, test.want.ServerVersion = "f", "v"
 		}
 		// The newest version may be one from elsewhere, that isn't here.
-		now := row{File: test.now, ServerFile: "f", ServerVersion: "v", ContentID: id}
-		if got := applied(test.sent, Outcome{Result: test.result, FileID: "f", VersionID: "newest"}, 60, now); got != test.want {
+		now := row{File: test.now, ServerFile: "f", ServerVersion: "v", ContentID: id, Asked: Moved}
+		if got := applied(row{File: test.sent, Asked: test.asked}, Outcome{Result: test.result, FileID: "f", VersionID: "newest"}, 60, now); got != test.want {
 			t.Errorf("%s:\ngot  %+v\nwant %+v", what, got, test.want)
 		}
 	}

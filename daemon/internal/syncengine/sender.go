@@ -243,6 +243,9 @@ func (s *sender) claim(ctx context.Context) ([]row, error) {
 func (s *sender) change(ctx context.Context) (did bool, err error) {
 	s.table.Lock()
 	rows, err := s.index.toChange(ctx, time.Now(), maxChanges)
+	if err == nil {
+		err = s.index.ask(ctx, rows)
+	}
 	s.table.Unlock()
 	if err != nil || len(rows) == 0 {
 		return false, err
@@ -289,7 +292,7 @@ func (s *sender) changed(ctx context.Context, rows []row, outcomes []Outcome) er
 			if !there {
 				continue
 			}
-			if next := applied(sent.File, outcomes[i], retryAt(refusal(outcomes[i].Result), time.Now()), now); next.ID == 0 {
+			if next := applied(sent, outcomes[i], retryAt(refusal(outcomes[i].Result), time.Now()), now); next.ID == 0 {
 				err = s.index.removeRow(ctx, tx, now.ID)
 			} else {
 				err = s.index.setRow(ctx, tx, next)

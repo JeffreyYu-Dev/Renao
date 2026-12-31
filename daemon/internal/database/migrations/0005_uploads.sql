@@ -7,6 +7,10 @@ ALTER TABLE files ADD COLUMN content_id BLOB; -- what's in that version
 -- It's in an upload. Its row has to stay until the server has answered.
 ALTER TABLE files ADD COLUMN sending INTEGER NOT NULL DEFAULT 0;
 
+-- What the server was asked to do with it, until its answer is saved. If that gets lost,
+-- there's no telling whether it did, so the server is told again where the file is.
+ALTER TABLE files ADD COLUMN asked TEXT NOT NULL DEFAULT '' CHECK (asked IN ('', 'moved', 'deleted'));
+
 -- Why it can't be uploaded for now. Any change to the file here clears that.
 ALTER TABLE files ADD COLUMN waiting TEXT NOT NULL DEFAULT ''
     CHECK (waiting IN ('', 'outdated', 'name_taken', 'unreadable', 'too_large', 'failing'));
@@ -14,7 +18,7 @@ ALTER TABLE files ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0; -- in seconds.
 
 CREATE INDEX files_waiting ON files (folder_id, waiting) WHERE waiting <> '';
 -- What has to be moved or deleted there before anything is uploaded.
-CREATE INDEX files_to_change ON files (folder_id, id) WHERE (change = 'deleted' OR moved_from <> '');
+CREATE INDEX files_to_change ON files (folder_id, id) WHERE (change = 'deleted' OR moved_from <> '' OR asked <> '');
 -- Large files, which aren't uploaded together with others.
 CREATE INDEX files_large ON files (folder_id, dir, name) WHERE change <> 'none' AND size > 8388608;
 

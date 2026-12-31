@@ -38,7 +38,7 @@ type executor interface {
 
 const selectRows = `
 	SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from, sending,
-		server_file, server_version, server_executable, content_id, waiting, retry_at
+		server_file, server_version, server_executable, content_id, asked, waiting, retry_at
 	FROM files WHERE folder_id = ? AND `
 
 // rows returns the files of the folder for which condition is true, in order.
@@ -60,7 +60,7 @@ func (x index) rowsIn(ctx context.Context, db executor, condition string, args .
 			id        []byte
 		)
 		if err := found.Scan(&r.ID, &dir, &name, &r.Stat.Size, &r.Stat.ModifiedNS, &r.Stat.Inode, &r.Stat.Executable, &r.Change,
-			&r.MovedFrom, &r.Sending, &r.ServerFile, &r.ServerVersion, &r.ServerExecutable, &id, &r.Waiting, &r.RetryAt); err != nil {
+			&r.MovedFrom, &r.Sending, &r.ServerFile, &r.ServerVersion, &r.ServerExecutable, &id, &r.Asked, &r.Waiting, &r.RetryAt); err != nil {
 			return nil, err
 		}
 		r.Path = path.Join(dir, name)
@@ -84,8 +84,8 @@ func (x index) row(ctx context.Context, db executor, id int64) (r row, there boo
 func (x index) setRow(ctx context.Context, db executor, r row) error {
 	_, err := db.ExecContext(ctx, `
 		UPDATE files SET change = ?, moved_from = ?, sending = ?, server_file = ?, server_version = ?, server_executable = ?,
-			content_id = ?, waiting = ?, retry_at = ? WHERE id = ? AND folder_id = ?`,
-		r.Change, r.MovedFrom, r.Sending, r.ServerFile, r.ServerVersion, r.ServerExecutable, r.ContentID[:], r.Waiting, r.RetryAt,
+			content_id = ?, asked = ?, waiting = ?, retry_at = ? WHERE id = ? AND folder_id = ?`,
+		r.Change, r.MovedFrom, r.Sending, r.ServerFile, r.ServerVersion, r.ServerExecutable, r.ContentID[:], r.Asked, r.Waiting, r.RetryAt,
 		r.ID, x.folder)
 	return err
 }
@@ -113,10 +113,10 @@ const (
 	isReady = `NOT sending AND (waiting = '' OR retry_at > 0 AND retry_at <= ?)`
 
 	// These begin as their indexes do, or SQLite wouldn't use those. The size is batchBytes.
-	selectToChange = `(change = 'deleted' OR moved_from <> '') AND server_file <> '' AND ` + isReady + ` ORDER BY id LIMIT ?`
+	selectToChange = `(change = 'deleted' OR moved_from <> '' OR asked <> '') AND server_file <> '' AND ` + isReady + ` ORDER BY id LIMIT ?`
 	selectLarge    = `change <> 'none' AND size > 8388608`
 	selectSmall    = `change <> 'none' AND size <= 8388608`
-	selectToUpload = ` AND change IN ('added', 'edited') AND moved_from = '' AND ` + isReady + `
+	selectToUpload = ` AND change IN ('added', 'edited') AND moved_from = '' AND asked = '' AND ` + isReady + `
 		AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY dir, name LIMIT ?`
 
 	selectRetryAt = `SELECT coalesce(min(retry_at), 0) FROM files WHERE folder_id = ? AND waiting <> '' AND retry_at > 0`
@@ -126,6 +126,22 @@ const (
 // toChange returns what has to be moved or deleted on the server, up to limit files.
 func (x index) toChange(ctx context.Context, now time.Time, limit int) ([]row, error) {
 	return x.rows(ctx, selectToChange, now.Unix(), limit)
+}
+
+// ask notes that the server is about to be asked to move or delete these files.
+func (x index) ask(ctx context.Context, rows []row) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	// It may have deleted a file that's here again, so that's worth more than a move.
+	_, err := x.db.ExecContext(ctx, `
+		UPDATE files SET asked = CASE WHEN change = 'deleted' OR asked = 'deleted' THEN 'deleted' ELSE 'moved' END
+		WHERE +folder_id = ? AND id IN (SELECT value FROM json_each(?))`, x.folder, list(ids))
+	return err
 }
 
 // toUpload returns the files that go into one upload: a large one, or as many small ones

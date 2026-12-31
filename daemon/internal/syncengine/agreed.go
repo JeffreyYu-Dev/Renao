@@ -37,6 +37,7 @@ type row struct {
 	ServerFile, ServerVersion string
 	ServerExecutable          bool
 	ContentID                 chunks.Name // what's in that version
+	Asked                     Change      // Moved or Deleted, while the server's answer isn't known
 	Waiting                   Reason
 	RetryAt                   int64
 }
@@ -92,23 +93,30 @@ func same(now row) row {
 	return now
 }
 
-// applied returns the row after the server answered to a move or a delete of sent. It
-// returns no row if the file is gone on both sides.
-func applied(sent File, o Outcome, retry int64, now row) row {
-	if o.Result != committed {
-		if now.File == sent {
+// applied returns the row after the server answered to a move or a delete. sent is how the
+// row was before that. It returns no row if the file is gone on both sides.
+func applied(sent row, o Outcome, retry int64, now row) row {
+	// Asked before that, and never answered. A refusal says nothing about it.
+	now.Asked = sent.Asked
+	switch {
+	case o.Result == committed && sent.Change == Deleted && now.Change == Deleted:
+		return row{}
+	case o.Result == committed && sent.Change == Deleted,
+		o.Result == outdated && sent.Change != Deleted && sent.Asked == Deleted:
+		// The server deleted it, but it's back here. So it's a new one, as it would be a
+		// moment later.
+		if now.Change == Deleted {
+			return row{}
+		}
+		now.Change, now.MovedFrom = Added, ""
+		return row{File: now.File}
+	case o.Result != committed:
+		if now.File == sent.File {
 			now.Waiting, now.RetryAt = refusal(o.Result), retry
 		}
 		return now
 	}
-	if sent.Change == Deleted {
-		if now.Change == Deleted {
-			return row{}
-		}
-		// It's back here, so it's a new one, as it would be a moment later.
-		now.Change, now.MovedFrom = Added, ""
-		return row{File: now.File}
-	}
+	now.Asked = ""
 	if now.MovedFrom = sent.Path; now.MovedFrom == now.Path {
 		now.MovedFrom = ""
 	}

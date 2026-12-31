@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"daemon/internal/chunks"
 )
@@ -480,4 +482,102 @@ func TestNowhereToSend(t *testing.T) {
 	defer stop()
 	e.run(ctx)
 	expectChanges(t, e.index, "added file")
+}
+
+// The server moves or deletes a file, but its answer gets lost. Whatever happens to the file
+// then, both have the same in the end.
+func TestLostAnswer(t *testing.T) {
+	for what, test := range map[string]struct {
+		first, then func(t *testing.T, root string)
+	}{
+		"moved, and back": {
+			func(t *testing.T, root string) { rename(t, root, "file", "b") },
+			func(t *testing.T, root string) { rename(t, root, "b", "file") },
+		},
+		"moved, and on": {
+			func(t *testing.T, root string) { rename(t, root, "file", "b") },
+			func(t *testing.T, root string) { rename(t, root, "b", "c") },
+		},
+		"moved, and deleted": {
+			func(t *testing.T, root string) { rename(t, root, "file", "b") },
+			func(t *testing.T, root string) { remove(t, root, "b") },
+		},
+		"moved, where there's no room, and back": {
+			func(t *testing.T, root string) { rename(t, root, "file", "b") },
+			func(t *testing.T, root string) { rename(t, root, "b", "taken") },
+		},
+		"deleted, and back": {
+			func(t *testing.T, root string) { rename(t, root, "file", "../file") },
+			func(t *testing.T, root string) { rename(t, root, "../file", "file") },
+		},
+		"deleted, and back elsewhere": {
+			func(t *testing.T, root string) { rename(t, root, "file", "../file") },
+			func(t *testing.T, root string) { rename(t, root, "../file", "file") }, // and from there to c
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			db, server := newDatabase(t), newMemoryServer(t)
+			folder := newFolder(t, db)
+			s := newSender(t, db, folder, server)
+			writeBytes(t, folder, "file", []byte("contents"))
+			s.pass(t)
+			expectSame(t, server, folder)
+			if strings.Contains(what, "no room") {
+				server.files["other"] = &memoryFile{path: "taken", history: []memoryVersion{{id: "v", content: []byte("other")}}}
+			}
+
+			test.first(t, folder.Path)
+			lost := errors.New("the answer is lost")
+			server.after = func(call string) error {
+				if call == "changes" {
+					return lost
+				}
+				return nil
+			}
+			lookOnly(t, db, folder)
+			if err := s.everything(t.Context()); !errors.Is(err, lost) {
+				t.Fatalf("got %v", err)
+			}
+			server.after = func(string) error { return nil }
+
+			s = newSender(t, db, folder, server) // it was restarted
+			test.then(t, folder.Path)
+			if strings.HasSuffix(what, "elsewhere") {
+				lookOnly(t, db, folder)
+				rename(t, folder.Path, "file", "c")
+			}
+			s.pass(t)
+			if strings.Contains(what, "no room") {
+				rename(t, folder.Path, "taken", "file")
+				s.pass(t)
+				delete(server.files, "other")
+			}
+			expectSame(t, server, folder)
+			if left := changes(t, s.index); len(left) > 0 {
+				t.Errorf("there's still %v", left)
+			}
+		})
+	}
+}
+
+// newSender returns the sender for small files. It only does something when a test says so.
+func newSender(t *testing.T, db *sql.DB, folder Folder, server Server) *sender {
+	folder.Library = testLibrary
+	times := fast
+	times.quiet = 0
+	lanes := newUploads(server, nil, Limits{AtOnce: 4}).lanes
+	return &sender{uploader: newUploader(newEngine(db, folder, times, func(State) {}), server, uuid.MustParse(testLibrary), testKeys(t), lanes[0]),
+		wake: make(chan struct{}, 1)}
+}
+
+// pass looks at everything, and uploads what changed.
+func (s *sender) pass(t *testing.T) {
+	t.Helper()
+	if _, err := s.look(t.Context(), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.everything(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
