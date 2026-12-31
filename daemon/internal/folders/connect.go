@@ -104,44 +104,6 @@ func (f *Folders) Connect(library, name, path string) (string, error) {
 	return path, nil
 }
 
-// overlap returns whether a and b are the same folder, or one is inside the other.
-// Two libraries would mix their files there. Links can hide it, and so can capitals on
-// a Mac, so it compares the folders themselves and not only their names.
-func overlap(a, b string) bool {
-	a, b = withoutLinks(a), withoutLinks(b)
-	return a == b || inside(a, b) || inside(b, a) || leadsTo(a, b) || leadsTo(b, a)
-}
-
-// leadsTo returns whether path, or a folder that it's in, is the same as outer.
-func leadsTo(outer, path string) bool {
-	want, err := os.Stat(outer)
-	if err != nil {
-		return false
-	}
-	for {
-		if info, err := os.Stat(path); err == nil && os.SameFile(want, info) {
-			return true
-		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return false
-		}
-		path = parent
-	}
-}
-
-// withoutLinks returns path without links. What isn't there stays as it is.
-func withoutLinks(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
-	}
-	parent := filepath.Dir(path)
-	if parent == path {
-		return path
-	}
-	return filepath.Join(withoutLinks(parent), filepath.Base(path))
-}
-
 // folderName turns a library's name into one that a folder can have. The name comes
 // from the server, so it mustn't lead anywhere else.
 func folderName(name string) (string, bool) {

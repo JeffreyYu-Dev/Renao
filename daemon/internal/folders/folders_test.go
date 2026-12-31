@@ -411,3 +411,70 @@ func TestName(t *testing.T) {
 		}
 	}
 }
+
+// Links and, on a Mac, capitals can give one folder two names. It must not get two
+// libraries, or its files would be in both.
+func TestSetSameFolderUnderAnotherName(t *testing.T) {
+	top := t.TempDir()
+	documents, links := filepath.Join(top, "Documents"), filepath.Join(top, "links")
+	work := filepath.Join(documents, "Work")
+	for _, path := range []string{work, links} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toDocuments, toWork := filepath.Join(links, "documents"), filepath.Join(links, "work")
+	if err := os.Symlink(documents, toDocuments); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(work, toWork); err != nil {
+		t.Fatal(err)
+	}
+	viaLink := filepath.Join(toDocuments, "Work")
+
+	cases := []struct{ first, then, want []string }{
+		// The same folder twice: the first name stays, or the one it has already.
+		{nil, []string{documents, toDocuments}, []string{documents}},
+		{nil, []string{toDocuments, documents}, []string{toDocuments}},
+		{[]string{documents}, []string{toDocuments, documents}, []string{documents}},
+		{[]string{documents}, []string{toDocuments}, []string{toDocuments}},
+		// One inside another is named by where it is in there, so it syncs as part of it.
+		{nil, []string{documents, toWork}, []string{documents, work}},
+		{nil, []string{toWork, documents}, []string{work, documents}},
+		{nil, []string{documents, viaLink, work}, []string{documents, work}},
+		{nil, []string{toDocuments, work}, []string{toDocuments, viaLink}},
+		{[]string{toWork}, []string{toWork, documents}, []string{work, documents}},
+		// Alone, a link is as good a name as any.
+		{nil, []string{toWork, links}, []string{toWork, links}},
+	}
+	if _, err := os.Stat(filepath.Join(top, "documents")); err == nil {
+		lower := filepath.Join(top, "documents")
+		cases = append(cases, []struct{ first, then, want []string }{
+			{nil, []string{documents, lower}, []string{documents}},
+			{nil, []string{documents, filepath.Join(lower, "Work")}, []string{documents, work}},
+			{nil, []string{filepath.Join(lower, "Work"), documents}, []string{work, documents}},
+		}...)
+	}
+	for _, c := range cases {
+		f := open(t, newDatabase(t))
+		if c.first != nil {
+			set(t, f, c.first...)
+		}
+		before := current(f)
+		set(t, f, c.then...)
+		got := current(f)
+		if !slices.Equal(got.Paths(), c.want) {
+			t.Errorf("%v, then %v: got %v, want %v", c.first, c.then, got.Paths(), c.want)
+		}
+		for _, folder := range got.Folders {
+			if was := before.at(folder.Path); was.ID != 0 && was != folder {
+				t.Errorf("%v, then %v: %+v became %+v", c.first, c.then, was, folder)
+			}
+		}
+		// Again changes nothing.
+		set(t, f, c.then...)
+		if again := current(f); !slices.Equal(again.Folders, got.Folders) {
+			t.Errorf("%v again: got %+v, want %+v", c.then, again.Folders, got.Folders)
+		}
+	}
+}

@@ -254,7 +254,7 @@ func check(path string) error {
 
 // Set replaces the list. It returns a *CantOpenError, and changes nothing, if a
 // new folder can't be opened. Those already in the list may be away for now, such
-// as on a drive that isn't connected.
+// as on a drive that isn't connected. One with two names is only in it once, see settle.
 func (f *Folders) Set(paths []string) error {
 	f.setting.Lock()
 	defer f.setting.Unlock()
@@ -263,11 +263,11 @@ func (f *Folders) Set(paths []string) error {
 		return ErrNobody
 	}
 	next := Status{User: current.User, Chosen: true}
-	for _, path := range paths {
-		path = filepath.Clean(path)
-		if slices.Contains(next.Paths(), path) {
-			continue
-		}
+	paths = slices.Clone(paths)
+	for i, path := range paths {
+		paths[i] = filepath.Clean(path)
+	}
+	for _, path := range settle(paths, func(path string) bool { return current.at(path).ID != 0 }) {
 		folder := current.at(path)
 		if folder.ID == 0 {
 			if err := f.Check(path); err != nil {

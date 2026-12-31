@@ -50,6 +50,9 @@ of files starts anew. It refuses a folder inside or around another chosen one, a
 library has. If `~/Renao/<name>` has something in it already, the folder must be given: the files
 could be another library's, or somebody else's.
 
+The same folder chosen twice, through a link or with other capitals on a Mac, is one library. One inside
+another gets the name it has in there.
+
 A folder inside another chosen folder isn't a library. It syncs as part of the outer one,
 as it does now.
 
