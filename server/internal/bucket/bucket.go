@@ -35,7 +35,7 @@ type Settings struct {
 	Key, Secret  string
 }
 
-// Link lets anybody who has it put one certain object in the bucket. Never log it.
+// Link lets anybody who has it put one certain object in the bucket, or get one. Never log it.
 type Link struct {
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"` // they have to be sent too
@@ -87,14 +87,28 @@ func (b *Bucket) Link(ctx context.Context, object uuid.UUID, size int64, sha256 
 	if err != nil {
 		return Link{}, fmt.Errorf("sign a link: %w", err)
 	}
-	link := Link{URL: signed.URL, Headers: map[string]string{}}
-	for name, values := range signed.SignedHeader {
-		// The sender sets these itself.
+	return linkOf(signed.URL, signed.SignedHeader), nil
+}
+
+// Download returns a link to get an object.
+func (b *Bucket) Download(ctx context.Context, object uuid.UUID) (Link, error) {
+	signed, err := b.signer.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: &b.name, Key: aws.String(object.String())},
+		s3.WithPresignExpires(b.lasts))
+	if err != nil {
+		return Link{}, fmt.Errorf("sign a link: %w", err)
+	}
+	return linkOf(signed.URL, signed.SignedHeader), nil
+}
+
+func linkOf(url string, headers http.Header) Link {
+	link := Link{URL: url, Headers: map[string]string{}}
+	for name, values := range headers {
+		// Whoever uses the link sets these itself.
 		if name = http.CanonicalHeaderKey(name); name != "Host" && name != "Content-Length" {
 			link.Headers[name] = strings.Join(values, ",")
 		}
 	}
-	return link, nil
+	return link
 }
 
 // Size returns how large an object is, or ErrMissing.

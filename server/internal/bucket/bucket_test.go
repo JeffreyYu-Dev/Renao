@@ -198,6 +198,68 @@ func TestOtherAddress(t *testing.T) {
 	expectSize(t, b, object, 10)
 }
 
+// get follows a link with this method, and returns what's there.
+func get(t *testing.T, method, url string) (status int, body []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, body
+}
+
+func TestDownload(t *testing.T) {
+	b := newBucket(t)
+	object, other := newObject(t, b), newObject(t, b)
+	for _, one := range []uuid.UUID{object, other} {
+		if status := put(t, link(t, b, one, good), bytes.NewReader(good)); status != http.StatusOK {
+			t.Fatalf("got %d", status)
+		}
+	}
+	download := func(object uuid.UUID) string {
+		t.Helper()
+		l, err := b.Download(t.Context(), object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(l.Headers) > 0 {
+			t.Errorf("headers have to be sent: %v", l.Headers)
+		}
+		return l.URL
+	}
+	url := download(object)
+	if status, body := get(t, "GET", url); status != http.StatusOK || !bytes.Equal(body, good) {
+		t.Errorf("got %d, %q", status, body)
+	}
+	if status, _ := get(t, "GET", strings.Replace(url, object.String(), other.String(), 1)); status != http.StatusForbidden {
+		t.Errorf("another object: got %d", status)
+	}
+	for _, method := range []string{"PUT", "DELETE"} {
+		if status, _ := get(t, method, url); status != http.StatusForbidden {
+			t.Errorf("%s: got %d", method, status)
+		}
+	}
+	expectSize(t, b, object, 10)
+	if status, _ := get(t, "GET", download(uuid.New())); status != http.StatusNotFound {
+		t.Errorf("one that's gone: got %d", status)
+	}
+	b.lasts = time.Second
+	url = download(object)
+	time.Sleep(2500 * time.Millisecond)
+	if status, _ := get(t, "GET", url); status != http.StatusForbidden {
+		t.Errorf("too late: got %d", status)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	b := newBucket(t)
 	if err := b.Check(t.Context()); err != nil {

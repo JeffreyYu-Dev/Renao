@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 	"uuid"
 
@@ -19,12 +20,14 @@ const (
 
 // fileRoutes are the routes that may have a large body and take long.
 var fileRoutes = map[string]bool{
-	"/libraries/:id/uploads": true,
-	"/libraries/:id/changes": true,
-	"/uploads/:id":           true,
-	"/uploads/:id/links":     true,
-	"/uploads/:id/stored":    true,
-	"/uploads/:id/finish":    true,
+	"/libraries/:id/uploads":  true,
+	"/libraries/:id/changes":  true,
+	"/libraries/:id/versions": true,
+	"/libraries/:id/links":    true,
+	"/uploads/:id":            true,
+	"/uploads/:id/links":      true,
+	"/uploads/:id/stored":     true,
+	"/uploads/:id/finish":     true,
 }
 
 // takeTime gives a request more time than others have. Only for people who are signed in.
@@ -97,6 +100,44 @@ func (a *api) applyChanges(c *gin.Context) {
 	}
 	results, err := a.Files.Apply(c.Request.Context(), author(c), library, body.Changes)
 	send(c, gin.H{"results": results}, err)
+}
+
+func (a *api) listChanges(c *gin.Context) {
+	library, ok := idAndBody(c, nil)
+	if !ok {
+		return
+	}
+	after, err := strconv.ParseInt(c.Query("after"), 10, 64)
+	if err != nil {
+		failWith(c, files.ErrInvalid)
+		return
+	}
+	list, err := a.Files.Changes(c.Request.Context(), identity(c).User.ID, library, after)
+	send(c, gin.H{"files": list}, err)
+}
+
+func (a *api) versionChunks(c *gin.Context) {
+	var body struct {
+		Versions []uuid.UUID `json:"versions"`
+	}
+	library, ok := idAndBody(c, &body)
+	if !ok {
+		return
+	}
+	lists, err := a.Files.Versions(c.Request.Context(), identity(c).User.ID, library, body.Versions)
+	send(c, gin.H{"versions": lists}, err)
+}
+
+func (a *api) downloadLinks(c *gin.Context) {
+	var body struct {
+		Chunks [][]byte `json:"chunks"`
+	}
+	library, ok := idAndBody(c, &body)
+	if !ok {
+		return
+	}
+	links, err := a.Files.Downloads(c.Request.Context(), identity(c).User.ID, library, body.Chunks)
+	send(c, gin.H{"links": links}, err)
 }
 
 func author(c *gin.Context) files.Author {

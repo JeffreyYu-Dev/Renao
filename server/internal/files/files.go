@@ -43,6 +43,7 @@ var (
 // Bucket is where the chunks are. bucket.Bucket is one.
 type Bucket interface {
 	Link(ctx context.Context, object uuid.UUID, size int64, sha256 [32]byte) (bucket.Link, error)
+	Download(ctx context.Context, object uuid.UUID) (bucket.Link, error)
 	Size(ctx context.Context, object uuid.UUID) (int64, error)
 }
 

@@ -26,6 +26,10 @@ func (b *fakeBucket) Link(_ context.Context, object uuid.UUID, size int64, _ [32
 	return bucket.Link{URL: fmt.Sprintf("https://bucket/%s?size=%d", object, size)}, nil
 }
 
+func (b *fakeBucket) Download(_ context.Context, object uuid.UUID) (bucket.Link, error) {
+	return bucket.Link{URL: "https://bucket/" + object.String()}, nil
+}
+
 func (b *fakeBucket) Size(_ context.Context, object uuid.UUID) (int64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

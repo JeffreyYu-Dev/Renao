@@ -27,6 +27,7 @@ type Outcome struct {
 	FileID    uuid.UUID `json:"file_id"`
 	VersionID uuid.UUID `json:"version_id"` // the newest
 	Number    int       `json:"number"`     // of that version
+	Change    int64     `json:"change"`     // the library's number when the file last changed. 0 in old answers
 }
 
 // Author is who changes something, and where.
@@ -46,6 +47,7 @@ type Finished struct {
 type fileRow struct {
 	id, version uuid.UUID
 	number      int
+	change      int64
 	path        string
 	key         []byte
 	contentID   []byte
@@ -54,15 +56,15 @@ type fileRow struct {
 }
 
 const selectFile = `
-	SELECT files.id, version_id, number, coalesce(path, ''), path_key, content_id, executable, deleted_at IS NOT NULL
+	SELECT files.id, version_id, number, last_change, coalesce(path, ''), path_key, content_id, executable, deleted_at IS NOT NULL
 	FROM files JOIN versions ON versions.id = version_id `
 
 func (f *fileRow) fields() []any {
-	return []any{&f.id, &f.version, &f.number, &f.path, &f.key, &f.contentID, &f.executable, &f.deleted}
+	return []any{&f.id, &f.version, &f.number, &f.change, &f.path, &f.key, &f.contentID, &f.executable, &f.deleted}
 }
 
 func (f *fileRow) outcome() Outcome {
-	return Outcome{Result: Committed, FileID: f.id, VersionID: f.version, Number: f.number}
+	return Outcome{Result: Committed, FileID: f.id, VersionID: f.version, Number: f.number, Change: f.change}
 }
 
 // Finish makes a new version of each file in an upload, all at once. A second call gets
@@ -160,10 +162,11 @@ func commit(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID
 		return Outcome{}, err
 	}
 	if same {
+		old.change = change
 		_, err := tx.Exec(ctx, `UPDATE files SET deleted_at = NULL, last_change = $2 WHERE id = $1`, old.id, change)
 		return old.outcome(), err
 	}
-	next := fileRow{id: old.id, version: uuid.New(), number: old.number + 1}
+	next := fileRow{id: old.id, version: uuid.New(), number: old.number + 1, change: change}
 	var parent *uuid.UUID
 	if isNew {
 		next.id = uuid.New()

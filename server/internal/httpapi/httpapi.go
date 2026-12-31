@@ -79,13 +79,16 @@ func New(opts Options) (http.Handler, error) {
 	protected.GET("/libraries/:id/key", a.libraryKey)
 
 	// These may be large and slow. A new one has to be in fileRoutes too.
-	uploads := protected.Group("", takeTime)
-	uploads.POST("/libraries/:id/uploads", a.startUpload)
-	uploads.POST("/libraries/:id/changes", a.applyChanges)
-	uploads.GET("/uploads/:id", a.missingChunks)
-	uploads.POST("/uploads/:id/links", a.uploadLinks)
-	uploads.POST("/uploads/:id/stored", a.storedChunks)
-	uploads.POST("/uploads/:id/finish", a.finishUpload)
+	slow := protected.Group("", takeTime)
+	slow.POST("/libraries/:id/uploads", a.startUpload)
+	slow.POST("/libraries/:id/changes", a.applyChanges)
+	slow.GET("/uploads/:id", a.missingChunks)
+	slow.POST("/uploads/:id/links", a.uploadLinks)
+	slow.POST("/uploads/:id/stored", a.storedChunks)
+	slow.POST("/uploads/:id/finish", a.finishUpload)
+	slow.GET("/libraries/:id/changes", a.listChanges)
+	slow.POST("/libraries/:id/versions", a.versionChunks)
+	slow.POST("/libraries/:id/links", a.downloadLinks)
 
 	// Cookies are sent by the browser on its own, so other sites mustn't be able
 	// to make it send requests that change something.

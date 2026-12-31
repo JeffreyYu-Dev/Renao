@@ -53,8 +53,7 @@ func (s *Service) Apply(ctx context.Context, by Author, library uuid.UUID, chang
 			return err
 		}
 		outcomes = make([]Outcome, len(changes))
-		var deletes []uuid.UUID
-		var moves []move
+		var deletes, moves []move
 		for i, change := range changes {
 			file := files[change.FileID]
 			switch {
@@ -64,16 +63,19 @@ func (s *Service) Apply(ctx context.Context, by Author, library uuid.UUID, chang
 				outcomes[i].Result = Outdated
 				continue
 			case change.Deleted && !file.deleted:
-				deletes = append(deletes, file.id)
+				deletes = append(deletes, move{file: file.id, nth: i})
 			case !change.Deleted && file.path != change.Path:
 				moves = append(moves, move{file: file.id, nth: i, path: change.Path, key: pathKey(change.Path)})
 			}
 			outcomes[i] = file.outcome()
 		}
-		if err := deleteAll(ctx, tx, library, deletes); err != nil {
+		last, err := deleteAll(ctx, tx, library, deletes)
+		if err != nil {
 			return err
 		}
-		refused, err := moveAll(ctx, tx, library, moves)
+		number(outcomes, deletes, last)
+		moved, refused, last, err := moveAll(ctx, tx, library, moves)
+		number(outcomes, moved, last)
 		for _, one := range refused {
 			outcomes[one.nth] = Outcome{Result: NameTaken}
 		}
@@ -83,6 +85,13 @@ func (s *Service) Apply(ctx context.Context, by Author, library uuid.UUID, chang
 		return nil, wrap("move and delete files", err)
 	}
 	return outcomes, nil
+}
+
+// number puts the change numbers of files in their answers. The last one has last.
+func number(outcomes []Outcome, changed []move, last int64) {
+	for i, one := range changed {
+		outcomes[one.nth].Change = last - int64(len(changed)-1-i)
+	}
 }
 
 func filesByID(ctx context.Context, tx pgx.Tx, library uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*fileRow, error) {
@@ -102,21 +111,25 @@ func filesByID(ctx context.Context, tx pgx.Tx, library uuid.UUID, ids []uuid.UUI
 	return files, rows.Err()
 }
 
-func deleteAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, files []uuid.UUID) error {
-	if len(files) == 0 {
-		return nil
+// deleteAll deletes files in order, and returns the last one's change number.
+func deleteAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, deletes []move) (last int64, err error) {
+	if len(deletes) == 0 {
+		return 0, nil
 	}
-	last, err := count(ctx, tx, library, len(files))
-	if err != nil {
-		return err
+	files := make([]uuid.UUID, len(deletes))
+	for i, one := range deletes {
+		files[i] = one.file
+	}
+	if last, err = count(ctx, tx, library, len(files)); err != nil {
+		return 0, err
 	}
 	_, err = tx.Exec(ctx, `
 		UPDATE files SET deleted_at = now(), last_change = $1 + nth
 		FROM unnest($2::uuid[]) WITH ORDINALITY AS gone (id, nth) WHERE files.id = gone.id`, last-int64(len(files)), files)
-	return err
+	return last, err
 }
 
-// move is a file that gets another path.
+// move is a file that gets another path, or none if it's deleted.
 type move struct {
 	file uuid.UUID
 	nth  int // among the changes
@@ -124,10 +137,11 @@ type move struct {
 	key  []byte
 }
 
-// moveAll moves files, also if they take each other's names, and returns those that can't.
-func moveAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, moves []move) (refused []move, err error) {
+// moveAll moves files, also if they take each other's names, and returns those that moved,
+// in order, those that can't, and the last one's change number.
+func moveAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, moves []move) (moved, refused []move, last int64, err error) {
 	if len(moves) == 0 {
-		return nil, nil
+		return nil, nil, 0, nil
 	}
 	keys := make([][]byte, len(moves))
 	for i, one := range moves {
@@ -136,7 +150,7 @@ func moveAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, moves []move) (r
 	rows, err := tx.Query(ctx, `SELECT path_key, id FROM files WHERE library_id = $1 AND path_key = ANY ($2) AND deleted_at IS NULL`,
 		library, keys)
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 	holders := map[string]uuid.UUID{}
 	var key []byte
@@ -145,16 +159,15 @@ func moveAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, moves []move) (r
 		holders[string(key)] = holder
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 
 	moves, refused = possible(moves, holders)
 	if len(moves) == 0 {
-		return refused, nil
+		return nil, refused, 0, nil
 	}
-	last, err := count(ctx, tx, library, len(moves))
-	if err != nil {
-		return nil, err
+	if last, err = count(ctx, tx, library, len(moves)); err != nil {
+		return nil, nil, 0, err
 	}
 	var (
 		files []uuid.UUID
@@ -166,13 +179,13 @@ func moveAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, moves []move) (r
 	}
 	// First they all let go of their names, because one may take another's.
 	if _, err := tx.Exec(ctx, `UPDATE files SET path_key = NULL WHERE id = ANY ($1)`, files); err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 	_, err = tx.Exec(ctx, `
 		UPDATE files SET path = moved.path, path_key = moved.key, last_change = $1 + nth
 		FROM unnest($2::uuid[], $3::text[], $4::bytea[]) WITH ORDINALITY AS moved (id, path, key, nth)
 		WHERE files.id = moved.id`, last-int64(len(moves)), files, paths, keys)
-	return refused, err
+	return moves, refused, last, err
 }
 
 // possible splits moves into those that work and those that don't. holders are the files

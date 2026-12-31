@@ -57,11 +57,21 @@ type fakeBucket struct {
 	sizes map[string]int64
 }
 
-func (b *fakeBucket) ServeHTTP(_ http.ResponseWriter, r *http.Request) {
+func (b *fakeBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n, _ := io.Copy(io.Discard, r.Body)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.sizes[r.URL.Path] = n
+	if r.Method == http.MethodPut {
+		b.sizes[r.URL.Path] = n
+	} else if n, ok := b.sizes[r.URL.Path]; ok {
+		w.Write(make([]byte, n))
+	} else {
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (b *fakeBucket) Download(_ context.Context, object uuid.UUID) (bucket.Link, error) {
+	return bucket.Link{URL: b.url + "/" + object.String()}, nil
 }
 
 func (b *fakeBucket) Link(_ context.Context, object uuid.UUID, _ int64, _ [32]byte) (bucket.Link, error) {
@@ -185,8 +195,9 @@ func TestUploadRoutes(t *testing.T) {
 		Results []files.Outcome `json:"results"`
 	}
 	file := finished.Files[0]
+	ts.expectDownload(t, ada, library, u, file, len(sealed))
 	ts.call(t, post(ada, "/libraries/"+library+"/changes", map[string]any{"changes": []files.Change{{FileID: file.FileID, BasedOn: file.VersionID, Deleted: true}}}), &results)
-	if len(results.Results) != 1 || results.Results[0] != file {
+	if file.Change = 2; len(results.Results) != 1 || results.Results[0] != file {
 		t.Errorf("got %+v", results)
 	}
 
@@ -197,8 +208,48 @@ func TestUploadRoutes(t *testing.T) {
 		post(ada, path+"/stored", map[string]any{"chunks": []int{7}}),
 		post(ada, path+"/stored", "text"),
 		post(ada, "/libraries/"+library+"/changes", map[string]any{}),
+		{method: "GET", path: "/libraries/" + library + "/changes", bearer: ada.token},
+		{method: "GET", path: "/libraries/" + library + "/changes?after=x", bearer: ada.token},
+		{method: "GET", path: "/libraries/" + library + "/changes?after=-1", bearer: ada.token},
+		post(ada, "/libraries/"+library+"/versions", map[string]any{"versions": []string{}}),
+		post(ada, "/libraries/"+library+"/versions", map[string]any{"versions": []string{"x"}}),
+		post(ada, "/libraries/"+library+"/links", map[string]any{"chunks": [][]byte{}}),
 	} {
 		ts.want(t, http.DefaultClient, bad, http.StatusBadRequest)
+	}
+}
+
+// expectDownload gets the only file of a library back, as another computer does.
+func (ts *testServer) expectDownload(t *testing.T, p person, library string, u files.Upload, file files.Outcome, size int) {
+	t.Helper()
+	var changes struct {
+		Files []files.File `json:"files"`
+	}
+	ts.call(t, request{method: "GET", path: "/libraries/" + library + "/changes?after=0", bearer: p.token}, &changes)
+	if len(changes.Files) != 1 || changes.Files[0].Path != u.Files[0].Path || changes.Files[0].VersionID != file.VersionID {
+		t.Fatalf("got %+v", changes)
+	}
+	var versions struct {
+		Versions [][]files.Chunk `json:"versions"`
+	}
+	ts.call(t, post(p, "/libraries/"+library+"/versions", map[string]any{"versions": []uuid.UUID{file.VersionID}}), &versions)
+	if len(versions.Versions) != 1 || len(versions.Versions[0]) != 2 {
+		t.Fatalf("got %+v", versions)
+	}
+	var links struct {
+		Links []bucket.Link `json:"links"`
+	}
+	ts.call(t, post(p, "/libraries/"+library+"/links", map[string]any{"chunks": [][]byte{versions.Versions[0][0].Name}}), &links)
+	if len(links.Links) != 1 {
+		t.Fatalf("got %d links", len(links.Links))
+	}
+	resp, err := http.Get(links.Links[0].URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(resp.Body); err != nil || resp.StatusCode != http.StatusOK || len(body) != size {
+		t.Errorf("got %d, %d bytes, %v", resp.StatusCode, len(body), err)
 	}
 }
 
@@ -211,6 +262,9 @@ func everyFileRoute(p person, library, upload string) []request {
 		post(p, "/uploads/"+upload+"/stored", map[string]any{"chunks": []int{0}}),
 		post(p, "/uploads/"+upload+"/finish", nil),
 		post(p, "/libraries/"+library+"/changes", map[string]any{"changes": []files.Change{{FileID: uuid.New(), BasedOn: uuid.New(), Deleted: true}}}),
+		{method: "GET", path: "/libraries/" + library + "/changes?after=0", bearer: p.token},
+		post(p, "/libraries/"+library+"/versions", map[string]any{"versions": []uuid.UUID{uuid.New()}}),
+		post(p, "/libraries/"+library+"/links", map[string]any{"chunks": [][]byte{name[:]}}),
 	}
 }
 
