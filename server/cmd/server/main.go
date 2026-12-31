@@ -80,8 +80,14 @@ func run(ctx context.Context) error {
 	}
 
 	service := auth.NewService(db, signer)
-	go cleanUp(ctx, service)
-	fileService := files.NewService(db, chunks)
+	var remover files.Remover
+	if cfg.Cleanup != nil {
+		remover = bucket.NewRemover(*cfg.Cleanup)
+	} else {
+		slog.Warn("nothing is deleted from the bucket, because BUCKET_CLEANUP_KEY isn't set")
+	}
+	go cleanUp(ctx, service, files.NewCleaner(db, remover))
+	fileService := files.NewService(db, chunks, cfg.StorageLimit)
 	// It ends before the server stops, or that would wait for everyone who watches.
 	go fileService.Listen(ctx)
 
@@ -124,13 +130,16 @@ func serve(ctx context.Context, srv *http.Server) error {
 	return srv.Shutdown(ctx)
 }
 
-// cleanUp deletes expired sessions now and then until ctx ends.
-func cleanUp(ctx context.Context, service *auth.Service) {
+// cleanUp deletes expired sessions, and files that nobody can get back anymore, now and then until ctx ends.
+func cleanUp(ctx context.Context, service *auth.Service, cleaner *files.Cleaner) {
 	ticker := time.NewTicker(cleanupInterval)
 	defer ticker.Stop()
 	for {
 		if err := service.DeleteExpired(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("clean up sessions", "err", err)
+		}
+		if err := cleaner.Run(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("clean up files", "err", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -5,6 +5,7 @@ package files
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -40,6 +41,15 @@ var (
 	ErrInvalid = errors.New("invalid request")
 )
 
+// StorageFullError means that an upload would pass its owner's limit.
+type StorageFullError struct {
+	Missing int64 // by how many bytes
+}
+
+func (e *StorageFullError) Error() string {
+	return fmt.Sprintf("the storage is full by %d bytes", e.Missing)
+}
+
 // Bucket is where the chunks are. bucket.Bucket is one.
 type Bucket interface {
 	Link(ctx context.Context, object uuid.UUID, size int64, sha256 [32]byte) (bucket.Link, error)
@@ -51,13 +61,15 @@ type Bucket interface {
 type Service struct {
 	db     *pgxpool.Pool
 	bucket Bucket
+	limit  int64
 	news   *news
 }
 
-// NewService returns a Service that stores files in db, and their chunks in bucket.
+// NewService returns a Service that stores files in db, and their chunks in bucket. All libraries of a person
+// together may have up to limit bytes there.
 // Run Listen, or those who watch only hear how things are at first.
-func NewService(db *pgxpool.Pool, bucket Bucket) *Service {
-	return &Service{db: db, bucket: bucket, news: newNews()}
+func NewService(db *pgxpool.Pool, bucket Bucket, limit int64) *Service {
+	return &Service{db: db, bucket: bucket, limit: limit, news: newNews()}
 }
 
 // validPath says whether a file can have this path in a library. It could end up on any

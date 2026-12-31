@@ -3,9 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"uuid"
+
+	"github.com/gin-gonic/gin"
 
 	"server/internal/files"
 )
@@ -104,4 +108,13 @@ func TestHistoryRoutes(t *testing.T) {
 		ts.want(t, http.DefaultClient, r, http.StatusBadRequest)
 	}
 	ts.want(t, http.DefaultClient, get(ada, "/files/"+uuid.New().String()+"/versions"), http.StatusNotFound)
+}
+
+func TestStorageFull(t *testing.T) {
+	answer := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(answer)
+	failWith(c, fmt.Errorf("start an upload: %w", &files.StorageFullError{Missing: 42}))
+	if got := answer.Body.String(); answer.Code != http.StatusInsufficientStorage || got != `{"error":"the storage is full","missing_bytes":42}` {
+		t.Errorf("got %d, %s", answer.Code, got)
+	}
 }

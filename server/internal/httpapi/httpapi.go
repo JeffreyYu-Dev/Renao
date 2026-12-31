@@ -138,6 +138,10 @@ func fail(c *gin.Context, status int, message string) {
 // failWith picks the response for err. Unexpected errors are logged, and their
 // details kept from the caller.
 func failWith(c *gin.Context, err error) {
+	if full, ok := errors.AsType[*files.StorageFullError](err); ok {
+		c.AbortWithStatusJSON(http.StatusInsufficientStorage, gin.H{"error": "the storage is full", "missing_bytes": full.Missing})
+		return
+	}
 	switch {
 	case errors.Is(err, auth.ErrInvalidToken):
 		fail(c, http.StatusUnauthorized, "invalid or expired token")

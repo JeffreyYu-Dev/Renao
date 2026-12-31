@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 
 	"server/internal/auth"
 	"server/internal/bucket"
@@ -25,6 +26,10 @@ type Config struct {
 	MobileRedirectURI string
 	Providers         map[string]auth.Provider
 	Bucket            bucket.Settings
+	// Cleanup is the same bucket with a key that may delete, or nil if there's none.
+	Cleanup *bucket.Settings
+	// StorageLimit is how many bytes each person may have in the bucket.
+	StorageLimit int64
 }
 
 // Load reads the settings, and reports everything that's wrong with them.
@@ -37,7 +42,7 @@ func Load() (Config, error) {
 		}
 		return value
 	}
-	key := func(name string) []byte {
+	hexKey := func(name string) []byte {
 		value := required(name)
 		key, err := hex.DecodeString(value)
 		if value != "" && (err != nil || len(key) != keys.Size) {
@@ -58,7 +63,7 @@ func Load() (Config, error) {
 		Addr:              cmp.Or(os.Getenv("ADDR"), "localhost:8080"),
 		DatabaseURL:       required("DATABASE_URL"),
 		JWTSecret:         []byte(required("JWT_SECRET")),
-		MasterKey:         key("MASTER_KEY"),
+		MasterKey:         hexKey("MASTER_KEY"),
 		PublicURL:         origin("PUBLIC_URL", "http://localhost:8080"),
 		MobileRedirectURI: os.Getenv("MOBILE_REDIRECT_URI"),
 		Providers:         map[string]auth.Provider{},
@@ -76,6 +81,21 @@ func Load() (Config, error) {
 	if os.Getenv("BUCKET_PUBLIC_URL") != "" {
 		c.Bucket.PublicURL = origin("BUCKET_PUBLIC_URL", "")
 	}
+
+	key, secret := os.Getenv("BUCKET_CLEANUP_KEY"), os.Getenv("BUCKET_CLEANUP_SECRET")
+	switch {
+	case key != "" && secret != "":
+		cleanup := c.Bucket
+		cleanup.Key, cleanup.Secret = key, secret
+		c.Cleanup = &cleanup
+	case key != "" || secret != "":
+		errs = append(errs, errors.New("BUCKET_CLEANUP_KEY and BUCKET_CLEANUP_SECRET must be set together"))
+	}
+	limit, err := strconv.ParseInt(cmp.Or(os.Getenv("STORAGE_LIMIT_GB"), "500"), 10, 64)
+	if err != nil || limit < 1 || limit > 1_000_000 {
+		errs = append(errs, errors.New("STORAGE_LIMIT_GB must be a whole number from 1 to 1000000"))
+	}
+	c.StorageLimit = limit * 1_000_000_000
 
 	for _, p := range []struct {
 		name, env string

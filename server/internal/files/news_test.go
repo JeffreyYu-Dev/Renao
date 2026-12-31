@@ -99,7 +99,7 @@ func TestWatch(t *testing.T) {
 
 func TestWatchTwoServers(t *testing.T) {
 	w := newWorld(t)
-	other := NewService(w.db, w.bucket)
+	other := NewService(w.db, w.bucket, 1<<40)
 	listen(t, other)
 	news, err := other.Watch(t.Context(), w.ada, []uuid.UUID{w.library})
 	if err != nil {

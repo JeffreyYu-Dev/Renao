@@ -40,6 +40,13 @@ func (b *fakeBucket) Size(_ context.Context, object uuid.UUID) (int64, error) {
 	return size, nil
 }
 
+func (b *fakeBucket) Delete(_ context.Context, object uuid.UUID) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.objects, object)
+	return nil
+}
+
 func (b *fakeBucket) put(object uuid.UUID, size int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -58,7 +65,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	w := &world{db: databasetest.New(t), bucket: &fakeBucket{objects: map[uuid.UUID]int64{}}}
-	w.Service = NewService(w.db, w.bucket)
+	w.Service = NewService(w.db, w.bucket, 1<<40)
 	person := func(name string) (id uuid.UUID) {
 		w.scan(t, []any{&id}, `INSERT INTO users (name, email) VALUES ($1, $1) RETURNING id`, name)
 		return id

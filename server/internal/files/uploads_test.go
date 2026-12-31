@@ -2,6 +2,7 @@ package files
 
 import (
 	"encoding/binary"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -231,4 +232,49 @@ func TestLargestFile(t *testing.T) {
 	if took := time.Since(began); took > 30*time.Second {
 		t.Errorf("it took %v", took)
 	}
+}
+
+func TestStorageLimit(t *testing.T) {
+	w := newWorld(t)
+	w.limit = 3 * 1042
+	full := func(what string, library uuid.UUID, u Upload, missing int64) {
+		t.Helper()
+		_, err := w.Start(t.Context(), w.ada, library, u)
+		if e, ok := errors.AsType[*StorageFullError](err); !ok || e.Missing != missing {
+			t.Errorf("%s: got %v, want %d bytes too many", what, err, missing)
+		}
+	}
+	w.commit(t, upload("a", "b", "c")) // exactly full
+	before := w.lastChange(t)
+	full("one more", w.library, upload("d"), 1042)
+	full("two more, and one that's there", w.library, upload("a", "d", "e"), 2*1042)
+	if n := w.number(t, `SELECT count(*) FROM chunks`); n != 3 || w.lastChange(t) != before {
+		t.Errorf("there are %d chunks after uploads that weren't started", n)
+	}
+	// What's there already takes no more room.
+	copied := upload("a")
+	copied.Files[0].Path = "copy"
+	expectResult(t, "a copy", w.commit(t, copied)[0], Committed)
+
+	// All libraries of a person count together, and nobody else's.
+	second := w.newLibrary(t, w.ada)
+	full("another library", second, upload("a"), 1042)
+	if _, err := w.Start(t.Context(), w.bo, w.others, upload("a", "b", "c")); err != nil {
+		t.Errorf("Bo: %v", err)
+	}
+
+	w.limit++
+	full("a byte more room", w.library, upload("d"), 1041)
+	w.limit += 1041
+	open := upload("d")
+	expect(t, "just enough", w.start(t, open), 0)
+	w.limit = 0 // an upload that has begun may go on
+	expect(t, "started again", w.start(t, open), 0)
+	w.send(t, open.ID, 1042, 0)
+	expect(t, "stored", w.stored(t, open.ID, 0))
+	if got := w.finish(t, open.ID); len(got.Files) != 1 || got.Files[0].Result != Committed {
+		t.Errorf("got %+v", got)
+	}
+	w.exec(t, `DELETE FROM uploads`)
+	w.check(t)
 }

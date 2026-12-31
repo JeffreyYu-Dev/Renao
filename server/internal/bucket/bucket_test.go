@@ -271,3 +271,28 @@ func TestCheck(t *testing.T) {
 		t.Errorf("a wrong secret gave %v", err)
 	}
 }
+
+func TestRemover(t *testing.T) {
+	b := newBucket(t)
+	r := NewRemover(b.settings)
+	goes, stays := newObject(t, b), newObject(t, b)
+	for _, object := range []uuid.UUID{goes, stays} {
+		put(t, link(t, b, object, []byte("chunk")), strings.NewReader("chunk"))
+	}
+	for range 2 { // it's fine if it's gone already
+		if err := r.Delete(t.Context(), goes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Size(t.Context(), goes); !errors.Is(err, ErrMissing) {
+		t.Errorf("it's still there: %v", err)
+	}
+	if n, err := b.Size(t.Context(), stays); err != nil || n != 5 {
+		t.Errorf("another one has %d bytes, %v", n, err)
+	}
+	wrong := b.settings
+	wrong.Secret = "wrong"
+	if err := NewRemover(wrong).Delete(t.Context(), stays); err == nil || strings.Contains(err.Error(), b.settings.Secret) {
+		t.Errorf("with a wrong secret: got %v", err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"server/internal/bucket"
 	"server/internal/libraries"
@@ -81,7 +82,7 @@ func (u Upload) valid() bool {
 	return true
 }
 
-// Start starts an upload, and returns the positions of the chunks that aren't stored yet.
+// Start starts an upload, and returns the positions of the chunks that aren't stored yet, or a StorageFullError.
 // It's safe to try again with the same id.
 func (s *Service) Start(ctx context.Context, user, library uuid.UUID, u Upload) (missing []int, err error) {
 	if !u.valid() {
@@ -91,6 +92,19 @@ func (s *Service) Start(ctx context.Context, user, library uuid.UUID, u Upload) 
 	if err != nil {
 		return nil, err
 	}
+	for try := 1; ; try++ {
+		missing, err = s.start(ctx, user, library, u, request)
+		// The cleanup removed a chunk just before the upload could refer to it. The next try makes it again.
+		if refused, ok := errors.AsType[*pgconn.PgError](err); !ok || refused.Code != chunkIsGone || try == 5 {
+			return missing, wrap("start an upload", err)
+		}
+	}
+}
+
+// chunkIsGone is what Postgres says if a row refers to one that isn't there.
+const chunkIsGone = "23503"
+
+func (s *Service) start(ctx context.Context, user, library uuid.UUID, u Upload, request []byte) (missing []int, err error) {
 	names, sizes := make([][]byte, len(u.Chunks)), make([]int, len(u.Chunks))
 	for i, chunk := range u.Chunks {
 		names[i], sizes[i] = chunk.Name, chunk.Size
@@ -144,10 +158,30 @@ func (s *Service) Start(ctx context.Context, user, library uuid.UUID, u Upload) 
 			u.ID, library, names); err != nil {
 			return err
 		}
+		if err := s.hasRoom(ctx, tx, library, u.ID); err != nil {
+			return err
+		}
 		missing, err = missingFrom(ctx, tx, u.ID)
 		return err
 	})
-	return missing, wrap("start an upload", err)
+	return missing, err
+}
+
+// hasRoom returns a StorageFullError if what's missing of a new upload would pass the limit of the library's owner.
+// Several uploads that start together can pass it a little.
+func (s *Service) hasRoom(ctx context.Context, tx pgx.Tx, library, upload uuid.UUID) error {
+	var added, used int64
+	if err := tx.QueryRow(ctx, `
+		SELECT (SELECT coalesce(sum(size + $3), 0) FROM upload_chunks u JOIN chunks c ON c.library_id = u.library_id AND name = chunk
+				WHERE upload_id = $2 AND stored_at IS NULL),
+			(SELECT sum(stored_bytes)::bigint FROM libraries WHERE owner_id = (SELECT owner_id FROM libraries WHERE id = $1))`,
+		library, upload, overhead).Scan(&added, &used); err != nil {
+		return err
+	}
+	if over := used + added - s.limit; added > 0 && over > 0 {
+		return &StorageFullError{Missing: over}
+	}
+	return nil
 }
 
 // Missing returns the positions of the chunks that aren't stored yet.
@@ -318,7 +352,7 @@ func (s *Service) measure(ctx context.Context, chunks map[int]*chunkRow) error {
 	return context.Cause(ctx)
 }
 
-// queryer is a connection or a transaction.
+// queryer is a connection, a pool or a transaction.
 type queryer interface {
 	Query(ctx context.Context, query string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, query string, args ...any) pgx.Row

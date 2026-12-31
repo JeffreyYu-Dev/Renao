@@ -73,7 +73,7 @@ func newTestServer(t *testing.T, configure ...func(*http.Server)) *testServer {
 	provider := httptest.NewServer(mux)
 	t.Cleanup(provider.Close)
 
-	ts.service = files.NewService(ts.db, ts.files)
+	ts.service = files.NewService(ts.db, ts.files, 1<<40)
 
 	signer, err := auth.NewSigner([]byte(strings.Repeat("k", 32)))
 	if err != nil {

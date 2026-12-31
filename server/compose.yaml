@@ -15,6 +15,9 @@ services:
       BUCKET_NAME: renao
       BUCKET_KEY: renao
       BUCKET_SECRET: renao-development
+      # In production, a key of its own. See .env.example.
+      BUCKET_CLEANUP_KEY: renao
+      BUCKET_CLEANUP_SECRET: renao-development
     ports:
       - "127.0.0.1:8080:8080" # only this computer can connect
     depends_on:
