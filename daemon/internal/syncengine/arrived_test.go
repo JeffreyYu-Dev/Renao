@@ -13,6 +13,20 @@ func known(change Change, path, from string) *row {
 		ServerFile: "f", ServerVersion: "v1", ContentID: chunks.Name{1}}
 }
 
+// beside is the same on an open side branch, and settled is on one that ended.
+func beside(change Change, path, from string) *row {
+	return known(change, path, from).with(func(r *row) { r.Branch, r.Open = "s", true })
+}
+
+func settled(change Change, path, from string) *row {
+	return known(change, path, from).with(func(r *row) { r.Branch = "s" })
+}
+
+// joining is a new file here whose path the server has already, as f.
+func joining(path string) *row {
+	return &row{File: File{ID: 1, Path: path, Stat: Stat{Size: 3, Inode: 7}, Change: Added}, ServerFile: "f"}
+}
+
 func (r row) with(change func(r *row)) *row { change(&r); return &r }
 
 func TestDecide(t *testing.T) {
@@ -83,6 +97,26 @@ func TestDecide(t *testing.T) {
 		"edited, deleted here, moved":      {news("v2", "a", 2), known(Deleted, "b", "a"), nil, do(toDownload)},
 		"edited, deleted here, name taken": {news("v2", "a", 2), known(Deleted, "b", "a"), other(None, ""), wait(NameTaken)},
 
+		// Its path was taken on the server, so it's about to go up as an edit of that file.
+		"taken":          {news("v1", "a", 1), joining("a"), joining("a"), wait(Queued)},
+		"taken, deleted": {deleted, joining("a"), nil, relabeled(&row{File: joining("a").File})},
+		"taken, moved":   {news("v1", "c", 1), joining("a"), nil, relabeled(&row{File: joining("a").File})},
+
+		"side, the main line":                  {news("v2", "a", 2), beside(None, "a", ""), nil, do(toForget)},
+		"side, edited here":                    {news("v2", "a", 2), beside(Edited, "a", ""), nil, do(toForget)},
+		"side, moved here":                     {news("v2", "a", 2), beside(Moved, "b", "a"), nil, do(toForget)},
+		"side, deleted here":                   {news("v2", "a", 2), beside(Deleted, "a", ""), beside(Deleted, "a", ""), do(toForget)},
+		"side, moved there":                    {news("v2", "c", 2), beside(None, "a", ""), nil, do(toMove)},
+		"side, moved there, edited here":       {news("v2", "c", 2), beside(Edited, "a", ""), nil, do(toMove)},
+		"side, moved on both":                  {news("v2", "c", 2), beside(Moved, "b", "a"), nil, relabeled(beside(Moved, "b", "c"))},
+		"side, moved on both to the same":      {news("v2", "c", 2), beside(Moved, "c", "a"), nil, relabeled(beside(None, "c", ""))},
+		"side, settled":                        {news("v3", "a", 2), settled(None, "a", ""), nil, relabeled(known(None, "a", ""))},
+		"side, settled with the same contents": {news("v3", "a", 1), settled(None, "a", ""), nil, relabeled(known(None, "a", ""))},
+		"side, settled, edited here":           {news("v3", "a", 2), settled(Edited, "a", ""), nil, relabeled(known(Edited, "a", ""))},
+		"side, settled, moved there":           {news("v3", "c", 2), settled(None, "a", ""), nil, relabeled(known(None, "a", ""))},
+		"side, settled, then deleted":          {deletedNewer, settled(None, "a", ""), nil, relabeled(known(None, "a", ""))},
+		"side, settled, deleted here":          {news("v3", "a", 2), settled(Deleted, "a", ""), nil, relabeled(known(Deleted, "a", ""))},
+
 		"nothing new":                    {news("v1", "a", 1), known(None, "a", ""), nil, do(toForget)},
 		"nothing new, edited here":       {news("v1", "a", 1), known(Edited, "a", ""), nil, do(toForget)},
 		"nothing new, moved here":        {news("v1", "a", 1), known(Moved, "b", "a"), nil, do(toForget)},
@@ -128,8 +162,15 @@ func TestDecideEnds(t *testing.T) {
 				continue
 			}
 			for _, waiting := range []Reason{"", Outdated, NameTaken, Failing} {
-				mines = append(mines, known(change, where[0], where[1]).with(func(r *row) { r.Waiting = waiting }))
+				for _, one := range []*row{known(change, where[0], where[1]), beside(change, where[0], where[1]), settled(change, where[0], where[1])} {
+					mines = append(mines, one.with(func(r *row) { r.Waiting = waiting }))
+				}
 			}
+		}
+	}
+	for _, path := range []string{"a", "b"} {
+		for _, waiting := range []Reason{"", Outdated, Failing} {
+			mines = append(mines, joining(path).with(func(r *row) { r.Waiting = waiting }))
 		}
 	}
 	for _, change := range []Change{None, Added, Edited, Moved, Deleted} {
@@ -156,8 +197,8 @@ func TestDecideEnds(t *testing.T) {
 				what := fmt.Sprintf("%+v\nmine %+v\nthere %+v", in.Remote, mine, there)
 				now, last := mine, toMove
 				for step := 1; last != toForget && last != toWait; step++ {
-					if step > 4 {
-						t.Fatalf("no end after 4 steps: %s", what)
+					if step > 5 {
+						t.Fatalf("no end after 5 steps: %s", what)
 					}
 					var next row
 					switch last, next, _ = decide(in, now, there); last {
@@ -175,10 +216,17 @@ func TestDecideEnds(t *testing.T) {
 							got = *now
 						}
 						got.ServerFile, got.ServerVersion, got.ContentID, got.ServerExecutable = "f", in.VersionID, in.ContentID, in.Executable
+						got.Branch, got.Open = "", false
 						now = &got
 					}
 				}
 				if last == toWait || now == nil || now.Change == Edited {
+					continue
+				}
+				if now.Branch != "" { // it stays there until somebody settles it, but at the same path
+					if !now.Open || last != toForget || now.Change != Deleted && now.MovedFrom != in.Path && (now.MovedFrom != "" || now.Path != in.Path) {
+						t.Fatalf("on a side branch, it ends with %+v: %s", now, what)
+					}
 					continue
 				}
 				if in.Deleted || now.ServerVersion != in.VersionID || now.ContentID != in.ContentID || now.ServerExecutable != in.Executable ||

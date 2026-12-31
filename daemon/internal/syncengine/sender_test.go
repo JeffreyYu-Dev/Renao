@@ -376,8 +376,8 @@ func TestWaits(t *testing.T) {
 			t.Errorf("%s is %q now, %v", name, got, err)
 		}
 	}
-	if r := rowAt(t, x, "shared"); r.RetryAt != 0 {
-		t.Errorf("an outdated edit is tried again at %d", r.RetryAt)
+	if in := time.Until(time.Unix(rowAt(t, x, "shared").RetryAt, 0)); in < tryAgain-time.Minute || in > tryAgain {
+		t.Errorf("an outdated edit is tried again in %v", in)
 	}
 
 	// Another name is free, and an edit is another try.

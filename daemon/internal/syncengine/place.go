@@ -377,6 +377,7 @@ func (p *placer) savePut(ctx context.Context, tx *sql.Tx, g *ground, j *putJob) 
 			now.Stat = statOf(found)
 		}
 	}
+	now.Branch, now.Open = "", false
 	now.ServerFile, now.ServerVersion, now.ServerExecutable, now.ContentID = j.in.FileID, j.in.VersionID, j.in.Executable, j.in.ContentID
 	now, err := p.index.placeRow(ctx, tx, now)
 	if err != nil {

@@ -106,6 +106,9 @@ func (x index) hear(ctx context.Context, list []Remote, answered map[string]int6
 			if r.Change < answered[r.FileID] {
 				continue
 			}
+			if err := x.setEdits(ctx, tx, r); err != nil {
+				return err
+			}
 			dir, name := split(r.Path)
 			if _, err := tx.ExecContext(ctx, freeName, x.folder, x.folder, r.FileID, r.Change, r.Deleted, dir, name); err != nil {
 				return err

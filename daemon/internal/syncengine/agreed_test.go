@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"testing"
+	"time"
 
 	"daemon/internal/chunks"
 )
@@ -23,10 +24,12 @@ func TestCommitted(t *testing.T) {
 		"moved, then deleted":   {File{Path: "b", Stat: stat, Change: Deleted}, File{Path: "b", Stat: stat, Change: Deleted, MovedFrom: "a"}},
 	} {
 		test.now.ID, test.want.ID, test.now.Sending = 1, 1, true
-		got := accepted(sent, Outcome{Result: committed, FileID: "f", VersionID: "v"}, row{File: test.now, Waiting: "failing", RetryAt: 5})
-		want := row{File: test.want, ServerFile: "f", ServerVersion: "v", ServerExecutable: true, ContentID: id}
-		if got != want {
-			t.Errorf("%s:\ngot  %+v\nwant %+v", what, got, want)
+		for _, o := range []Outcome{{Result: committed, FileID: "f", VersionID: "v"}, {Result: branched, FileID: "f", VersionID: "v", Branch: "s"}} {
+			got := accepted(sent, o, row{File: test.now, ServerFile: "f", Branch: "old", Waiting: "failing", RetryAt: 5})
+			want := row{File: test.want, ServerFile: "f", ServerVersion: "v", ServerExecutable: true, ContentID: id, Branch: o.Branch}
+			if got != want {
+				t.Errorf("%s, %s:\ngot  %+v\nwant %+v", what, o.Result, got, want)
+			}
 		}
 	}
 }
@@ -43,14 +46,87 @@ func TestNotSent(t *testing.T) {
 		"new, deleted":      {row{File: File{Path: "a", Stat: stat, Change: Deleted}}, row{}},
 		"new, gone and back, then moved": {row{File: File{Path: "b", Stat: stat, Change: Edited, MovedFrom: "a"}},
 			row{File: File{ID: 1, Path: "b", Stat: stat, Change: Added}}},
-		"known": {row{File: File{Path: "a", Stat: stat, Change: Edited}, ServerFile: "f"},
-			row{File: File{ID: 1, Path: "a", Stat: stat, Change: Edited}, ServerFile: "f", Waiting: NameTaken, RetryAt: 60}},
-		"known, deleted": {row{File: File{Path: "a", Stat: stat, Change: Deleted}, ServerFile: "f"},
-			row{File: File{ID: 1, Path: "a", Stat: stat, Change: Deleted}, ServerFile: "f"}},
+		"known": {row{File: File{Path: "a", Stat: stat, Change: Edited}, ServerFile: "f", ServerVersion: "v", Branch: "s"},
+			row{File: File{ID: 1, Path: "a", Stat: stat, Change: Edited}, ServerFile: "f", ServerVersion: "v", Branch: "s", Waiting: NameTaken, RetryAt: 60}},
+		"known, deleted": {row{File: File{Path: "a", Stat: stat, Change: Deleted}, ServerFile: "f", ServerVersion: "v"},
+			row{File: File{ID: 1, Path: "a", Stat: stat, Change: Deleted}, ServerFile: "f", ServerVersion: "v"}},
+		// The server has its path, and it was sent as an edit of that file.
+		"taken": {row{File: File{Path: "a", Stat: stat, Change: Added}, ServerFile: "f"},
+			row{File: File{ID: 1, Path: "a", Stat: stat, Change: Added}, ServerFile: "f", Waiting: NameTaken, RetryAt: 60}},
+		"taken, edited since": {row{File: File{Path: "a", Stat: later, Change: Added}, ServerFile: "f"},
+			row{File: File{ID: 1, Path: "a", Stat: later, Change: Added}, ServerFile: "f"}},
+		"taken, moved since":   {row{File: File{Path: "b", Stat: stat, Change: Added}, ServerFile: "f"}, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Added}}},
+		"taken, deleted since": {row{File: File{Path: "a", Stat: stat, Change: Deleted}, ServerFile: "f"}, row{}},
 	} {
 		test.now.ID, test.now.Sending = 1, true
 		if got := notSent(sent, NameTaken, 60, test.now); got != test.want && !(test.want.ID == 0 && got.ID == 0) {
 			t.Errorf("%s:\ngot  %+v\nwant %+v", what, got, test.want)
+		}
+	}
+}
+
+// The server has another file at the path of a new one. So it goes up again, as an edit of that.
+func TestPathTaken(t *testing.T) {
+	stat, later := Stat{Size: 1}, Stat{Size: 3}
+	sent := File{ID: 1, Path: "a", Stat: stat}
+	for what, test := range map[string]struct {
+		now  File
+		want row // without an id, it goes
+	}{
+		"nothing else happened": {File{Path: "a", Stat: stat, Change: Added}, row{File: File{ID: 1, Path: "a", Stat: stat, Change: Added}, ServerFile: "f"}},
+		"edited since":          {File{Path: "a", Stat: later, Change: Added}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Added}, ServerFile: "f"}},
+		"gone and back":         {File{Path: "a", Stat: later, Change: Edited}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Added}, ServerFile: "f"}},
+		"moved since":           {File{Path: "b", Stat: stat, Change: Added}, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Added}}},
+		"deleted since":         {File{Path: "a", Stat: stat, Change: Deleted}, row{}},
+	} {
+		test.now.ID, test.now.Sending = 1, true
+		if got := pathTaken(sent, "f", row{File: test.now}); got != test.want && !(test.want.ID == 0 && got.ID == 0) {
+			t.Errorf("%s:\ngot  %+v\nwant %+v", what, got, test.want)
+		}
+	}
+}
+
+// It's only an edit of that file for as long as it has its path.
+func TestApplyWithPathTaken(t *testing.T) {
+	x := newIndex(t, newDatabase(t), "/a")
+	for _, sending := range []bool{false, true} {
+		for what, test := range map[string]struct {
+			to   File
+			want string // server_file. If it's being sent, that stays
+		}{
+			"edited": {File{Path: "a", Stat: Stat{Size: 2, Inode: 1}, Change: Added}, "f"},
+			"moved":  {File{Path: "b", Stat: Stat{Size: 1, Inode: 1}, Change: Added}, ""},
+			"known":  {File{Path: "c", Stat: Stat{Size: 1, Inode: 1}, Change: Moved, MovedFrom: "a"}, "f"},
+		} {
+			apply(t, x, update{save: []File{{Path: "a", Stat: Stat{Size: 1, Inode: 1}, Change: Added}}})
+			mine := rowAt(t, x, "a")
+			mine.ServerFile, mine.Sending = "f", sending
+			if what == "known" {
+				mine.Change, mine.ServerVersion = None, "v"
+			}
+			if err := x.setRow(t.Context(), x.db, mine); err != nil {
+				t.Fatal(err)
+			}
+			test.to.ID = mine.ID
+			apply(t, x, update{save: []File{test.to}})
+			if sending {
+				test.want = "f"
+			}
+			if got := rowAt(t, x, test.to.Path); got.ServerFile != test.want {
+				t.Errorf("%s, being sent %v: it's an edit of %q, want %q", what, sending, got.ServerFile, test.want)
+			}
+			if err := x.removeRow(t.Context(), x.db, mine.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestRetryAt(t *testing.T) {
+	now := time.Unix(1000, 0)
+	for why, want := range map[Reason]int64{Outdated: 4600, NameTaken: 4600, TooLarge: 0, "": 0, Queued: 0} {
+		if got := retryAt(why, now); got != want {
+			t.Errorf("%q: got %d, want %d", why, got, want)
 		}
 	}
 }

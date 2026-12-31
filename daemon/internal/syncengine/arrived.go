@@ -50,7 +50,8 @@ const (
 // there is the one at in's path, if they exist. next is mine after a relabel, without an ID
 // if the row goes. why is only for a wait.
 //
-// An edit is never lost: one here that isn't on the server yet goes there first, or waits.
+// An edit is never lost: one here that isn't on the server yet goes there first, or waits. And a
+// file on a side branch stays as it is until somebody settles that.
 func decide(in incoming, mine, there *row) (do action, next row, why Reason) {
 	if mine == nil {
 		if in.Deleted {
@@ -63,10 +64,20 @@ func decide(in incoming, mine, there *row) (do action, next row, why Reason) {
 	if mine.Sending || mine.Asked != "" && mine.Waiting == "" {
 		return toWait, row{}, Queued
 	}
+	if mine.ServerVersion == "" { // it's about to go up as an edit of this file, because of its path
+		if in.Deleted || spelling(in.Path) != spelling(mine.Path) {
+			return toRelabel, row{File: mine.File}, ""
+		}
+		return toWait, row{}, Queued
+	}
+	next = *mine
+	if mine.Branch != "" && !mine.Open {
+		next.Branch = ""
+		return toRelabel, next, ""
+	}
 	if in.Deleted {
 		return deletedThere(in, *mine)
 	}
-	next = *mine
 	knownAs, moved := mine.Path, mine.MovedFrom != ""
 	if moved {
 		knownAs = mine.MovedFrom
@@ -85,6 +96,8 @@ func decide(in incoming, mine, there *row) (do action, next row, why Reason) {
 		return toRelabel, next, ""
 	}
 	switch {
+	case mine.Branch != "":
+		return toForget, row{}, "" // settling it brings new news
 	case in.VersionID == mine.ServerVersion && mine.Change == Deleted:
 		return toWait, row{}, Queued // the delete goes first
 	case in.VersionID == mine.ServerVersion:

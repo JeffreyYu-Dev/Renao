@@ -29,7 +29,7 @@ const tryAgain = time.Hour
 // to the file can help.
 func retryAt(why Reason, now time.Time) int64 {
 	switch why {
-	case NameTaken, Unreadable, Failing, NoRoom, Unwritable:
+	case Outdated, NameTaken, Unreadable, Failing, NoRoom, Unwritable:
 		return now.Add(tryAgain).Unix()
 	default:
 		return 0
@@ -39,7 +39,11 @@ func retryAt(why Reason, now time.Time) int64 {
 // row is a file with what the server has of it.
 type row struct {
 	File
+	// A new file whose path the server has already is an edit of that file, so it has a ServerFile
+	// without a ServerVersion.
 	ServerFile, ServerVersion string
+	Branch                    string // the side branch that ServerVersion is on, or empty
+	Open                      bool   // and nobody has settled that yet. It's only read, and never saved
 	ServerExecutable          bool
 	ContentID                 chunks.Name // what's in that version
 	Asked                     Change      // Moved or Deleted, while the server's answer isn't known
@@ -62,7 +66,7 @@ type sentFile struct {
 // accepted returns the row after the server took sent. The file may have changed since.
 func accepted(sent sentFile, o Outcome, now row) row {
 	now.Sending, now.Waiting, now.RetryAt = false, "", 0
-	now.ServerFile, now.ServerVersion = o.FileID, o.VersionID
+	now.ServerFile, now.ServerVersion, now.Branch, now.Open = o.FileID, o.VersionID, o.Branch, false
 	now.ServerExecutable, now.ContentID = sent.File.Stat.Executable, sent.ContentID
 	if now.MovedFrom = sent.File.Path; now.MovedFrom == now.Path {
 		now.MovedFrom = ""
@@ -83,14 +87,25 @@ func accepted(sent sentFile, o Outcome, now row) row {
 // or empty. It returns no row if there's nothing left of the file.
 func notSent(sent File, why Reason, retry int64, now row) row {
 	now.Sending, now.Waiting, now.RetryAt = false, "", 0
-	if now.ServerFile == "" { // so it's as new as before
+	if now.ServerVersion == "" { // so it's as new as before
 		if now.Change == Deleted {
 			return row{}
 		}
-		now.Change, now.MovedFrom = Added, ""
+		if now.Change, now.MovedFrom = Added, ""; now.Path != sent.Path {
+			now.ServerFile = "" // it was only an edit of that one because of its path
+		}
 	}
 	if now.Change != Deleted && now.Path == sent.Path && now.Stat == sent.Stat {
 		now.Waiting, now.RetryAt = why, retry
+	}
+	return now
+}
+
+// pathTaken returns the row after a new file wasn't taken, because the server has file at that path.
+// So these are two edits of that one, and it goes up as such.
+func pathTaken(sent File, file string, now row) row {
+	if now = notSent(sent, "", 0, now); now.ID != 0 && now.Path == sent.Path {
+		now.ServerFile = file
 	}
 	return now
 }

@@ -315,14 +315,14 @@ before there's a side branch, and two rows can never have the same one. When the
 - `notSent` asks for an empty `ServerVersion`, where it asked for an empty `ServerFile`.
 - `retryAt(Outdated)` is an hour, because now it's only left over from an upload that began before this, or an older server.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `TestDecide`: each row above, with `sending` and `asked` too. `TestDecideEnds`: with `Branch`, `Open` and `added` with a `server_file` in the combinations.
   - `TestCommitted`, `TestNotSent`: `branched`, for a file that was edited, moved or deleted since.
   - `TestEdits`: news with two side branches gives three rows, news without gives none, and old news changes nothing. `Open` is right after each.
   - In `database`: a database from piece 4 with an outdated edit, a taken name, an open upload and a row with `doing`.
   - `TestLookingUpIsQuick`: also the new queries.
-- [ ] **Run them.** They fail. **Write the code.** They pass.
-- [ ] **Commit:** `Know which side branch a file is on`
+- [x] **Run them.** They fail. **Write the code.** They pass.
+- [x] **Commit:** `Know which side branch a file is on`
 
 ### Task 6: Two edits by themselves
 

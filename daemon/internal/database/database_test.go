@@ -279,3 +279,34 @@ func TestConflictsMigration(t *testing.T) {
 		t.Errorf("incoming: %s", got)
 	}
 }
+
+// What waited for somebody to choose is looked at again, now that it can be sent.
+func TestEditsMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "renao.db")
+	db := openBefore(t, file, "0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql", "0004_accounts.sql", "0005_uploads.sql", "0006_downloads.sql")
+	exec(t, db, `
+		INSERT INTO folders (id, user_id, path, position, marker, library_id, on_server, heard) VALUES (3, 'ada', '/a', 0, 'ma', 'l', 1, 57);
+		INSERT INTO files (id, folder_id, dir, name, size, modified_ns, inode, executable, change, server_file, server_version, waiting, retry_at, sending)
+			SELECT value ->> 0, 3, '', value ->> 0, 1, 1, 1, 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5, value ->> 6 FROM json_each('[
+				[1, "edited", "f", "v", "outdated", 0, 0], [2, "added", "", "", "name_taken", 99, 0], [3, "edited", "h", "v", "too_large", 0, 0],
+				[4, "edited", "i", "v", "", 0, 1]]');
+		INSERT INTO uploads (id, folder_id, large, asked) VALUES ('u', 3, 0, 1);
+		INSERT INTO upload_files (upload_id, position, file_id, path, size, modified_ns, inode, executable, server_file, based_on, content_id, chunks)
+			VALUES ('u', 0, 4, '4', 1, 1, 1, 0, 'i', 'v', x'02', x'');
+		INSERT INTO incoming (id, folder_id, server_file, version, change, dir, name, size, modified_ns, executable, content_id, deleted, waiting, retry_at, behind, doing, put_version)
+			SELECT value ->> 0, 3, 'g' || (value ->> 0), 'w', value ->> 0, '', value ->> 0, 1, 1, 0, x'03', 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5 FROM json_each('[
+				[1, "outdated", 0, 1, "", ""], [2, "name_taken", 99, 2, "", ""], [3, "failing", 99, 0, "", ""], [4, "", 0, 0, "old", "x"]]')`)
+	db.Close()
+
+	db = mustOpen(t, file)
+	for query, want := range map[string]string{
+		`SELECT group_concat(concat_ws('|', id, change, server_file, server_version, waiting, retry_at, sending, branch), ' ' ORDER BY id) FROM files`: "1|edited|f|v||0|0| 2|added||||0|0| 3|edited|h|v|too_large|0|0| 4|edited|i|v||0|1|",
+		`SELECT group_concat(concat_ws('|', id, waiting, retry_at, behind, doing, put_version), ' ' ORDER BY id) FROM incoming`:                        "1||0|0|| 2||0|0|| 3|failing|99|0|| 4||0|0|old|x",
+		`SELECT concat_ws('|', id, asked, file_id, based_on) FROM uploads JOIN upload_files ON upload_id = id`:                                         "u|1|4|v",
+		`SELECT heard FROM folders`: "0", // so that the server says which files have side branches
+	} {
+		if got := value[string](t, db, query); got != want {
+			t.Errorf("%s:\ngot  %q\nwant %q", query, got, want)
+		}
+	}
+}
