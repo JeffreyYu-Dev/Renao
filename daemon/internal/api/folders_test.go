@@ -6,6 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"daemon/internal/api/daemonv1"
 	"daemon/internal/folders"
 )
@@ -54,6 +57,11 @@ func TestFolders(t *testing.T) {
 	check(true, "")
 	fake.err = &folders.CantOpenError{Path: "/b", Err: errors.New("no")}
 	check(false, "/b")
+
+	fake.err = folders.ErrNobody
+	if _, err := client.SetFolders(t.Context(), &daemonv1.SetFoldersRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("nobody is signed in: got %v", err)
+	}
 
 	fake.err = errors.New("secret-token")
 	_, err = client.SetFolders(t.Context(), &daemonv1.SetFoldersRequest{})

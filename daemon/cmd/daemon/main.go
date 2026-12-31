@@ -28,7 +28,7 @@ const usage = `usage: daemon
 Runs until it's stopped. To sign in or out, use renao.
 
 RENAO_SERVER_URL is the server, http://localhost:8080 if not set.
-RENAO_SYNC_FOLDER is a folder to sync until some are chosen in the app.
+RENAO_SYNC_FOLDER is a folder to sync, once signed in, until some are chosen in the app.
 RENAO_SOCKET is where other programs reach the daemon.`
 
 func main() {
@@ -87,6 +87,7 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
+	syncing.Go(func() { follow(account.Watch(ctx), chosen.SetUser) })
 	srv := api.NewServer(account, chosen, group)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
@@ -98,6 +99,24 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	return nil
 }
 
+// follow makes the folders those of whoever is signed in, until statuses closes. While
+// there's no telling who that is, such as without internet, they stay.
+func follow(statuses <-chan session.Status, setUser func(id string) error) {
+	for status := range statuses {
+		var id string
+		switch status.State {
+		case session.SignedIn:
+			id = status.User.ID
+		case session.SignedOut:
+		default:
+			continue
+		}
+		if err := setUser(id); err != nil {
+			slog.Error("can't switch to the folders of who is signed in", "err", err)
+		}
+	}
+}
+
 // roots tells the sync engine which folders to sync, until chosen closes.
 func roots(chosen <-chan folders.Status) <-chan []syncengine.Folder {
 	out := make(chan []syncengine.Folder)
@@ -106,7 +125,8 @@ func roots(chosen <-chan folders.Status) <-chan []syncengine.Folder {
 		for status := range chosen {
 			var list []syncengine.Folder
 			for _, folder := range status.Roots() {
-				list = append(list, syncengine.Folder(folder))
+				// Without the library, or it would start again once the server has that.
+				list = append(list, syncengine.Folder{ID: folder.ID, Path: folder.Path, Marker: folder.Marker})
 			}
 			out <- list
 		}
