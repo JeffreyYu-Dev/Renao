@@ -17,19 +17,19 @@ type index struct {
 
 const (
 	selectFiles = `
-		SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from
+		SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from, sending
 		FROM files WHERE folder_id = ? `
 
 	// The + keeps SQLite from going through all files of the folder.
 	selectByID = `
-		SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from
+		SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from, sending
 		FROM files WHERE +folder_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY id`
 
 	// Cross joins, so that it starts with the ids and not with all added files.
 	selectTwins = `
 		SELECT f.id, twin.id, twin.dir, twin.name
 		FROM json_each(?) AS ids CROSS JOIN files AS f ON f.id = ids.value CROSS JOIN files AS twin
-			ON twin.change = 'added' AND twin.folder_id = f.folder_id AND twin.inode = f.inode AND twin.id <> f.id
+			ON twin.change = 'added' AND NOT twin.sending AND twin.folder_id = f.folder_id AND twin.inode = f.inode AND twin.id <> f.id
 			AND twin.size = f.size AND twin.modified_ns = f.modified_ns AND twin.executable = f.executable
 		WHERE f.folder_id = ? ORDER BY twin.id`
 )
@@ -157,7 +157,7 @@ func (x index) query(ctx context.Context, query string, args ...any) ([]File, er
 			dir, name string
 		)
 		if err := rows.Scan(&f.ID, &dir, &name, &f.Stat.Size, &f.Stat.ModifiedNS, &f.Stat.Inode, &f.Stat.Executable,
-			&f.Change, &f.MovedFrom); err != nil {
+			&f.Change, &f.MovedFrom, &f.Sending); err != nil {
 			return nil, err
 		}
 		f.Path = path.Join(dir, name)
@@ -189,7 +189,7 @@ func (x index) apply(ctx context.Context, u update) error {
 		ON CONFLICT (id) DO UPDATE SET
 			dir = excluded.dir, name = excluded.name, size = excluded.size, modified_ns = excluded.modified_ns,
 			inode = excluded.inode, executable = excluded.executable, change = excluded.change,
-			moved_from = excluded.moved_from`)
+			moved_from = excluded.moved_from, waiting = '', retry_at = 0`)
 	if err != nil {
 		return err
 	}

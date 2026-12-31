@@ -34,78 +34,78 @@ func TestCompare(t *testing.T) {
 		want  update
 	}{
 		{"nothing", nil, dirs{"": {}}, update{}},
-		{"the same", files{{1, "a", stat(1), None, ""}}, dirs{"": {"a": file(1)}}, update{}},
-		{"still added", files{{1, "a", stat(1), Added, ""}}, dirs{"": {"a": file(1)}}, update{}},
+		{"the same", files{{1, "a", stat(1), None, "", false}}, dirs{"": {"a": file(1)}}, update{}},
+		{"still added", files{{1, "a", stat(1), Added, "", false}}, dirs{"": {"a": file(1)}}, update{}},
 		{"new", nil, dirs{"": {"b": file(2), "a": file(1)}},
-			update{save: files{{0, "a", stat(1), Added, ""}, {0, "b", stat(2), Added, ""}}}},
+			update{save: files{{0, "a", stat(1), Added, "", false}, {0, "b", stat(2), Added, "", false}}}},
 		{"new, in a folder", nil, dirs{"": {"d": dir}, "d": {"a": file(1)}},
-			update{save: files{{0, "d/a", stat(1), Added, ""}}}},
+			update{save: files{{0, "d/a", stat(1), Added, "", false}}}},
 
-		{"edited", files{{1, "a", stat(1), None, ""}}, dirs{"": {"a": {stat: edited(1)}}},
-			update{save: files{{1, "a", edited(1), Edited, ""}}}},
-		{"added, then edited", files{{1, "a", stat(1), Added, ""}}, dirs{"": {"a": {stat: edited(1)}}},
-			update{save: files{{1, "a", edited(1), Added, ""}}}},
-		{"moved, then edited", files{{1, "b", stat(1), Moved, "a"}}, dirs{"": {"b": {stat: edited(1)}}},
-			update{save: files{{1, "b", edited(1), Edited, "a"}}}},
-		{"deleted, then back", files{{1, "a", stat(1), Deleted, ""}}, dirs{"": {"a": file(1)}},
-			update{save: files{{1, "a", stat(1), Edited, ""}}}},
+		{"edited", files{{1, "a", stat(1), None, "", false}}, dirs{"": {"a": {stat: edited(1)}}},
+			update{save: files{{1, "a", edited(1), Edited, "", false}}}},
+		{"added, then edited", files{{1, "a", stat(1), Added, "", false}}, dirs{"": {"a": {stat: edited(1)}}},
+			update{save: files{{1, "a", edited(1), Added, "", false}}}},
+		{"moved, then edited", files{{1, "b", stat(1), Moved, "a", false}}, dirs{"": {"b": {stat: edited(1)}}},
+			update{save: files{{1, "b", edited(1), Edited, "a", false}}}},
+		{"deleted, then back", files{{1, "a", stat(1), Deleted, "", false}}, dirs{"": {"a": file(1)}},
+			update{save: files{{1, "a", stat(1), Edited, "", false}}}},
 
-		{"deleted", files{{1, "a", stat(1), None, ""}}, dirs{"": {}},
-			update{save: files{{1, "a", stat(1), Deleted, ""}}}},
-		{"still deleted", files{{1, "a", stat(1), Deleted, ""}}, dirs{"": {}}, update{}},
-		{"added, then deleted", files{{1, "a", stat(1), Added, ""}}, dirs{"": {}}, update{remove: []int64{1}}},
-		{"moved, then deleted", files{{1, "b", stat(1), Moved, "a"}}, dirs{"": {}},
-			update{save: files{{1, "b", stat(1), Deleted, "a"}}}},
+		{"deleted", files{{1, "a", stat(1), None, "", false}}, dirs{"": {}},
+			update{save: files{{1, "a", stat(1), Deleted, "", false}}}},
+		{"still deleted", files{{1, "a", stat(1), Deleted, "", false}}, dirs{"": {}}, update{}},
+		{"added, then deleted", files{{1, "a", stat(1), Added, "", false}}, dirs{"": {}}, update{remove: []int64{1}}},
+		{"moved, then deleted", files{{1, "b", stat(1), Moved, "a", false}}, dirs{"": {}},
+			update{save: files{{1, "b", stat(1), Deleted, "a", false}}}},
 
-		{"moved", files{{1, "a", stat(1), None, ""}}, dirs{"": {"b": file(1)}},
-			update{save: files{{1, "b", stat(1), Moved, "a"}}}},
-		{"added, then moved", files{{1, "a", stat(1), Added, ""}}, dirs{"": {"b": file(1)}},
-			update{save: files{{1, "b", stat(1), Added, ""}}}},
-		{"edited, then moved", files{{1, "a", stat(1), Edited, ""}}, dirs{"": {"b": file(1)}},
-			update{save: files{{1, "b", stat(1), Edited, "a"}}}},
-		{"moved again", files{{1, "b", stat(1), Moved, "a"}}, dirs{"": {"c": file(1)}},
-			update{save: files{{1, "c", stat(1), Moved, "a"}}}},
-		{"moved back", files{{1, "b", stat(1), Moved, "a"}}, dirs{"": {"a": file(1)}},
-			update{save: files{{1, "a", stat(1), None, ""}}}},
-		{"edited, then moved back", files{{1, "b", stat(1), Edited, "a"}}, dirs{"": {"a": file(1)}},
-			update{save: files{{1, "a", stat(1), Edited, ""}}}},
-		{"moved and edited at once", files{{1, "a", stat(1), None, ""}}, dirs{"": {"b": {stat: edited(1)}}},
-			update{save: files{{1, "a", stat(1), Deleted, ""}, {0, "b", edited(1), Added, ""}}}},
-		{"a deleted file isn't moved", files{{1, "a", stat(1), Deleted, ""}}, dirs{"": {"b": file(1)}},
-			update{save: files{{0, "b", stat(1), Added, ""}}}},
-		{"only the capitals", files{{1, "photo.jpg", stat(1), None, ""}}, dirs{"": {"Photo.jpg": file(1)}},
-			update{save: files{{1, "Photo.jpg", stat(1), Moved, "photo.jpg"}}}},
+		{"moved", files{{1, "a", stat(1), None, "", false}}, dirs{"": {"b": file(1)}},
+			update{save: files{{1, "b", stat(1), Moved, "a", false}}}},
+		{"added, then moved", files{{1, "a", stat(1), Added, "", false}}, dirs{"": {"b": file(1)}},
+			update{save: files{{1, "b", stat(1), Added, "", false}}}},
+		{"edited, then moved", files{{1, "a", stat(1), Edited, "", false}}, dirs{"": {"b": file(1)}},
+			update{save: files{{1, "b", stat(1), Edited, "a", false}}}},
+		{"moved again", files{{1, "b", stat(1), Moved, "a", false}}, dirs{"": {"c": file(1)}},
+			update{save: files{{1, "c", stat(1), Moved, "a", false}}}},
+		{"moved back", files{{1, "b", stat(1), Moved, "a", false}}, dirs{"": {"a": file(1)}},
+			update{save: files{{1, "a", stat(1), None, "", false}}}},
+		{"edited, then moved back", files{{1, "b", stat(1), Edited, "a", false}}, dirs{"": {"a": file(1)}},
+			update{save: files{{1, "a", stat(1), Edited, "", false}}}},
+		{"moved and edited at once", files{{1, "a", stat(1), None, "", false}}, dirs{"": {"b": {stat: edited(1)}}},
+			update{save: files{{1, "a", stat(1), Deleted, "", false}, {0, "b", edited(1), Added, "", false}}}},
+		{"a deleted file isn't moved", files{{1, "a", stat(1), Deleted, "", false}}, dirs{"": {"b": file(1)}},
+			update{save: files{{0, "b", stat(1), Added, "", false}}}},
+		{"only the capitals", files{{1, "photo.jpg", stat(1), None, "", false}}, dirs{"": {"Photo.jpg": file(1)}},
+			update{save: files{{1, "Photo.jpg", stat(1), Moved, "photo.jpg", false}}}},
 		{"a folder is renamed",
-			files{{1, "a/x", stat(1), None, ""}, {2, "a/y", stat(2), None, ""}, {3, "a/s/z", stat(3), None, ""}},
+			files{{1, "a/x", stat(1), None, "", false}, {2, "a/y", stat(2), None, "", false}, {3, "a/s/z", stat(3), None, "", false}},
 			dirs{"": {"b": dir}, "b": {"x": file(1), "y": file(2), "s": dir}, "b/s": {"z": file(3)}},
-			update{save: files{{3, "b/s/z", stat(3), Moved, "a/s/z"}, {1, "b/x", stat(1), Moved, "a/x"}, {2, "b/y", stat(2), Moved, "a/y"}}}},
+			update{save: files{{3, "b/s/z", stat(3), Moved, "a/s/z", false}, {1, "b/x", stat(1), Moved, "a/x", false}, {2, "b/y", stat(2), Moved, "a/y", false}}}},
 		{"equal except for the inode",
-			files{{1, "a", Stat{Size: 5, Inode: 1}, None, ""}, {2, "b", Stat{Size: 5, Inode: 2}, None, ""}},
+			files{{1, "a", Stat{Size: 5, Inode: 1}, None, "", false}, {2, "b", Stat{Size: 5, Inode: 2}, None, "", false}},
 			dirs{"": {"c": {stat: Stat{Size: 5, Inode: 2}}, "d": {stat: Stat{Size: 5, Inode: 1}}}},
-			update{save: files{{2, "c", Stat{Size: 5, Inode: 2}, Moved, "b"}, {1, "d", Stat{Size: 5, Inode: 1}, Moved, "a"}}}},
-		{"two files swap names", files{{1, "a", stat(1), None, ""}, {2, "b", stat(2), None, ""}},
+			update{save: files{{2, "c", Stat{Size: 5, Inode: 2}, Moved, "b", false}, {1, "d", Stat{Size: 5, Inode: 1}, Moved, "a", false}}}},
+		{"two files swap names", files{{1, "a", stat(1), None, "", false}, {2, "b", stat(2), None, "", false}},
 			dirs{"": {"a": file(2), "b": file(1)}},
-			update{save: files{{1, "a", stat(2), Edited, ""}, {2, "b", stat(1), Edited, ""}}}},
-		{"one is renamed over another", files{{1, "a", stat(1), None, ""}, {2, "b", stat(2), None, ""}},
+			update{save: files{{1, "a", stat(2), Edited, "", false}, {2, "b", stat(1), Edited, "", false}}}},
+		{"one is renamed over another", files{{1, "a", stat(1), None, "", false}, {2, "b", stat(2), None, "", false}},
 			dirs{"": {"b": file(1)}},
-			update{save: files{{1, "a", stat(1), Deleted, ""}, {2, "b", stat(1), Edited, ""}}}},
+			update{save: files{{1, "a", stat(1), Deleted, "", false}, {2, "b", stat(1), Edited, "", false}}}},
 
-		{"busy", files{{1, "a", stat(1), None, ""}}, dirs{"": {"a": busy(2), "b": busy(3)}},
+		{"busy", files{{1, "a", stat(1), None, "", false}}, dirs{"": {"a": busy(2), "b": busy(3)}},
 			update{again: []string{"a", "b"}}},
-		{"moved, but still busy", files{{1, "a", stat(1), None, ""}}, dirs{"": {"b": busy(1)}},
+		{"moved, but still busy", files{{1, "a", stat(1), None, "", false}}, dirs{"": {"b": busy(1)}},
 			update{again: []string{"a", "b"}}},
 
-		{"a folder is now a file", files{{1, "a/x", stat(1), None, ""}}, dirs{"": {"a": file(2)}},
-			update{save: files{{0, "a", stat(2), Added, ""}, {1, "a/x", stat(1), Deleted, ""}}}},
-		{"a file is now a folder", files{{1, "a", stat(1), None, ""}}, dirs{"": {"a": dir}, "a": {"x": file(2)}},
-			update{save: files{{1, "a", stat(1), Deleted, ""}, {0, "a/x", stat(2), Added, ""}}}},
-		{"nothing was listed", files{{1, "a", stat(1), None, ""}}, nil, update{}},
-		{"its folder wasn't listed", files{{1, "a/x", stat(1), None, ""}, {2, "a/b/y", stat(2), None, ""}},
+		{"a folder is now a file", files{{1, "a/x", stat(1), None, "", false}}, dirs{"": {"a": file(2)}},
+			update{save: files{{0, "a", stat(2), Added, "", false}, {1, "a/x", stat(1), Deleted, "", false}}}},
+		{"a file is now a folder", files{{1, "a", stat(1), None, "", false}}, dirs{"": {"a": dir}, "a": {"x": file(2)}},
+			update{save: files{{1, "a", stat(1), Deleted, "", false}, {0, "a/x", stat(2), Added, "", false}}}},
+		{"nothing was listed", files{{1, "a", stat(1), None, "", false}}, nil, update{}},
+		{"its folder wasn't listed", files{{1, "a/x", stat(1), None, "", false}, {2, "a/b/y", stat(2), None, "", false}},
 			dirs{"": {"a": dir}}, update{}},
-		{"a folder far above is gone", files{{1, "a/b/c", stat(1), None, ""}}, dirs{"": folder{}},
-			update{save: files{{1, "a/b/c", stat(1), Deleted, ""}}}},
-		{"only the folder between is gone", files{{1, "a/b/c", stat(1), None, ""}}, dirs{"a": folder{}},
-			update{save: files{{1, "a/b/c", stat(1), Deleted, ""}}}},
+		{"a folder far above is gone", files{{1, "a/b/c", stat(1), None, "", false}}, dirs{"": folder{}},
+			update{save: files{{1, "a/b/c", stat(1), Deleted, "", false}}}},
+		{"only the folder between is gone", files{{1, "a/b/c", stat(1), None, "", false}}, dirs{"a": folder{}},
+			update{save: files{{1, "a/b/c", stat(1), Deleted, "", false}}}},
 	} {
 		// The folders can come in any order.
 		sorted := slices.Sorted(maps.Keys(test.dirs))
@@ -145,7 +145,7 @@ func updateOf(files []File) update { return update{save: files} }
 // Both halves of a move don't have to be in the same look.
 func TestMoveInTwoLooks(t *testing.T) {
 	x := newIndex(t, newDatabase(t), "/x")
-	apply(t, x, update{save: []File{{1, "a/f", stat(1), None, ""}}})
+	apply(t, x, update{save: []File{{1, "a/f", stat(1), None, "", false}}})
 	for _, l := range []listing{
 		{dir: "b", entries: map[string]entry{"f": {stat: stat(1)}}},
 		{dir: "a"},
@@ -159,13 +159,13 @@ func TestMoveInTwoLooks(t *testing.T) {
 		}
 	}
 	got, err := x.all(t.Context())
-	expectFiles(t, got, err, File{1, "b/f", stat(1), Moved, "a/f"})
+	expectFiles(t, got, err, File{1, "b/f", stat(1), Moved, "a/f", false})
 }
 
 // Two names of one file go away, and one comes: only one of them has moved.
 func TestMoveOnce(t *testing.T) {
 	x := newIndex(t, newDatabase(t), "/x")
-	apply(t, x, update{save: []File{{1, "a", stat(1), None, ""}, {2, "b", stat(1), None, ""}}})
+	apply(t, x, update{save: []File{{1, "a", stat(1), None, "", false}, {2, "b", stat(1), None, "", false}}})
 	c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
 	if err := c.add(t.Context(), listing{entries: map[string]entry{"c": {stat: stat(1)}}}); err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestMoveOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := x.all(t.Context())
-	expectFiles(t, got, err, File{2, "b", stat(1), Deleted, ""}, File{1, "c", stat(1), Moved, "a"})
+	expectFiles(t, got, err, File{2, "b", stat(1), Deleted, "", false}, File{1, "c", stat(1), Moved, "a", false})
 }
 
 // Files are saved in batches: neither one at a time nor all at once.
@@ -227,7 +227,7 @@ func TestMovesInBatches(t *testing.T) {
 	var u update
 	l := listing{dir: "new", entries: map[string]entry{}}
 	for i := range files {
-		u.save = append(u.save, File{0, fmt.Sprintf("old/%d", i), stat(int64(1 + i/2)), None, ""})
+		u.save = append(u.save, File{0, fmt.Sprintf("old/%d", i), stat(int64(1 + i/2)), None, "", false})
 		l.entries[fmt.Sprint(i)] = entry{stat: stat(int64(1 + i/2))}
 	}
 	apply(t, x, u)
@@ -276,7 +276,7 @@ func TestManyBusy(t *testing.T) {
 // A folder can be back when it's listed itself, although the one above said it's gone.
 func TestBackInTheSameLook(t *testing.T) {
 	x := newIndex(t, newDatabase(t), "/x")
-	apply(t, x, update{save: []File{{1, "d/a", stat(1), None, ""}, {2, "d/b", stat(2), None, ""}}})
+	apply(t, x, update{save: []File{{1, "d/a", stat(1), None, "", false}, {2, "d/b", stat(2), None, "", false}}})
 	c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
 	for _, l := range []listing{{dir: ""}, {dir: "d", entries: map[string]entry{"a": {stat: stat(1)}}}} {
 		if err := c.add(t.Context(), l); err != nil {
@@ -287,5 +287,5 @@ func TestBackInTheSameLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := x.all(t.Context())
-	expectFiles(t, got, err, File{1, "d/a", stat(1), None, ""}, File{2, "d/b", stat(2), Deleted, ""})
+	expectFiles(t, got, err, File{1, "d/a", stat(1), None, "", false}, File{2, "d/b", stat(2), Deleted, "", false})
 }

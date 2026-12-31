@@ -128,7 +128,7 @@ func (c *comparison) leave(f File, twins []File, taken map[int64]bool) {
 			return
 		}
 	}
-	if f.Change == Added {
+	if f.Change == Added && !f.Sending {
 		c.waiting.remove = append(c.waiting.remove, f.ID)
 		return
 	}

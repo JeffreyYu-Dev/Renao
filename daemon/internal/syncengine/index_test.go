@@ -69,12 +69,12 @@ func paths(files []File) []string {
 func TestIndex(t *testing.T) {
 	db := newDatabase(t)
 	x, other := newIndex(t, db, "/x"), newIndex(t, db, "/other")
-	apply(t, other, update{save: []File{{0, "a", stat(9), Added, ""}}})
+	apply(t, other, update{save: []File{{0, "a", stat(9), Added, "", false}}})
 
 	executable := Stat{Size: 1, ModifiedNS: -2, Inode: -3, Executable: true}
-	apply(t, x, update{save: []File{{0, "a", executable, Added, ""}, {0, "d/b", stat(2), None, ""}}})
+	apply(t, x, update{save: []File{{0, "a", executable, Added, "", false}, {0, "d/b", stat(2), None, "", false}}})
 	files, err := x.all(t.Context())
-	expectFiles(t, files, err, File{0, "a", executable, Added, ""}, File{0, "d/b", stat(2), None, ""})
+	expectFiles(t, files, err, File{0, "a", executable, Added, "", false}, File{0, "d/b", stat(2), None, "", false})
 	if n, err := x.count(t.Context()); err != nil || n != 1 {
 		t.Errorf("count: got %d, %v, want 1", n, err)
 	}
@@ -89,7 +89,7 @@ func TestIndex(t *testing.T) {
 	expectFiles(t, files, err, b)
 
 	files, err = other.all(t.Context())
-	expectFiles(t, files, err, File{0, "a", stat(9), Added, ""})
+	expectFiles(t, files, err, File{0, "a", stat(9), Added, "", false})
 }
 
 // all returns every file in the table.
@@ -103,11 +103,11 @@ func TestPartsOfTheTable(t *testing.T) {
 	var u update
 	for i, p := range []string{"a", "a.txt", "a/b/c", "a/b/d/e", "a/x", "a-b/x", "a0", "a0/x", "ab/c", "é/f/g",
 		"it's 100%_/x", "it's 100%_y/x"} {
-		u.save = append(u.save, File{0, p, stat(int64(i)), None, ""})
+		u.save = append(u.save, File{0, p, stat(int64(i)), None, "", false})
 	}
 	apply(t, x, u)
-	apply(t, x, update{save: []File{{0, "a/was", stat(99), Deleted, ""}}})
-	apply(t, other, update{save: []File{{0, "a/other/x", stat(1), None, ""}}})
+	apply(t, x, update{save: []File{{0, "a/was", stat(99), Deleted, "", false}}})
+	apply(t, other, update{save: []File{{0, "a/other/x", stat(1), None, "", false}}})
 
 	files, err := x.all(t.Context())
 	if err != nil {
@@ -153,13 +153,13 @@ func TestPartsOfTheTable(t *testing.T) {
 
 func TestApplyIsWhole(t *testing.T) {
 	x := newIndex(t, newDatabase(t), "/x")
-	apply(t, x, update{save: []File{{0, "a", stat(1), None, ""}}})
-	err := x.apply(t.Context(), update{save: []File{{0, "b", stat(2), Added, ""}, {0, "c", stat(3), "nonsense", ""}}})
+	apply(t, x, update{save: []File{{0, "a", stat(1), None, "", false}}})
+	err := x.apply(t.Context(), update{save: []File{{0, "b", stat(2), Added, "", false}, {0, "c", stat(3), "nonsense", "", false}}})
 	if err == nil {
 		t.Error("nonsense was saved")
 	}
 	files, err := x.all(t.Context())
-	expectFiles(t, files, err, File{0, "a", stat(1), None, ""})
+	expectFiles(t, files, err, File{0, "a", stat(1), None, "", false})
 }
 
 func TestChangedInParts(t *testing.T) {
@@ -167,7 +167,7 @@ func TestChangedInParts(t *testing.T) {
 	var u update
 	for i := range 1203 {
 		p := fmt.Sprintf("%d/%d", i%7, i)
-		u.save = append(u.save, File{0, p, stat(int64(i)), Added, ""}, File{0, p + ".same", stat(int64(i)), None, ""})
+		u.save = append(u.save, File{0, p, stat(int64(i)), Added, "", false}, File{0, p + ".same", stat(int64(i)), None, "", false})
 	}
 	apply(t, x, u)
 
@@ -194,7 +194,7 @@ func TestChangedInParts(t *testing.T) {
 func TestFolderGone(t *testing.T) {
 	db := newDatabase(t)
 	x := newIndex(t, db, "/x")
-	apply(t, x, update{save: []File{{0, "a", stat(1), None, ""}}})
+	apply(t, x, update{save: []File{{0, "a", stat(1), None, "", false}}})
 	if _, err := db.Exec(`DELETE FROM folders`); err != nil {
 		t.Fatal(err)
 	}

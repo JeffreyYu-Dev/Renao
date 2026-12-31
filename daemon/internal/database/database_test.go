@@ -125,11 +125,11 @@ func TestFromANewerVersion(t *testing.T) {
 	}
 }
 
-// Building the table of folders anew mustn't take the files along.
-func TestFoldersSurviveAccounts(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "renao.db")
+// openBefore makes a database as it was when these were the only migrations.
+func openBefore(t *testing.T, file string, names ...string) *sql.DB {
+	t.Helper()
 	before := fstest.MapFS{}
-	for _, name := range []string{"0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql"} {
+	for _, name := range names {
 		data, err := fs.ReadFile(migrations, "migrations/"+name)
 		if err != nil {
 			t.Fatal(err)
@@ -140,10 +140,18 @@ func TestFoldersSurviveAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(1)
 	if err := migrate(t.Context(), db, before); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+// Building the table of folders anew mustn't take the files along.
+func TestFoldersSurviveAccounts(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "renao.db")
+	db := openBefore(t, file, "0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql")
 	exec(t, db, `
 		INSERT INTO folders (id, path, position, marker) VALUES (3, '/a', 1, 'ma'), (5, '/b', 0, 'mb'), (9, '/gone', 2, 'mg');
 		DELETE FROM folders WHERE id = 9;
@@ -186,5 +194,27 @@ func TestFoldersSurviveAccounts(t *testing.T) {
 	}
 	if got := value[int](t, db, `SELECT count(*) FROM pragma_foreign_key_check`); got != 0 {
 		t.Errorf("%d broken references", got)
+	}
+}
+
+// Nothing that was found before uploads existed is lost, and all of it still has to be sent.
+func TestUploadsMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "renao.db")
+	db := openBefore(t, file, "0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql", "0004_accounts.sql")
+	exec(t, db, `
+		INSERT INTO folders (id, path, position, marker) VALUES (3, '/a', 0, 'ma');
+		INSERT INTO files (id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from) VALUES
+			(2, 3, '', 'x', 10, 11, 12, 0, 'added', ''),
+			(6, 3, 'd', 'y', 20, 21, 22, 1, 'added', '')`)
+	const all = `SELECT group_concat(concat_ws('|', id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from), ' ' ORDER BY id) FROM files`
+	files := value[string](t, db, all)
+	db.Close()
+
+	db = mustOpen(t, file)
+	if got := value[string](t, db, all); got != files {
+		t.Errorf("got %q, want %q", got, files)
+	}
+	if got := value[int](t, db, `SELECT count(*) FROM files WHERE server_file = '' AND sending = 0 AND waiting = '' AND retry_at = 0`); got != 2 {
+		t.Errorf("%d files are still to be sent, want 2", got)
 	}
 }

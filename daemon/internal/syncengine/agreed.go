@@ -1,0 +1,89 @@
+package syncengine
+
+import (
+	"time"
+
+	"daemon/internal/chunks"
+)
+
+// Why a file waits, besides outdated and nameTaken.
+const (
+	unreadable = "unreadable"
+	tooLarge   = "too_large"
+	failing    = "failing"
+)
+
+// tryAgain is how long a file waits if something else than an edit may help.
+const tryAgain = time.Hour
+
+// retryAt returns when to try a file again that waits for this reason, or 0 if only a change
+// to the file can help.
+func retryAt(why string, now time.Time) int64 {
+	switch why {
+	case nameTaken, unreadable, failing:
+		return now.Add(tryAgain).Unix()
+	default:
+		return 0
+	}
+}
+
+// row is a file with what the server has of it.
+type row struct {
+	File
+	ServerFile, ServerVersion string
+	ServerExecutable          bool
+	ContentID                 chunks.Name // what's in that version
+	Waiting                   string      // why it can't be uploaded, or empty
+	RetryAt                   int64
+}
+
+// sentFile is a file as it was when it was split.
+type sentFile struct {
+	File      File
+	ContentID chunks.Name
+}
+
+// accepted returns the row after the server took sent. The file may have changed since.
+func accepted(sent sentFile, o Outcome, now row) row {
+	now.Sending, now.Waiting, now.RetryAt = false, "", 0
+	now.ServerFile, now.ServerVersion = o.FileID, o.VersionID
+	now.ServerExecutable, now.ContentID = sent.File.Stat.Executable, sent.ContentID
+	if now.MovedFrom = sent.File.Path; now.MovedFrom == now.Path {
+		now.MovedFrom = ""
+	}
+	switch {
+	case now.Change == Deleted:
+	case now.Stat != sent.File.Stat:
+		now.Change = Edited
+	case now.MovedFrom != "":
+		now.Change = Moved
+	default:
+		now.Change = None
+	}
+	return now
+}
+
+// notSent returns the row after an upload of sent didn't work out. why is a reason to wait,
+// or empty. It returns no row if there's nothing left of the file.
+func notSent(sent File, why string, retry int64, now row) row {
+	now.Sending, now.Waiting, now.RetryAt = false, "", 0
+	if now.ServerFile == "" { // so it's as new as before
+		if now.Change == Deleted {
+			return row{}
+		}
+		now.Change, now.MovedFrom = Added, ""
+	}
+	if now.Change != Deleted && now.Path == sent.Path && now.Stat == sent.Stat {
+		now.Waiting, now.RetryAt = why, retry
+	}
+	return now
+}
+
+// same returns the row of a file whose contents turned out to be what the server has.
+func same(now row) row {
+	now.Waiting, now.RetryAt = "", 0
+	if now.Change = None; now.MovedFrom != "" {
+		now.Change = Moved
+	}
+	return now
+}

@@ -228,12 +228,16 @@ func (w *walk) file(info fs.FileInfo) entry {
 	return entry{
 		// A clock that was set back would make a file busy for long.
 		busy: changed.After(now.Add(-w.quiet)) && !changed.After(now),
-		stat: Stat{
-			Size:       info.Size(),
-			ModifiedNS: info.ModTime().UnixNano(),
-			Inode:      int64(s.Ino),
-			Executable: info.Mode()&0o100 != 0,
-		},
+		stat: statOf(info),
+	}
+}
+
+func statOf(info fs.FileInfo) Stat {
+	return Stat{
+		Size:       info.Size(),
+		ModifiedNS: info.ModTime().UnixNano(),
+		Inode:      int64(system(info).Ino),
+		Executable: info.Mode()&0o100 != 0,
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"path"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -73,6 +74,11 @@ type engine struct {
 	batch  int
 	gone   <-chan struct{} // closed when the folder goes away. Nil without a watcher
 	looked func()          // for tests, whenever what was found is about to be used
+	step   func(string)    // for tests, after each step of an upload
+
+	// table is held during a whole look, and while what the server said is read or saved.
+	// Until a look ends, a file that moved can be in the table as added.
+	table sync.Mutex
 
 	looker  looker
 	queue   *queue
@@ -90,6 +96,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 		report:  report,
 		batch:   batchSize,
 		looked:  func() {},
+		step:    func(string) {},
 		looker:  looker{root: folder.Path, quiet: times.quiet},
 		queue:   newQueue(times.quiet, times.longest),
 		state:   State{Folder: folder},
@@ -192,6 +199,8 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 	if len(paths) == 0 && !all {
 		return nil, nil
 	}
+	e.table.Lock()
+	defer e.table.Unlock()
 	e.compared = 0
 	c := comparison{index: e.index, check: e.here, batch: e.batch}
 	left := newLeftOut()

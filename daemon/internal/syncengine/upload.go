@@ -1,0 +1,516 @@
+package syncengine
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+	"uuid"
+
+	"daemon/internal/chunks"
+)
+
+const (
+	maxFileSize = 100 << 30 // the server takes no more
+
+	// A batch is what's encrypted and sent before the server is told.
+	batchChunks = 100
+	batchBytes  = 8 << 20
+
+	// maxTries is how often a chunk can fail before its files have to wait.
+	maxTries = 5
+)
+
+// errChanged means that a file isn't anymore what it was when it was split.
+var errChanged = errors.New("the file has changed")
+
+// uploader sends files of one folder. Everything it has to remember is in the table before
+// the server hears of it, so it can be stopped at any moment.
+type uploader struct {
+	*engine
+	server  Server
+	library uuid.UUID
+	keys    chunks.Keys
+	sending chan struct{} // has room for as many chunks as may be sent at once
+
+	splitter *chunks.Splitter // these two are only there while they're needed
+	sealer   *chunks.Sealer
+	tries    map[string]int // without any progress, by upload
+}
+
+func newUploader(e *engine, server Server, library uuid.UUID, keys chunks.Keys, sending chan struct{}) *uploader {
+	return &uploader{engine: e, server: server, library: library, keys: keys, sending: sending, tries: map[string]int{}}
+}
+
+// rest frees memory until there's something to do again.
+func (u *uploader) rest() { u.splitter, u.sealer = nil, nil }
+
+// start uploads files together. Those that have changed again are left for later. An error
+// means that it's worth trying again with resume, or with start if it isn't open yet.
+func (u *uploader) start(ctx context.Context, files []row) error {
+	upload := openUpload{id: uuid.New().String()}
+	root, err := os.OpenRoot(u.folder.Path)
+	if err != nil {
+		return u.awayOr(err)
+	}
+	defer root.Close()
+	for _, file := range files {
+		contents, err := u.split(ctx, root, file.File)
+		if err == nil && file.ServerFile != "" && contents.ID == file.ContentID && file.Stat.Executable == file.ServerExecutable {
+			err = u.change(ctx, file, same)
+			if err != nil {
+				return err
+			}
+			continue // it was only touched
+		}
+		switch why := whyNot(err); {
+		case err == nil:
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case !hasMarker(u.folder.Path, u.folder.Marker):
+			return errAway
+		case errors.Is(err, errChanged):
+			u.queue.addFile(file.Path, time.Now())
+			continue
+		default:
+			slog.Warn("can't read a file", "folder", u.folder.Path, "file", file.Path, "err", err)
+			if err := u.change(ctx, file, func(now row) row {
+				now.Waiting, now.RetryAt = why, retryAt(why, time.Now())
+				return now
+			}); err != nil {
+				return err
+			}
+			continue
+		}
+		upload.files = append(upload.files, openFile{sentFile{file.File, contents.ID}, file.ServerFile, file.ServerVersion, contents.Chunks})
+		upload.large = file.Stat.Size > batchBytes
+	}
+	u.step("split")
+	if err := u.save(ctx, &upload); err != nil || len(upload.files) == 0 {
+		return err
+	}
+	u.step("saved")
+	return u.send(ctx, upload, true)
+}
+
+// whyNot returns why a file that can't be read has to wait.
+func whyNot(err error) string {
+	if errors.Is(err, errTooLarge) {
+		return tooLarge
+	}
+	return unreadable
+}
+
+var errTooLarge = errors.New("the file is too large")
+
+// change changes one row, unless the file has changed since.
+func (u *uploader) change(ctx context.Context, file row, to func(now row) row) error {
+	u.table.Lock()
+	defer u.table.Unlock()
+	now, there, err := u.index.row(ctx, u.index.db, file.ID)
+	if err != nil || !there || now.File != file.File {
+		return err
+	}
+	return u.index.setRow(ctx, u.index.db, to(now))
+}
+
+// save keeps an upload in the table. Files that have changed since are left out.
+func (u *uploader) save(ctx context.Context, upload *openUpload) error {
+	u.table.Lock()
+	defer u.table.Unlock()
+	return u.index.atOnce(ctx, func(tx *sql.Tx) error {
+		var files []openFile
+		for _, file := range upload.files {
+			now, there, err := u.index.row(ctx, tx, file.File.ID)
+			if err != nil {
+				return err
+			}
+			if there && now.File == file.File {
+				files = append(files, file)
+			}
+		}
+		if upload.files = files; len(files) == 0 {
+			return nil
+		}
+		return u.index.saveUpload(ctx, tx, *upload)
+	})
+}
+
+// open opens a file to read it. Nothing outside the folder can be opened, wherever links
+// lead by now.
+func (u *uploader) open(root *os.Root, path string) (*os.File, fs.FileInfo, error) {
+	// Without O_NONBLOCK, a pipe that took the file's place would hang.
+	file, err := root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, errChanged
+	}
+	if err != nil {
+		// A link that leads out of the folder is an error of its own kind.
+		if info, now := root.Lstat(path); now != nil || !info.Mode().IsRegular() {
+			return nil, nil, errChanged
+		}
+		return nil, nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errChanged
+	}
+	if err != nil {
+		file.Close()
+		return nil, nil, err
+	}
+	return file, info, nil
+}
+
+// split reads a whole file. It has to look the same before and after, or it could be a mix
+// of two states.
+func (u *uploader) split(ctx context.Context, root *os.Root, file File) (chunks.Contents, error) {
+	if file.Stat.Size > maxFileSize {
+		return chunks.Contents{}, errTooLarge
+	}
+	opened, info, err := u.open(root, file.Path)
+	if err != nil {
+		return chunks.Contents{}, err
+	}
+	defer opened.Close()
+	if statOf(info) != file.Stat {
+		return chunks.Contents{}, errChanged
+	}
+	if u.splitter == nil {
+		if u.splitter, err = chunks.NewSplitter(); err != nil {
+			return chunks.Contents{}, err
+		}
+	}
+	// One byte more than there should be, to notice that it grew.
+	contents, err := u.splitter.Split(&untilDone{ctx, io.LimitReader(opened, file.Stat.Size+1)}, u.keys)
+	if err != nil {
+		return chunks.Contents{}, err
+	}
+	if info, err = opened.Stat(); err != nil {
+		return chunks.Contents{}, err
+	}
+	if statOf(info) != file.Stat || contents.Size != file.Stat.Size {
+		return chunks.Contents{}, errChanged
+	}
+	return contents, nil
+}
+
+// untilDone stops reading when ctx ends.
+type untilDone struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r *untilDone) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+// resume carries on with an upload that's in the table.
+func (u *uploader) resume(ctx context.Context, id string) error {
+	upload, err := u.index.readUpload(ctx, id)
+	if err != nil || len(upload.files) == 0 {
+		return err
+	}
+	return u.send(ctx, upload, false)
+}
+
+// send sends what's missing, and finishes the upload. isNew means that the server hasn't
+// heard of it.
+func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) error {
+	p := newParcel(upload)
+	err := u.try(ctx, p, isNew)
+	if errors.Is(err, ErrNotThere) { // it never heard of it, or the upload ran out
+		err = u.try(ctx, p, true)
+	}
+	if errors.Is(err, ErrNotThere) { // then the id is used up
+		old := p.ID
+		p.ID = uuid.New().String()
+		if err := u.index.renameUpload(ctx, old, p.ID); err != nil {
+			return err
+		}
+		err = u.try(ctx, p, true)
+	}
+	switch {
+	case err == nil:
+		delete(u.tries, upload.id)
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, errChanged):
+		for _, file := range upload.files {
+			u.queue.addFile(file.File.Path, time.Now())
+		}
+		return u.settle(ctx, p, nil, "")
+	case errors.Is(err, ErrInvalid):
+	case errors.Is(err, ErrRefused), errors.Is(err, ErrLinkEnded):
+		if u.tries[p.ID]++; u.tries[p.ID] < maxTries {
+			return err
+		}
+	default:
+		return u.awayOr(err)
+	}
+	slog.Error("an upload fails", "folder", u.folder.Path, "upload", p.ID, "files", len(upload.files), "err", err)
+	return u.settle(ctx, p, nil, failing)
+}
+
+func (u *uploader) awayOr(err error) error {
+	if !hasMarker(u.folder.Path, u.folder.Marker) {
+		return errAway
+	}
+	return err
+}
+
+func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
+	var missing []int
+	var err error
+	if isNew {
+		missing, err = u.server.StartUpload(ctx, u.library.String(), p.Upload)
+	} else if missing, err = u.server.Missing(ctx, p.ID); err == nil && len(missing) > 0 {
+		// The first ones may have arrived just before the daemon stopped.
+		n := min(len(missing), batchChunks)
+		var first []int
+		first, err = u.server.Stored(ctx, p.ID, missing[:n])
+		missing = append(first, missing[n:]...)
+	}
+	if err != nil {
+		return err
+	}
+	u.step("started")
+	for {
+		for len(missing) > 0 {
+			n := p.batch(missing)
+			failed, err := u.sendBatch(ctx, p, missing[:n])
+			if err != nil {
+				return err
+			}
+			if len(failed) < n {
+				delete(u.tries, p.ID)
+			}
+			if missing = missing[n:]; len(failed) > 0 {
+				return fmt.Errorf("%w: %d of %d didn't arrive", ErrRefused, len(failed), n)
+			}
+		}
+		var files []Outcome
+		if files, missing, err = u.server.FinishUpload(ctx, p.ID); err != nil {
+			return err
+		}
+		if len(missing) == 0 {
+			if len(files) != len(p.files) {
+				return fmt.Errorf("%w: %d answers for %d files", ErrInvalid, len(files), len(p.files))
+			}
+			u.step("finished")
+			if err := u.settle(ctx, p, files, ""); err != nil {
+				return err
+			}
+			u.step("settled")
+			return nil
+		}
+	}
+}
+
+// sendBatch sends some chunks, and returns those that the server can't find afterwards.
+func (u *uploader) sendBatch(ctx context.Context, p *parcel, positions []int) (failed []int, err error) {
+	bodies, sealed, err := u.seal(p, positions)
+	if err != nil {
+		return nil, err
+	}
+	links, err := u.server.Links(ctx, p.ID, sealed)
+	if err != nil {
+		return nil, err
+	}
+	u.step("linked")
+	errs := make([]error, len(links))
+	var sending sync.WaitGroup
+	for i, link := range links {
+		sending.Go(func() {
+			select {
+			case <-ctx.Done():
+				errs[i] = ctx.Err()
+				return
+			case u.sending <- struct{}{}:
+			}
+			defer func() { <-u.sending }()
+			if errs[i] = u.server.Send(ctx, link, bodies[i]); errs[i] == nil {
+				u.step("sent")
+			}
+		})
+	}
+	sending.Wait()
+	var arrived []int
+	for i, err := range errs {
+		if err == nil {
+			arrived = append(arrived, positions[i])
+		}
+	}
+	if len(arrived) > 0 {
+		// Even if others failed, so that these never have to be sent again.
+		if failed, err = u.server.Stored(ctx, p.ID, arrived); err != nil {
+			return nil, err
+		}
+		u.step("stored")
+		if len(failed) < len(arrived) {
+			delete(u.tries, p.ID)
+		}
+	}
+	// Trouble with the network comes first. It says nothing about the chunks.
+	var refused error
+	for _, err := range errs {
+		switch {
+		case errors.Is(err, ErrRefused), errors.Is(err, ErrLinkEnded):
+			refused = err
+		case err != nil:
+			return nil, err
+		}
+	}
+	return failed, refused
+}
+
+// seal reads and encrypts chunks.
+func (u *uploader) seal(p *parcel, positions []int) (bodies [][]byte, sealed []Sealed, err error) {
+	root, err := os.OpenRoot(u.folder.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	if u.sealer == nil {
+		if u.sealer, err = chunks.NewSealer(); err != nil {
+			return nil, nil, err
+		}
+	}
+	var (
+		opened *os.File
+		from   = -1 // which file that is
+		buffer []byte
+	)
+	defer func() { opened.Close() }()
+	for _, position := range positions {
+		piece, chunk := p.pieces[position], p.Chunks[position]
+		if piece.file != from {
+			opened.Close()
+			if opened, _, err = u.open(root, p.files[piece.file].File.Path); err != nil {
+				return nil, nil, err
+			}
+			from = piece.file
+		}
+		if cap(buffer) < chunk.Size {
+			buffer = make([]byte, max(chunk.Size, chunks.MinSize))
+		}
+		data := buffer[:chunk.Size]
+		if _, err := opened.ReadAt(data, piece.offset); errors.Is(err, io.EOF) {
+			return nil, nil, errChanged
+		} else if err != nil {
+			return nil, nil, err
+		}
+		if u.keys.Name(data) != chunk.Name {
+			return nil, nil, errChanged
+		}
+		body := u.sealer.Seal(u.keys, u.library, chunk.Name, data)
+		bodies = append(bodies, body)
+		sealed = append(sealed, Sealed{Chunk: position, Size: int64(len(body)), SHA256: sha256.Sum256(body)})
+	}
+	return bodies, sealed, nil
+}
+
+// settle saves what became of an upload, and forgets it. Without outcomes it didn't work
+// out, and why says why its files have to wait, if they do.
+func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, why string) error {
+	u.table.Lock()
+	defer u.table.Unlock()
+	return u.index.atOnce(ctx, func(tx *sql.Tx) error {
+		for i, file := range p.files {
+			now, there, err := u.index.row(ctx, tx, file.File.ID)
+			if err != nil {
+				return err
+			}
+			if !there {
+				continue
+			}
+			var next row
+			if outcomes != nil && outcomes[i].Result == committed {
+				next = accepted(file.sentFile, outcomes[i], now)
+			} else {
+				why := why
+				if outcomes != nil {
+					why = refusal(outcomes[i].Result)
+				}
+				next = notSent(file.File, why, retryAt(why, time.Now()), now)
+			}
+			if next.ID == 0 {
+				err = u.index.removeRow(ctx, tx, now.ID)
+			} else {
+				err = u.index.setRow(ctx, tx, next)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return u.index.removeUpload(ctx, tx, p.ID)
+	})
+}
+
+// refusal returns why a file waits after the server's answer.
+func refusal(result string) string {
+	if result == outdated || result == nameTaken {
+		return result
+	}
+	return failing // a newer server may have others
+}
+
+// parcel is an upload as the server knows it, and where to read its chunks.
+type parcel struct {
+	Upload
+	files  []openFile
+	pieces []piece // for each chunk
+}
+
+type piece struct {
+	file   int
+	offset int64
+}
+
+func newParcel(u openUpload) *parcel {
+	p := &parcel{Upload: Upload{ID: u.id}, files: u.files}
+	positions := map[chunks.Name]int{}
+	for i, file := range u.files {
+		next := NewVersion{FileID: file.serverFile, BasedOn: file.basedOn, Size: file.File.Stat.Size, ContentID: file.ContentID,
+			ModifiedNS: file.File.Stat.ModifiedNS, Executable: file.File.Stat.Executable}
+		if next.FileID == "" {
+			next.Path = file.File.Path
+		}
+		var offset int64
+		for _, chunk := range file.chunks {
+			position, known := positions[chunk.Name]
+			if !known {
+				position = len(p.Chunks)
+				positions[chunk.Name] = position
+				p.Chunks, p.pieces = append(p.Chunks, chunk), append(p.pieces, piece{i, offset})
+			}
+			next.Chunks = append(next.Chunks, position)
+			offset += int64(chunk.Size)
+		}
+		p.Files = append(p.Files, next)
+	}
+	return p
+}
+
+// batch returns how many of the missing chunks to send next.
+func (p *parcel) batch(missing []int) int {
+	size := 0
+	for i, position := range missing {
+		if size += p.Chunks[position].Size; i > 0 && (i == batchChunks || size > batchBytes) {
+			return i
+		}
+	}
+	return len(missing)
+}

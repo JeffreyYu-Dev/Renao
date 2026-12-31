@@ -27,6 +27,7 @@ type File struct {
 	Stat      Stat
 	Change    Change
 	MovedFrom string // the path the server knows, if it's another one
+	Sending   bool   // the server may have it any moment
 }
 
 // entry is a file or folder that was found.

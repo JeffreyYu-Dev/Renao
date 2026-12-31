@@ -267,7 +267,7 @@ func TestOtherDevice(t *testing.T) {
 		t.Errorf("skipped %v", l.skipped)
 	}
 	x := newIndex(t, newDatabase(t), root)
-	files := []File{{1, "a", l.dirs[""]["a"].stat, None, ""}, {2, "drive/x", stat(1), None, ""}}
+	files := []File{{1, "a", l.dirs[""]["a"].stat, None, "", false}, {2, "drive/x", stat(1), None, "", false}}
 	apply(t, x, update{save: files})
 	c := comparison{index: x, check: func() error { return nil }, batch: batchSize}
 	if err := cmp.Or(c.add(t.Context(), listing{entries: l.dirs[""]}), c.finish(t.Context())); err != nil {
