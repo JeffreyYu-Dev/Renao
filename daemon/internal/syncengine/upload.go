@@ -481,6 +481,13 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 			if err != nil {
 				return err
 			}
+			var answer Outcome
+			if outcomes != nil {
+				answer = outcomes[i]
+			}
+			if err := u.answer(ctx, tx, row{File: file.File, ServerFile: file.serverFile}, answer); err != nil {
+				return err
+			}
 			if !there {
 				continue
 			}

@@ -218,3 +218,42 @@ func TestUploadsMigration(t *testing.T) {
 		t.Errorf("%d files are still to be sent, want 2", got)
 	}
 }
+
+func TestDownloadsMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "renao.db")
+	db := openBefore(t, file, "0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql", "0004_accounts.sql", "0005_uploads.sql")
+	exec(t, db, `
+		INSERT INTO folders (id, user_id, path, position, marker, library_id, on_server) VALUES (3, 'ada', '/a', 0, 'ma', 'l', 1);
+		INSERT INTO files (id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from, server_file, server_version, content_id, sending)
+			VALUES (2, 3, '', 'x', 10, 11, 12, 0, 'edited', '', 'f', 'v', x'01', 1);
+		INSERT INTO uploads (id, folder_id, large) VALUES ('u', 3, 0);
+		INSERT INTO upload_files (upload_id, position, file_id, path, size, modified_ns, inode, executable, server_file, based_on, content_id, chunks)
+			VALUES ('u', 0, 2, 'x', 10, 11, 12, 0, 'f', 'v', x'02', x'')`)
+	const (
+		folders = `SELECT group_concat(concat_ws('|', id, user_id, path, position, marker, library_id, on_server)) FROM folders`
+		files   = `SELECT group_concat(concat_ws('|', id, folder_id, name, size, modified_ns, inode, change, server_file, server_version, hex(content_id), sending)) FROM files`
+		uploads = `SELECT group_concat(concat_ws('|', id, folder_id, file_id, path, based_on, hex(upload_files.content_id))) FROM uploads JOIN upload_files ON upload_id = id`
+	)
+	before := map[string]string{}
+	for _, query := range []string{folders, files, uploads} {
+		before[query] = value[string](t, db, query)
+	}
+	db.Close()
+
+	db = mustOpen(t, file)
+	for query, want := range before {
+		if got := value[string](t, db, query); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	// So everything that the server has is asked for once.
+	if got := value[int](t, db, `SELECT heard FROM folders`); got != 0 {
+		t.Errorf("it heard of %d", got)
+	}
+	exec(t, db, `INSERT INTO incoming (folder_id, server_file, version, change, dir, name, size, modified_ns, executable, content_id, deleted)
+		VALUES (3, 'g', 'w', 1, '', 'y', 1, 1, 0, x'03', 0)`)
+	exec(t, db, `DELETE FROM folders WHERE id = 3`)
+	if got := value[int](t, db, `SELECT count(*) FROM incoming`); got != 0 {
+		t.Errorf("%d are left without their folder", got)
+	}
+}

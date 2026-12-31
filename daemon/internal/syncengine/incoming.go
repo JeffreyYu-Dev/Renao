@@ -1,0 +1,186 @@
+package syncengine
+
+import (
+	"context"
+	"database/sql"
+	"path"
+)
+
+const (
+	selectIncoming = `
+		SELECT id, server_file, version, change, dir, name, size, modified_ns, executable, content_id, deleted, waiting, retry_at, behind,
+			doing, put_size, put_modified_ns, put_inode, put_executable, put_version, put_content_id, put_version_executable
+		FROM incoming WHERE folder_id = ? AND `
+
+	// Conditions for rows.
+	isAt       = `dir = ? AND name = ?`
+	isOnServer = `server_file <> '' AND server_file = ?`
+
+	// What waits for something here to happen, and not for time to pass.
+	waitsForUs = `waiting <> '' AND waiting IN ('queued', 'outdated', 'name_taken')`
+
+	letGo         = `UPDATE incoming SET waiting = '', retry_at = 0, behind = 0 WHERE folder_id = ? AND `
+	releaseFile   = letGo + `server_file = ? AND ` + waitsForUs
+	releaseBehind = letGo + `behind <> 0 AND behind = ? AND ` + waitsForUs
+	releaseEach   = letGo + waitsForUs
+)
+
+// incoming returns the news for which condition is true.
+func (x index) incoming(ctx context.Context, db executor, condition string, args ...any) ([]incoming, error) {
+	found, err := db.QueryContext(ctx, selectIncoming+condition, append([]any{x.folder}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer found.Close()
+	var list []incoming
+	for found.Next() {
+		var (
+			in              incoming
+			dir, name       string
+			id, putID       []byte
+			r, put, putStat = &in.Remote, &in.Put, &in.Put.Stat
+		)
+		if err := found.Scan(&in.ID, &r.FileID, &r.VersionID, &r.Change, &dir, &name, &r.Size, &r.ModifiedNS, &r.Executable, &id, &r.Deleted,
+			&in.Waiting, &in.RetryAt, &in.Behind, &in.Doing, &putStat.Size, &putStat.ModifiedNS, &putStat.Inode, &putStat.Executable,
+			&put.Version, &putID, &put.Executable); err != nil {
+			return nil, err
+		}
+		in.Path = path.Join(dir, name)
+		copy(in.ContentID[:], id)
+		copy(put.ContentID[:], putID)
+		list = append(list, in)
+	}
+	return list, found.Err()
+}
+
+// heard returns the library's last change that this folder has heard of.
+func (x index) heard(ctx context.Context) (change int64, err error) {
+	err = x.db.QueryRowContext(ctx, `SELECT heard FROM folders WHERE id = ?`, x.folder).Scan(&change)
+	return change, err
+}
+
+// hear saves what the server said, and how far that goes. answered has, for some files, the
+// change that the server answered with since it was asked for list. What's older than that is
+// left out, and so is what this computer has already.
+func (x index) hear(ctx context.Context, list []Remote, answered map[string]int64) error {
+	if len(list) == 0 {
+		return nil
+	}
+	return x.atOnce(ctx, func(tx *sql.Tx) error {
+		last := int64(0)
+		for _, r := range list {
+			last = max(last, r.Change)
+			if r.Change < answered[r.FileID] {
+				continue
+			}
+			mine, err := x.first(ctx, tx, isOnServer, r.FileID)
+			if err != nil {
+				return err
+			}
+			if do, _, _ := decide(incoming{Remote: r}, mine, nil); do == toForget {
+				err = x.outdate(ctx, tx, r.FileID, r.Change+1)
+			} else {
+				err = x.keep(ctx, tx, r)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE folders SET heard = max(heard, ?) WHERE id = ?`, last, x.folder)
+		return err
+	})
+}
+
+// first returns the row for which condition is true, or nil.
+func (x index) first(ctx context.Context, db executor, condition string, args ...any) (*row, error) {
+	rows, err := x.rowsIn(ctx, db, condition+` LIMIT 1`, args...)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// keep saves news, unless there's newer news about the same file.
+func (x index) keep(ctx context.Context, tx *sql.Tx, r Remote) error {
+	dir, name := split(r.Path)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO incoming (folder_id, server_file, version, change, dir, name, size, modified_ns, executable, content_id, deleted)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (folder_id, server_file) DO UPDATE SET
+			version = excluded.version, change = excluded.change, dir = excluded.dir, name = excluded.name, size = excluded.size,
+			modified_ns = excluded.modified_ns, executable = excluded.executable, content_id = excluded.content_id,
+			deleted = excluded.deleted, waiting = '', retry_at = 0, behind = 0
+			WHERE excluded.change > change`,
+		x.folder, r.FileID, r.VersionID, r.Change, dir, name, r.Size, r.ModifiedNS, r.Executable, r.ContentID[:], r.Deleted)
+	return err
+}
+
+// outdate forgets news about a file from before change, because newer news is still to come.
+func (x index) outdate(ctx context.Context, tx *sql.Tx, serverFile string, change int64) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM incoming WHERE folder_id = ? AND server_file = ? AND change < ? AND doing = ''`,
+		x.folder, serverFile, change)
+	return err
+}
+
+// hold lets news wait. behind is the row that's in its way, or 0.
+func (x index) hold(ctx context.Context, db executor, id int64, why Reason, behind, retry int64) error {
+	_, err := db.ExecContext(ctx, `UPDATE incoming SET waiting = ?, behind = ?, retry_at = ? WHERE id = ? AND folder_id = ?`,
+		why, behind, retry, id, x.folder)
+	return err
+}
+
+// release lets the news go on that waited for this file on the server, or for this row.
+func (x index) release(ctx context.Context, tx *sql.Tx, serverFile string, id int64) error {
+	if _, err := tx.ExecContext(ctx, releaseFile, x.folder, serverFile); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, releaseBehind, x.folder, id)
+	return err
+}
+
+// releaseAll lets all news go on that waited for something here.
+func (x index) releaseAll(ctx context.Context) error {
+	_, err := x.db.ExecContext(ctx, releaseEach, x.folder)
+	return err
+}
+
+// hear asks the server what's new, and says whether there may be more.
+func (e *engine) hear(ctx context.Context, server Server, library string) (more bool, err error) {
+	e.table.Lock()
+	after, err := e.index.heard(ctx)
+	if err == nil {
+		e.answered = map[string]int64{}
+	}
+	e.table.Unlock()
+	if err != nil {
+		return false, err
+	}
+	list, err := server.ChangesAfter(ctx, library, after)
+	e.table.Lock()
+	defer e.table.Unlock()
+	answered := e.answered
+	e.answered = nil
+	if err != nil {
+		return false, err
+	}
+	return len(list) == maxListed, e.index.hear(ctx, list, answered)
+}
+
+// answer notes that the server answered about the file in now. What was heard before that is old,
+// and other news may have waited for it.
+func (e *engine) answer(ctx context.Context, tx *sql.Tx, now row, o Outcome) error {
+	if o.FileID != "" {
+		if err := e.index.outdate(ctx, tx, o.FileID, o.Change); err != nil {
+			return err
+		}
+		if e.answered != nil {
+			e.answered[o.FileID] = max(e.answered[o.FileID], o.Change)
+		}
+	}
+	if o.FileID != now.ServerFile {
+		if err := e.index.release(ctx, tx, o.FileID, now.ID); err != nil {
+			return err
+		}
+	}
+	return e.index.release(ctx, tx, now.ServerFile, now.ID)
+}

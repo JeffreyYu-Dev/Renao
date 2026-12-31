@@ -484,6 +484,51 @@ func (s *memoryServer) Listen(ctx context.Context, libraries []string, news func
 	}
 }
 
+// mustHave returns the file that's at path now.
+func (s *memoryServer) mustHave(t testing.TB, path string) (id string, f *memoryFile) {
+	t.Helper()
+	for id, f := range s.files {
+		if f.path == path && !f.deleted {
+			return id, f
+		}
+	}
+	t.Fatalf("the server has no %s", path)
+	return "", nil
+}
+
+// edit is an edit on another computer.
+func (s *memoryServer) edit(t testing.TB, path, content string) {
+	t.Helper()
+	sealer, err := chunks.NewSealer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, f := s.mustHave(t, path)
+	name := testKeys(t).Name([]byte(content))
+	s.bucket[name] = sealer.Seal(testKeys(t), uuid.MustParse(testLibrary), name, []byte(content))
+	s.versions++
+	f.history = append(f.history, memoryVersion{id: fmt.Sprint("elsewhere ", s.versions), content: []byte(content),
+		chunks: []chunks.Chunk{{Name: name, Size: len(content)}}})
+	s.changed(f)
+}
+
+// touch gives the file at path a new number, as moving it away and back would.
+func (s *memoryServer) touch(t testing.TB, path string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, f := s.mustHave(t, path)
+	s.changed(f)
+}
+
+func (s *memoryServer) newestOf(id string) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.files[id].newest().content
+}
+
 // contents returns what's there now, by path.
 func (s *memoryServer) contents() map[string]string {
 	s.mu.Lock()

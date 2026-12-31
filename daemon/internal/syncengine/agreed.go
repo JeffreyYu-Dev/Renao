@@ -6,15 +6,20 @@ import (
 	"daemon/internal/chunks"
 )
 
-// Reason is why a file can't be uploaded for now. It's empty if it can.
+// Reason is why a file can't be uploaded or downloaded for now. It's empty if it can.
 type Reason string
 
 const (
 	Outdated   Reason = "outdated"   // the file was changed on another computer first
-	NameTaken  Reason = "name_taken" // another file has that name on the server
+	NameTaken  Reason = "name_taken" // another file has that name on the other side
 	Unreadable Reason = "unreadable"
 	TooLarge   Reason = "too_large"
-	Failing    Reason = "failing" // the server or the bucket doesn't accept it
+	Failing    Reason = "failing" // the server or the bucket doesn't accept it, or doesn't have it
+
+	// Only for downloads.
+	Queued     Reason = "queued"  // something else comes first
+	NoRoom     Reason = "no_room" // on this computer's disk
+	Unwritable Reason = "unwritable"
 )
 
 // tryAgain is how long a file waits if something else than an edit may help.
@@ -24,7 +29,7 @@ const tryAgain = time.Hour
 // to the file can help.
 func retryAt(why Reason, now time.Time) int64 {
 	switch why {
-	case NameTaken, Unreadable, Failing:
+	case NameTaken, Unreadable, Failing, NoRoom, Unwritable:
 		return now.Add(tryAgain).Unix()
 	default:
 		return 0

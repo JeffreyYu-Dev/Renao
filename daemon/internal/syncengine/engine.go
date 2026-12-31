@@ -96,13 +96,15 @@ type engine struct {
 
 	// table is held during a whole look, and while what the server said is read or saved.
 	// Until a look ends, a file that moved can be in the table as added. While files are
-	// uploaded, it also guards what's below up to stale.
+	// uploaded, it also guards what's below up to answered.
 	table   sync.Mutex
 	state   State
 	leftOut leftOut
 	looks   int       // that have ended
 	told    time.Time // when the state was last counted
 	stale   bool      // and whether something was uploaded since
+	// While the server is asked what's new: what it answered meanwhile about files, by their id there.
+	answered map[string]int64
 
 	looker looker
 	queue  *queue
@@ -269,6 +271,9 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 	// If it went away meanwhile, that explains any error.
 	if away := e.here(); away != nil {
 		return nil, away
+	}
+	if err == nil && (all || c.touched) {
+		err = e.index.releaseAll(ctx) // it may have been what others waited for
 	}
 	if err != nil {
 		return nil, err

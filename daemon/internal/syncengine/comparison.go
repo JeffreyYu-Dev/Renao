@@ -31,6 +31,7 @@ type comparison struct {
 	busy  map[int64]bool // the inodes of new files that are busy
 
 	waiting update // what's still to be saved
+	touched bool   // whether anything happened to a file that was known
 }
 
 // add compares one folder. A folder that never comes says nothing about its files.
@@ -147,6 +148,7 @@ func (c *comparison) save(ctx context.Context) error {
 	if err := c.index.apply(ctx, c.waiting); err != nil {
 		return err
 	}
+	c.touched = c.touched || len(c.waiting.remove) > 0 || slices.ContainsFunc(c.waiting.save, func(f File) bool { return f.ID != 0 })
 	c.waiting = update{}
 	return nil
 }

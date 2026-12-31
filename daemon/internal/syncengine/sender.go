@@ -290,6 +290,9 @@ func (s *sender) changed(ctx context.Context, rows []row, outcomes []Outcome) er
 			if err != nil {
 				return err
 			}
+			if err := s.answer(ctx, tx, sent, outcomes[i]); err != nil {
+				return err
+			}
 			if !there {
 				continue
 			}
