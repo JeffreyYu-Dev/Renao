@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -739,7 +740,7 @@ func TestChangedWhileDownloading(t *testing.T) {
 			r.step = func(step string) {
 				if step == "complete" {
 					r.step = func(step string) {
-						if step == "saved" && test.want["file"] != "second" && disk(t, r.folder.Path)["file"] == "second" {
+						if step == "saved" && what != "edited there" && test.want["file"] != "second" && disk(t, r.folder.Path)["file"] == "second" {
 							t.Error("the older version was put")
 						}
 					}
@@ -760,6 +761,37 @@ func TestChangedWhileDownloading(t *testing.T) {
 			r.expect(test.want)
 		})
 	}
+}
+
+// A file that's edited there again and again still arrives here: what was finished is put in
+// place, although there's something newer by then.
+func TestOftenEdited(t *testing.T) {
+	t.Parallel()
+	r := newReceiving(t)
+	r.server.create(t, "file", "0")
+	r.pass()
+	r.see()
+	r.server.edit(t, "file", "1")
+	edits := 1
+	var put []string
+	r.step = func(at string) {
+		switch {
+		case at == "complete" && edits < 5:
+			edits++
+			r.server.edit(t, "file", fmt.Sprint(edits))
+			r.hearNow()
+		case at == "saved":
+			put = append(put, disk(t, r.folder.Path)["file"])
+		}
+	}
+	r.pass()
+	if want := []string{"1", "2", "3", "4", "5"}; !slices.Equal(put, want) {
+		t.Errorf("it put %q in place, want %q", put, want)
+	}
+	r.step = func(string) {}
+	r.see()
+	r.expect(map[string]string{"file": "5"})
+	expectChanges(t, r.index)
 }
 
 // An unfinished download that nobody needs anymore doesn't stay, whoever finds that out.
@@ -951,6 +983,134 @@ func TestNewsBeforeAnswer(t *testing.T) {
 				r.agree(up, want)
 			})
 		}
+	}
+}
+
+// The answer to a new file's upload is lost, and somebody else changes that file. The news is about
+// a file that this computer doesn't know as its own yet.
+func TestNewsOfNewFile(t *testing.T) {
+	for what, test := range map[string]struct {
+		then func(t *testing.T, s *memoryServer)
+		want map[string]string
+	}{
+		"nothing": {func(t *testing.T, s *memoryServer) {}, map[string]string{"file": "mine"}},
+		"edited":  {func(t *testing.T, s *memoryServer) { s.edit(t, "file", "theirs") }, map[string]string{"file": "theirs"}},
+		"deleted": {func(t *testing.T, s *memoryServer) { s.delete(t, "file") }, map[string]string{}},
+		"moved": {func(t *testing.T, s *memoryServer) {
+			id, f := s.mustHave(t, "file")
+			if _, err := s.SendChanges(t.Context(), testLibrary, []FileChange{{FileID: id, BasedOn: f.newest().id, Path: "moved"}}); err != nil {
+				t.Fatal(err)
+			}
+		}, map[string]string{"moved": "mine"}},
+	} {
+		for _, crash := range []bool{false, true} {
+			t.Run(fmt.Sprint(what, ", after a crash: ", crash), func(t *testing.T) {
+				t.Parallel()
+				r := newReceiving(t)
+				up := r.sender()
+				writeBytes(t, r.folder, "file", []byte("mine"))
+				r.see()
+				r.server.after = func(call string) error {
+					if call == "finish" {
+						r.server.after = func(string) error { return nil }
+						return errOffline
+					}
+					return nil
+				}
+				if err := up.everything(t.Context()); !errors.Is(err, errOffline) {
+					t.Fatal("the answer wasn't lost", err)
+				}
+				test.then(t, r.server)
+				if crash { // all that's left is in the table
+					r.engine.unsettled, up = true, r.sender()
+				}
+				r.pass() // the news comes before the answer
+				if err := up.everything(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				r.agree(up, test.want)
+			})
+		}
+	}
+}
+
+// New files of others wait only while an answer may be about them, and not during a whole upload.
+func TestOthersNewFiles(t *testing.T) {
+	for _, test := range []struct {
+		call  string
+		known bool // it's an edit of a file that the server has
+		want  bool
+	}{{"start", false, true}, {"stored", false, true}, {"finish", false, false}, {"finish", true, true}} {
+		t.Run(fmt.Sprint(test.call, " ", test.known), func(t *testing.T) {
+			t.Parallel()
+			r := newReceiving(t)
+			up := r.sender()
+			if test.known {
+				r.server.create(t, "mine", "before")
+				r.pass()
+				r.see()
+			}
+			writeBytes(t, r.folder, "mine", []byte("mine"))
+			r.see()
+			came := false
+			r.server.after = func(call string) error {
+				if call == test.call {
+					r.server.after = func(string) error { return nil }
+					came = true
+					r.server.create(t, "theirs", "theirs")
+					r.pass()
+					if _, here := disk(t, r.folder.Path)["theirs"]; here != test.want {
+						t.Errorf("it's here: %v, want %v", here, test.want)
+					}
+				}
+				return nil
+			}
+			if err := up.everything(t.Context()); err != nil || !came {
+				t.Fatal(came, err)
+			}
+			r.pass()
+			r.see()
+			r.expect(map[string]string{"mine": "mine", "theirs": "theirs"})
+		})
+	}
+}
+
+// Nobody knows whether an upload from before an update was finished, until the server says that
+// it wasn't. From then on, others' files don't have to wait for the rest of it.
+func TestUploadWasntFinished(t *testing.T) {
+	t.Parallel()
+	r := newReceiving(t)
+	up := r.sender()
+	writeBytes(t, r.folder, "mine", []byte("mine"))
+	r.see()
+	r.server.before = func(call string) error {
+		if call == "links" {
+			return errOffline
+		}
+		return nil
+	}
+	if err := up.everything(t.Context()); !errors.Is(err, errOffline) {
+		t.Fatal(err)
+	}
+	if _, err := r.index.db.Exec(`UPDATE uploads SET asked = 1`); err != nil {
+		t.Fatal(err)
+	}
+	r.server.create(t, "theirs", "theirs")
+	r.pass()
+	if news := arrivals(t, r.index); len(news) != 1 || news[0].Waiting != Queued {
+		t.Fatalf("got %+v", news)
+	}
+	came := false
+	r.server.before = func(call string) error {
+		if call == "links" && !came {
+			came = true
+			r.pass()
+			r.expect(map[string]string{"mine": "mine", "theirs": "theirs"})
+		}
+		return nil
+	}
+	if err := up.everything(t.Context()); err != nil || !came {
+		t.Fatal(came, err)
 	}
 }
 

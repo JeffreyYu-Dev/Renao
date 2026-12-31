@@ -40,7 +40,7 @@ func newLanes(limits Limits) [2]*lane {
 	atOnce := max(limits.AtOnce, 1)
 	sending := make(chan struct{}, atOnce)
 	small, large := newLane(sending), newLane(sending)
-	large.large = true
+	large.large, large.room = true, small.room
 	// One is left for small files, even if the network is slow or stuck.
 	large.most = make(chan struct{}, max(atOnce-1, 1))
 	return [2]*lane{small, large}
@@ -54,6 +54,7 @@ type lane struct {
 	turn    chan *tools   // whoever has the tools has the turn
 	most    chan struct{} // has room for the chunks that this lane may send or fetch at once
 	sending chan struct{} // the same for all lanes together
+	room    *room         // on the disks, for all lanes together
 }
 
 // tools need a lot of memory, so there's one of each in a lane, and none when it rests.
@@ -63,7 +64,7 @@ type tools struct {
 }
 
 func newLane(sending chan struct{}) *lane {
-	l := &lane{limit: batchBytes, turn: make(chan *tools, 1), most: make(chan struct{}, cap(sending)), sending: sending}
+	l := &lane{limit: batchBytes, turn: make(chan *tools, 1), most: make(chan struct{}, cap(sending)), sending: sending, room: newRoom()}
 	l.turn <- &tools{}
 	return l
 }

@@ -1,6 +1,11 @@
 -- The library's last change that this folder has heard of. What it says is in incoming.
 ALTER TABLE folders ADD COLUMN heard INTEGER NOT NULL DEFAULT 0;
 
+-- The server was asked to finish an upload, and hasn't answered yet. So it may have files that
+-- nobody here knows by their ids there. That can be so for any upload from before this.
+ALTER TABLE uploads ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
+UPDATE uploads SET asked = 1;
+
 -- What the server has that isn't here yet.
 CREATE TABLE incoming (
     id           INTEGER PRIMARY KEY,

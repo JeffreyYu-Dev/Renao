@@ -331,6 +331,11 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 	}
 	u.step("started")
 	for {
+		if len(missing) > 0 && p.asked {
+			if err := u.notFinished(ctx, p); err != nil {
+				return err
+			}
+		}
 		for len(missing) > 0 {
 			n := p.batch(missing)
 			failed, err := u.sendBatch(ctx, p, missing[:n])
@@ -340,6 +345,12 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 			if missing = missing[n:]; len(failed) > 0 {
 				return fmt.Errorf("%w: %d of %d didn't arrive", ErrRefused, len(failed), n)
 			}
+		}
+		if !p.asked {
+			if err := u.index.setAsked(ctx, u.index.db, p.ID, true); err != nil {
+				return err
+			}
+			p.asked = true
 		}
 		var files []Outcome
 		if files, missing, err = u.server.FinishUpload(ctx, p.ID); err != nil {
@@ -357,6 +368,20 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 			return nil
 		}
 	}
+}
+
+// notFinished notes that the server didn't finish an upload yet, so no news can be about it.
+func (u *uploader) notFinished(ctx context.Context, p *parcel) error {
+	u.table.Lock()
+	defer u.table.Unlock()
+	if err := u.index.atOnce(ctx, func(tx *sql.Tx) error {
+		return errors.Join(u.index.setAsked(ctx, tx, p.ID, false), u.index.releaseUnknown(ctx, tx))
+	}); err != nil {
+		return err
+	}
+	p.asked = false
+	u.more()
+	return nil
 }
 
 // sendBatch sends some chunks, and returns those that the server can't find afterwards.
@@ -516,7 +541,10 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 				return err
 			}
 		}
-		return u.index.removeUpload(ctx, tx, p.ID)
+		if err := u.index.removeUpload(ctx, tx, p.ID); err != nil {
+			return err
+		}
+		return u.index.releaseUnknown(ctx, tx)
 	})
 	if err != nil {
 		return err
@@ -542,6 +570,7 @@ type parcel struct {
 	Upload
 	files  []openFile
 	pieces []piece // for each chunk
+	asked  bool    // the server was asked to finish it, and may have
 }
 
 type piece struct {
@@ -550,7 +579,7 @@ type piece struct {
 }
 
 func newParcel(u openUpload) *parcel {
-	p := &parcel{Upload: Upload{ID: u.id}, files: u.files}
+	p := &parcel{Upload: Upload{ID: u.id}, files: u.files, asked: u.asked}
 	positions := map[chunks.Name]int{}
 	for i, file := range u.files {
 		next := NewVersion{FileID: file.serverFile, BasedOn: file.basedOn, Size: file.File.Stat.Size, ContentID: file.ContentID,

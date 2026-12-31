@@ -21,6 +21,7 @@ const chunkBytes = 36
 type openUpload struct {
 	id    string
 	large bool
+	asked bool // the server was asked to finish it, and may have
 	files []openFile
 }
 
@@ -257,7 +258,7 @@ func (x index) saveUpload(ctx context.Context, tx *sql.Tx, u openUpload) error {
 // readUpload returns an upload, or one without files if there's none.
 func (x index) readUpload(ctx context.Context, id string) (openUpload, error) {
 	u := openUpload{id: id}
-	err := x.db.QueryRowContext(ctx, `SELECT large FROM uploads WHERE id = ? AND folder_id = ?`, id, x.folder).Scan(&u.large)
+	err := x.db.QueryRowContext(ctx, `SELECT large, asked FROM uploads WHERE id = ? AND folder_id = ?`, id, x.folder).Scan(&u.large, &u.asked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, nil
 	}
@@ -297,6 +298,21 @@ func (x index) readUpload(ctx context.Context, id string) (openUpload, error) {
 func (x index) renameUpload(ctx context.Context, from, to string) error {
 	_, err := x.db.ExecContext(ctx, `UPDATE uploads SET id = ? WHERE id = ?`, to, from)
 	return err
+}
+
+// setAsked notes whether the server was asked to finish an upload, and hasn't answered.
+func (x index) setAsked(ctx context.Context, db executor, id string, asked bool) error {
+	_, err := db.ExecContext(ctx, `UPDATE uploads SET asked = ? WHERE id = ?`, asked, id)
+	return err
+}
+
+// mayBeOurs says whether a file on the server that nobody here knows may be one from here, because
+// the answer to its upload isn't here yet.
+func (x index) mayBeOurs(ctx context.Context, tx *sql.Tx) (maybe bool, err error) {
+	err = tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM uploads WHERE folder_id = ? AND asked
+			AND EXISTS (SELECT 1 FROM upload_files WHERE upload_id = uploads.id AND server_file = ''))`, x.folder).Scan(&maybe)
+	return maybe, err
 }
 
 func (x index) removeUpload(ctx context.Context, tx *sql.Tx, id string) error {

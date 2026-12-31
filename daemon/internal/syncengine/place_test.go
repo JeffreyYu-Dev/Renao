@@ -465,6 +465,67 @@ func TestTwoEdits(t *testing.T) {
 	p.expectClean()
 }
 
+// Somebody saved the old file in the last instant, and now its folder is closed. The edit goes
+// where there's room for it, or waits in .renao/incoming until there is.
+func TestCantGiveBack(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write everywhere")
+	}
+	for _, all := range []bool{false, true} {
+		t.Run(fmt.Sprint("the top is closed too: ", all), func(t *testing.T) {
+			db := newDatabase(t)
+			p := newPlacing(t, db, newFolder(t, db))
+			if err := os.Mkdir(filepath.Join(p.folder.Path, "d"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeBytes(t, p.folder, "d/file", []byte("before"))
+			p.agree()
+			f := p.download(p.news(rowAt(t, p.index, "d/file").ServerFile, "d/file", []byte("downloaded"), nil), []byte("downloaded"))
+			open, err := os.OpenFile(filepath.Join(p.folder.Path, "d/file"), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer open.Close()
+			chmod := func(mode os.FileMode) {
+				err := os.Chmod(filepath.Join(p.folder.Path, "d"), mode)
+				if all {
+					err = errors.Join(err, os.Chmod(p.folder.Path, mode))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { chmod(0o700) })
+			p.step = func(at string) {
+				if at == "swapped" {
+					if _, err := open.WriteAt([]byte("my own edit"), 0); err != nil {
+						t.Error(err)
+					}
+					chmod(0o500)
+				}
+			}
+			if err := p.put(t.Context(), []finished{f}); (err != nil) != all {
+				t.Errorf("got %v", err)
+			}
+			p.step = func(string) {}
+			if all {
+				if _, err := p.look(t.Context(), nil, true); err == nil {
+					t.Error("it looks for changes while an edit isn't back")
+				}
+			}
+			chmod(0o700)
+			p = p.restart()
+			p.see()
+			if got := disk(t, p.folder.Path); !slices.Contains(contentsOf(got), "my own edit") {
+				t.Errorf("it's lost: %q", got)
+			}
+			if left, err := p.index.incoming(t.Context(), db, selectDoing); err != nil || len(left) > 0 {
+				t.Errorf("it's still doing %+v, %v", left, err)
+			}
+		})
+	}
+}
+
 func TestKeptName(t *testing.T) {
 	at := time.Date(2026, 12, 31, 14, 5, 59, 0, time.Local)
 	for _, test := range []struct {

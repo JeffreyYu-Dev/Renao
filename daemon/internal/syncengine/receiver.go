@@ -330,6 +330,14 @@ func (r *receiver) consider(ctx context.Context, tx *sql.Tx, g *ground, in *inco
 		if mine, err = r.index.first(ctx, tx, isOnServer, in.FileID); err != nil {
 			return toWait, nil, err
 		}
+		if mine == nil {
+			if maybe, err := r.index.mayBeOurs(ctx, tx); err != nil {
+				return toWait, nil, err
+			} else if maybe {
+				r.stale = true
+				return toWait, nil, r.index.hold(ctx, tx, in.ID, Queued, 0, 0)
+			}
+		}
 		var there *row
 		if !in.Deleted && (mine == nil || mine.Change == Deleted) {
 			if there, err = r.holder(ctx, tx, g, in.Path); err != nil {
@@ -428,7 +436,8 @@ func (r *receiver) claim(ctx context.Context) (files []wanted, err error) {
 	return files, nil
 }
 
-// place puts what was downloaded in place, unless something has changed since.
+// place puts what was downloaded in place, unless it isn't wanted there anymore. If there's a newer
+// version by now, that one comes next. Or a file that's edited often would never arrive.
 func (r *receiver) place(ctx context.Context, done []finished) error {
 	r.table.Lock()
 	defer r.table.Unlock()
@@ -443,7 +452,7 @@ func (r *receiver) place(ctx context.Context, done []finished) error {
 			if err != nil {
 				return err
 			}
-			if len(now) == 0 || now[0].VersionID != f.in.VersionID {
+			if len(now) == 0 {
 				continue
 			}
 			do, mine, err := r.consider(ctx, tx, g, &now[0])
@@ -454,7 +463,10 @@ func (r *receiver) place(ctx context.Context, done []finished) error {
 				r.fresh = true
 			}
 			if do == toDownload {
-				ready = append(ready, finished{in: now[0], mine: mine, stat: f.stat})
+				in := now[0]
+				in.VersionID, in.ContentID, in.Executable, in.Size, in.ModifiedNS =
+					f.in.VersionID, f.in.ContentID, f.in.Executable, f.in.Size, f.in.ModifiedNS
+				ready = append(ready, finished{in: in, mine: mine, stat: f.stat})
 			}
 		}
 		return nil

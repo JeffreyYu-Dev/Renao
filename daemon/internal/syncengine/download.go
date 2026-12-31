@@ -73,6 +73,7 @@ func (d *downloader) get(ctx context.Context, files []wanted) (done []finished, 
 			d.lane.pass(tools)
 		}
 	}()
+	defer d.lane.room.forget(d)
 	mode, err := d.prepare(files)
 	if err != nil {
 		return nil, err
@@ -167,8 +168,58 @@ func (d *downloader) list(ctx context.Context, files []wanted) ([]*download, err
 	return all, nil
 }
 
-// begin finds out what's here already, in an unfinished file or in the one that's replaced, and
-// whether there's room for the rest.
+// room is what files that are being downloaded still need on each drive. Folders take turns, so
+// what one still needs isn't free for another.
+type room struct {
+	mu    sync.Mutex
+	needs map[*downloader]need
+}
+
+type need struct {
+	drive uint64
+	bytes int64
+}
+
+func newRoom() *room { return &room{needs: map[*downloader]need{}} }
+
+// ask says whether there's room for that many bytes more, and keeps it for d.
+func (r *room) ask(d *downloader, drive uint64, bytes int64, free func() (int64, error)) (ok bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	left, err := free()
+	if err != nil {
+		return false, err
+	}
+	for _, other := range r.needs {
+		if other.drive == drive {
+			left -= other.bytes
+		}
+	}
+	if left-bytes < keepFree {
+		return false, nil
+	}
+	r.needs[d] = need{drive, r.needs[d].bytes + bytes}
+	return true, nil
+}
+
+// wrote notes that d needs less now.
+func (r *room) wrote(d *downloader, bytes int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n, any := r.needs[d]; any {
+		n.bytes = max(n.bytes-bytes, 0)
+		r.needs[d] = n
+	}
+}
+
+func (r *room) forget(d *downloader) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.needs, d)
+}
+
+// begin finds out whether there's room, and what's here already, in an unfinished file or in the
+// one that's replaced.
 func (d *downloader) begin(ctx context.Context, tools *tools, all []*download) error {
 	g, err := openGround(d.folder)
 	if err != nil {
@@ -176,7 +227,6 @@ func (d *downloader) begin(ctx context.Context, tools *tools, all []*download) e
 	}
 	defer g.close()
 	d.arrived.Store(0) // it's counted again
-	var reserved int64
 	for _, one := range all {
 		if one.out {
 			continue
@@ -184,34 +234,13 @@ func (d *downloader) begin(ctx context.Context, tools *tools, all []*download) e
 		if len(g.spots) > maxSpots {
 			g.forget()
 		}
-		err := d.findHere(ctx, tools, g, one)
-		if err == nil && len(one.missing) > 0 {
-			var free int64
-			if free, err = d.freeSpace(g.incoming.dir); err == nil {
-				if need := one.left(); free-reserved-need < keepFree {
-					err = unix.ENOSPC
-				} else {
-					reserved += need
-				}
-			}
-		}
-		if err != nil {
+		if err := d.findHere(ctx, tools, g, one); err != nil {
 			if err := d.fail(ctx, one, g, err); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// left returns how many bytes are still missing.
-func (d *download) left() (size int64) {
-	for _, places := range d.missing {
-		for _, nth := range places {
-			size += int64(d.chunks[nth].Size)
-		}
-	}
-	return size
 }
 
 func (d *downloader) findHere(ctx context.Context, tools *tools, g *ground, one *download) error {
@@ -223,6 +252,14 @@ func (d *downloader) findHere(ctx context.Context, tools *tools, g *ground, one 
 	info, err := file.Stat()
 	if err != nil {
 		return err
+	}
+	// A file can have gaps, which need room as well.
+	if need := one.in.Size - system(info).Blocks*512; need > 0 {
+		if ok, err := d.lane.room.ask(d, uint64(system(g.info).Dev), need, func() (int64, error) { return d.freeSpace(g.incoming.dir) }); err != nil {
+			return err
+		} else if !ok {
+			return unix.ENOSPC
+		}
 	}
 	if info.Size() > 0 {
 		var buffer []byte
@@ -318,6 +355,10 @@ func openUnfinished(g *ground, one *download, create bool) (*os.File, error) {
 		flags |= os.O_CREATE
 	}
 	file, err := g.incoming.root.OpenFile(one.in.VersionID, flags, 0o600)
+	if errors.Is(err, fs.ErrPermission) && g.incoming.root.Chmod(one.in.VersionID, 0o600) == nil {
+		// It was finished already, and has the permissions of the file that it's for.
+		file, err = g.incoming.root.OpenFile(one.in.VersionID, flags, 0o600)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +401,7 @@ func (d *downloader) write(one *download, to *os.File, name chunks.Name, data []
 		if _, err := to.WriteAt(data, one.offsets[nth]); err != nil {
 			return err
 		}
+		d.lane.room.wrote(d, int64(len(data)))
 		d.has(one, nth)
 	}
 	return nil

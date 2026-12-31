@@ -20,6 +20,10 @@ import (
 // aside is the ending of a file in .renao/incoming that was here before, and not downloaded.
 const aside = ".old"
 
+// errNotBack means that a file from here is still in .renao/incoming. Its note has to stay, so
+// that it's brought back later.
+var errNotBack = errors.New("a file isn't back in its place")
+
 // placer puts downloaded files in place, and moves and deletes files as the server says.
 // Everything in it is called with the table's lock.
 //
@@ -278,7 +282,7 @@ func (p *placer) check(g *ground, j *putJob) error {
 		return nil
 	}
 	if err := p.giveBack(g, j.in.VersionID, j.at, j.name, j.stat); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNotBack, err)
 	}
 	return errChanged
 }
@@ -304,12 +308,18 @@ func (p *placer) giveBack(g *ground, version string, at *spot, name string, ours
 	return p.putBeside(g, version, path.Join(at.path, name))
 }
 
-// putBeside puts a file from .renao/incoming beside the one at p, under a name of its own.
+// putBeside puts a file from .renao/incoming beside the one at that path, under a name of its own.
+// If that folder can't be written to, it goes to the top.
 func (p *placer) putBeside(g *ground, name, beside string) error {
-	at, err := g.reach(parent(beside), true)
-	if err != nil {
-		at = g.top
+	if at, err := g.reach(parent(beside), true); err == nil && at != g.top {
+		if err := p.keep(g, name, at, beside); err == nil {
+			return nil
+		}
 	}
+	return p.keep(g, name, g.top, beside)
+}
+
+func (p *placer) keep(g *ground, name string, at *spot, beside string) error {
 	now := time.Now()
 	for nth := 1; ; nth++ {
 		kept := keptName(path.Base(beside), now, nth)
@@ -417,6 +427,9 @@ func (p *placer) finish(ctx context.Context, id int64) error {
 
 // refuse lets news wait after err. It returns an error if that says nothing about this file.
 func (p *placer) refuse(ctx context.Context, in incoming, at string, err error) error {
+	if errors.Is(err, errNotBack) {
+		return err
+	}
 	now := time.Now()
 	hold := func(why Reason, behind, retry int64) error {
 		p.stale = true

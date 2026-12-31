@@ -27,7 +27,9 @@ const (
 	releaseFile   = letGo + `server_file = ? AND ` + waitsForUs
 	releaseBehind = letGo + `behind <> 0 AND behind = ? AND ` + waitsForUs
 	releaseEach   = letGo + waitsForUs
-	releaseDue    = letGo + `waiting <> '' AND retry_at > 0 AND retry_at <= ?`
+	// What isn't behind a file, and so may have waited for an answer.
+	releaseUnknown = letGo + `waiting <> '' AND waiting = 'queued' AND behind = 0 AND retry_at = 0`
+	releaseDue     = letGo + `waiting <> '' AND retry_at > 0 AND retry_at <= ?`
 
 	selectNewsDeleted = `waiting = '' AND deleted = 1 ORDER BY id LIMIT ?`
 	// About files that are here, or were.
@@ -112,7 +114,17 @@ func (x index) hear(ctx context.Context, list []Remote, answered map[string]int6
 			if err != nil {
 				return err
 			}
+			forget := false
 			if do, _, _ := decide(incoming{Remote: r}, mine, nil); do == toForget {
+				maybe := false
+				if mine == nil {
+					if maybe, err = x.mayBeOurs(ctx, tx); err != nil {
+						return err
+					}
+				}
+				forget = !maybe
+			}
+			if forget {
 				err = x.outdate(ctx, tx, r.FileID, r.Change+1)
 			} else {
 				err = x.keep(ctx, tx, r)
@@ -216,6 +228,12 @@ func (x index) release(ctx context.Context, tx *sql.Tx, serverFile string, id in
 		return err
 	}
 	_, err := tx.ExecContext(ctx, releaseBehind, x.folder, id)
+	return err
+}
+
+// releaseUnknown lets the news go on that waited until it was clear whose files it's about.
+func (x index) releaseUnknown(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, releaseUnknown, x.folder)
 	return err
 }
 

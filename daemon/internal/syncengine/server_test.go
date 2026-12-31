@@ -52,7 +52,7 @@ type memoryServer struct {
 	all      int                    // calls of any kind
 
 	// before is called before each call, with its name. An error is the answer. after is
-	// the same, once it's done, so the answer gets lost.
+	// the same, once it's done, so the answer gets lost. Setting them needs mu if there are calls.
 	before, after func(call string) error
 	// sending is called before each chunk is taken.
 	sending func(ctx context.Context, sealed []byte) error
@@ -91,7 +91,10 @@ func newMemoryServer(t testing.TB) *memoryServer {
 
 // call runs do as one request.
 func (s *memoryServer) call(ctx context.Context, name string, do func() error) error {
-	if err := errors.Join(ctx.Err(), s.before(name)); err != nil {
+	s.mu.Lock()
+	before := s.before
+	s.mu.Unlock()
+	if err := errors.Join(ctx.Err(), before(name)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -103,8 +106,9 @@ func (s *memoryServer) call(ctx context.Context, name string, do func() error) e
 	if errors.Is(err, ErrInvalid) {
 		s.invalid++
 	}
+	after := s.after
 	s.mu.Unlock()
-	return errors.Join(err, s.after(name), ctx.Err())
+	return errors.Join(err, after(name), ctx.Err())
 }
 
 func (s *memoryServer) missing(u *memoryUpload) []int {

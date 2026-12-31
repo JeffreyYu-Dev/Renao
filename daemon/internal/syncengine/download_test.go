@@ -434,6 +434,118 @@ func TestNoRoom(t *testing.T) {
 	}
 }
 
+// What's copied from the old file needs room as well, so nothing is written before that's clear.
+func TestNoRoomForCopies(t *testing.T) {
+	t.Parallel()
+	g := newGettingHere(t)
+	content := randomBytes(4, 20<<20)
+	g.upload(map[string][]byte{"large": content})
+	g.all()
+	g.upload(map[string][]byte{"large": content[1<<10:]})
+	g.freeSpace = func(dir *os.File) (int64, error) {
+		names, err := os.ReadDir(dir.Name())
+		if err != nil {
+			t.Error(err)
+		}
+		for _, name := range names {
+			if info, err := name.Info(); err != nil || system(info).Blocks > 0 {
+				t.Errorf("%s was written before it asked, %v", name.Name(), err)
+			}
+		}
+		return keepFree + 10<<20, nil // enough for what's fetched
+	}
+	files, err := g.down.get(t.Context(), g.wanted())
+	if err != nil || len(files) > 0 {
+		t.Errorf("got %d files, %v", len(files), err)
+	}
+	if left := arrivals(t, g.index); len(left) != 1 || left[0].Waiting != NoRoom {
+		t.Errorf("still to do: %+v", left)
+	}
+}
+
+// What has arrived of an unfinished file has its room already.
+func TestRoomForTheRest(t *testing.T) {
+	t.Parallel()
+	g := newGettingHere(t)
+	g.upload(map[string][]byte{"large": randomBytes(4, 20<<20)})
+	g.server.before = func(call string) error {
+		if call == "downloads" && g.server.bytesOut > 0 {
+			return errOffline
+		}
+		return nil
+	}
+	if _, err := g.down.get(t.Context(), g.wanted()); !errors.Is(err, errOffline) {
+		t.Fatal(err)
+	}
+	g.server.before = func(string) error { return nil }
+	g.freeSpace = func(*os.File) (int64, error) { return keepFree + 15<<20, nil }
+	g.all()
+	g.expectSame()
+}
+
+// Folders take turns, so one begins while another one's file still needs room.
+func TestRoomForOthers(t *testing.T) {
+	t.Parallel()
+	a, b := newGettingHere(t), newGettingHere(t)
+	lanes := newLanes(Limits{AtOnce: 4})
+	a.down.lane, b.down.lane = lanes[1], lanes[0]
+	free := func(*os.File) (int64, error) { return keepFree + 3<<20, nil }
+	a.freeSpace, b.freeSpace = free, free
+	a.upload(map[string][]byte{"a": randomBytes(1, 2<<20)})
+	b.upload(map[string][]byte{"b": randomBytes(2, 2<<20)})
+	begun := false
+	a.step = func(at string) {
+		switch at {
+		case "begun":
+			begun = true
+			b.all()
+			if left := arrivals(t, b.index); len(left) != 1 || left[0].Waiting != NoRoom {
+				t.Fatalf("still to do: %+v", left)
+			}
+		case "complete": // it has all it needs, and free says what's left
+			if _, err := b.db.Exec(`UPDATE incoming SET waiting = ''`); err != nil {
+				t.Fatal(err)
+			}
+			b.all()
+			b.expectSame()
+		}
+	}
+	a.all()
+	a.expectSame()
+	if !begun {
+		t.Fatal("it never began")
+	}
+}
+
+// A file that can't be written to is finished, but the daemon stops before it's in its place.
+func TestReadOnlyFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write everywhere")
+	}
+	g := newGettingHere(t)
+	g.upload(map[string][]byte{"a": []byte("one")})
+	g.all()
+	if err := os.Chmod(filepath.Join(g.folder.Path, "a"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	g.see()
+	g.upload(map[string][]byte{"a": []byte("two")})
+	if files, err := g.down.get(t.Context(), g.wanted()); err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	g.again()
+	g.see()
+	before := g.server.bytesOut
+	g.all()
+	g.expectSame()
+	if got := g.server.bytesOut - before; got > 0 {
+		t.Errorf("%d bytes were fetched again", got)
+	}
+	if info, err := os.Stat(filepath.Join(g.folder.Path, "a")); err != nil || info.Mode().Perm() != 0o444 {
+		t.Errorf("it's %v, %v", info.Mode(), err)
+	}
+}
+
 func TestLinkEnds(t *testing.T) {
 	g := newGettingHere(t)
 	g.upload(map[string][]byte{"large": randomBytes(7, 5<<20), "small": []byte("small")})
