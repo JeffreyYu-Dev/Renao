@@ -19,6 +19,7 @@ import (
 	"server/internal/bucket"
 	"server/internal/config"
 	"server/internal/database"
+	"server/internal/files"
 	"server/internal/httpapi"
 	"server/internal/keys"
 	"server/internal/libraries"
@@ -84,6 +85,7 @@ func run(ctx context.Context) error {
 	handler, err := httpapi.New(httpapi.Options{
 		Auth:              service,
 		Libraries:         library,
+		Files:             files.NewService(db, chunks),
 		Signer:            signer,
 		Providers:         cfg.Providers,
 		PublicURL:         cfg.PublicURL,

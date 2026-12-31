@@ -35,6 +35,7 @@ type Tokens struct {
 type Identity struct {
 	User      User
 	SessionID uuid.UUID
+	Device    string // its name
 }
 
 // StartSession signs a device in.
@@ -121,12 +122,12 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (Identit
 	}
 	id := Identity{SessionID: sessionID}
 	err = s.db.QueryRow(ctx, `
-		SELECT `+userColumns+`
+		SELECT device_name, `+userColumns+`
 		FROM sessions JOIN users ON users.id = sessions.user_id
 		LEFT JOIN pictures ON pictures.user_id = users.id
 		WHERE sessions.id = $1 AND revoked_at IS NULL AND expires_at > $2`,
 		sessionID, s.now(),
-	).Scan(id.User.userFields()...)
+	).Scan(append([]any{&id.Device}, id.User.userFields()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Identity{}, ErrInvalidToken
 	}

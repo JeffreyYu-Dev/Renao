@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"server/internal/auth"
+	"server/internal/files"
 	"server/internal/libraries"
 )
 
@@ -23,6 +24,7 @@ const (
 type Options struct {
 	Auth      *auth.Service
 	Libraries *libraries.Service
+	Files     *files.Service
 	Signer    *auth.Signer
 	Providers map[string]auth.Provider
 
@@ -76,6 +78,15 @@ func New(opts Options) (http.Handler, error) {
 	protected.PATCH("/libraries/:id", a.renameLibrary)
 	protected.GET("/libraries/:id/key", a.libraryKey)
 
+	// These may be large and slow. A new one has to be in fileRoutes too.
+	uploads := protected.Group("", takeTime)
+	uploads.POST("/libraries/:id/uploads", a.startUpload)
+	uploads.POST("/libraries/:id/changes", a.applyChanges)
+	uploads.GET("/uploads/:id", a.missingChunks)
+	uploads.POST("/uploads/:id/links", a.uploadLinks)
+	uploads.POST("/uploads/:id/stored", a.storedChunks)
+	uploads.POST("/uploads/:id/finish", a.finishUpload)
+
 	// Cookies are sent by the browser on its own, so other sites mustn't be able
 	// to make it send requests that change something.
 	csrf := http.NewCrossOriginProtection()
@@ -88,8 +99,11 @@ func New(opts Options) (http.Handler, error) {
 
 func limitBody(c *gin.Context) {
 	var limit int64 = maxBodySize
-	if c.FullPath() == picturePath {
+	switch {
+	case c.FullPath() == picturePath:
 		limit = auth.MaxPictureSize
+	case fileRoutes[c.FullPath()]:
+		limit = maxFilesBody
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 }
@@ -110,7 +124,7 @@ func failWith(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, auth.ErrInvalidToken):
 		fail(c, http.StatusUnauthorized, "invalid or expired token")
-	case errors.Is(err, auth.ErrNotFound), errors.Is(err, libraries.ErrNotFound):
+	case errors.Is(err, auth.ErrNotFound), errors.Is(err, libraries.ErrNotFound), errors.Is(err, files.ErrNotFound):
 		fail(c, http.StatusNotFound, "not found")
 	case errors.Is(err, auth.ErrInvalidName):
 		fail(c, http.StatusBadRequest, "a name needs 1 to 100 characters")
@@ -118,6 +132,8 @@ func failWith(c *gin.Context, err error) {
 		fail(c, http.StatusBadRequest, "a library's name needs 1 to 255 characters")
 	case errors.Is(err, libraries.ErrInvalidID):
 		fail(c, http.StatusBadRequest, "a library needs an id")
+	case errors.Is(err, files.ErrInvalid):
+		fail(c, http.StatusBadRequest, "the request isn't valid")
 	case errors.Is(err, auth.ErrInvalidPicture):
 		fail(c, http.StatusBadRequest, "a picture has to be PNG or JPEG, up to 1 MB and 1024 × 1024")
 	default:

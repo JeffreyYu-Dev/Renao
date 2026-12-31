@@ -16,6 +16,7 @@ import (
 
 	"server/internal/auth"
 	"server/internal/database/databasetest"
+	"server/internal/files"
 	"server/internal/keys"
 	"server/internal/libraries"
 )
@@ -33,13 +34,18 @@ func TestMain(m *testing.M) {
 type testServer struct {
 	*httptest.Server
 	db    *pgxpool.Pool
+	files *swappedBucket
 	email string
 	deny  bool
 }
 
-func newTestServer(t *testing.T) *testServer {
+// swappedBucket can be replaced by another one while the server runs.
+type swappedBucket struct{ files.Bucket }
+
+// newTestServer returns a running server. Each of configure can change how it serves.
+func newTestServer(t *testing.T, configure ...func(*http.Server)) *testServer {
 	t.Helper()
-	ts := &testServer{db: databasetest.New(t), email: "ada@example.com"}
+	ts := &testServer{db: databasetest.New(t), files: &swappedBucket{newTestBucket(t)}, email: "ada@example.com"}
 
 	mux := http.NewServeMux()
 	challenges := map[string]string{}
@@ -81,6 +87,7 @@ func newTestServer(t *testing.T) *testServer {
 	ts.Config.Handler, err = New(Options{
 		Auth:      auth.NewService(ts.db, signer),
 		Libraries: libraries.NewService(ts.db, wrapper),
+		Files:     files.NewService(ts.db, ts.files),
 		Signer:    signer,
 		Providers: map[string]auth.Provider{"github": {
 			OAuth: oauth2.Config{
@@ -97,6 +104,9 @@ func newTestServer(t *testing.T) *testServer {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, change := range configure {
+		change(ts.Config)
 	}
 	ts.Start()
 	t.Cleanup(ts.Close)
