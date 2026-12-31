@@ -418,6 +418,29 @@ func TestTwoEditsInTheList(t *testing.T) {
 	}
 }
 
+// With 10,000 files with two edits, a list of them for each file took a minute.
+func TestListsEditsOnce(t *testing.T) {
+	tab := newTable(t)
+	rows, err := tab.db.Query(`EXPLAIN QUERY PLAN SELECT * FROM files WHERE folder_id = ? AND `+isOnlyApart, tab.index.folder, "", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, "edits") && !strings.Contains(detail, "server_file=?") {
+			t.Errorf("all edits are read for each file: %q", detail)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Counting is done each second while there's work, so it can't go through all files.
 func TestCountsFewRows(t *testing.T) {
 	tab := newTable(t)
