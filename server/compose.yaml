@@ -1,4 +1,4 @@
-# Runs the server and Postgres for development.
+# Runs the server, Postgres and a bucket for development.
 services:
   server:
     build: .
@@ -28,5 +28,26 @@ services:
       interval: 2s
       retries: 15
 
+  # The bucket for encrypted chunks. The server only uses the S3 interface, so another
+  # bucket needs only other settings.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    # The address is saved with the data, so it must stay the same. The rest turns off what
+    # isn't needed, and sending statistics to SeaweedFS.
+    command: mini -dir=/data -ip=seaweedfs -webdav=false -vector=false -master.telemetry=false
+    environment:
+      AWS_ACCESS_KEY_ID: renao
+      AWS_SECRET_ACCESS_KEY: renao-development
+      S3_BUCKET: renao # made when it starts
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - seaweedfs:/data
+    healthcheck:
+      test: curl -fs http://localhost:8333/healthz
+      interval: 2s
+      retries: 30
+
 volumes:
   postgres:
+  seaweedfs:

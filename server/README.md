@@ -12,12 +12,16 @@ changed, nobody can read their files again.** Keep a copy, but not with the data
 backups: whoever has both can read everything. The server doesn't start with another one
 than before.
 
-This starts the server on http://localhost:8080, and Postgres. The server creates
+This starts the server on http://localhost:8080, Postgres and a bucket. The server creates
 and updates its tables when it starts.
+
+The bucket is for encrypted chunks, and nothing uses it yet. It's called `renao`, on
+http://localhost:8333, with the key `renao` and the secret `renao-development`. It runs
+SeaweedFS.
 
 - After changing the code, run the same command again.
 - `docker compose logs -f server` shows the log.
-- `docker compose down` stops both and keeps the data. Add `-v` to delete the
+- `docker compose down` stops them and keeps the data. Add `-v` to delete the
   data too.
 
 To run the server without a container, start only Postgres:

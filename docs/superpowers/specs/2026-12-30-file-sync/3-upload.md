@@ -201,6 +201,7 @@ today's 16 KB, 8 MB, and more than the 15 seconds that a request may take now.
 - Production: Cloudflare R2. Downloads are free, and every other computer downloads what one
   uploads. The code only uses the S3 interface, with `aws-sdk-go-v2`.
 - Development: SeaweedFS in `compose.yaml`. MinIO, the usual choice, was archived in 2026.
+- Changing the bucket must only take other settings: address, region, name and keys.
 
 **Try first, before building on it.** These aren't confirmed for R2, so a small test has to run
 against both buckets:
