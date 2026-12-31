@@ -19,6 +19,8 @@ import (
 	"server/internal/config"
 	"server/internal/database"
 	"server/internal/httpapi"
+	"server/internal/keys"
+	"server/internal/libraries"
 )
 
 const (
@@ -49,6 +51,11 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("JWT_SECRET: %w", err)
 	}
 
+	wrapper, err := keys.NewLocal(cfg.MasterKey)
+	if err != nil {
+		return fmt.Errorf("MASTER_KEY: %w", err)
+	}
+
 	db, err := database.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -58,11 +65,19 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 
+	library := libraries.NewService(db, wrapper)
+	if err := library.CheckMasterKey(ctx); errors.Is(err, keys.ErrCantOpen) {
+		return fmt.Errorf("MASTER_KEY isn't the one that was used before: %w", err)
+	} else if err != nil {
+		return fmt.Errorf("check MASTER_KEY: %w", err)
+	}
+
 	service := auth.NewService(db, signer)
 	go cleanUp(ctx, service)
 
 	handler, err := httpapi.New(httpapi.Options{
 		Auth:              service,
+		Libraries:         library,
 		Signer:            signer,
 		Providers:         cfg.Providers,
 		PublicURL:         cfg.PublicURL,

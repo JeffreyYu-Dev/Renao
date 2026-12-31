@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"server/internal/auth"
+	"server/internal/libraries"
 )
 
 const (
@@ -21,6 +22,7 @@ const (
 // Options are what the API needs to run.
 type Options struct {
 	Auth      *auth.Service
+	Libraries *libraries.Service
 	Signer    *auth.Signer
 	Providers map[string]auth.Provider
 
@@ -69,6 +71,10 @@ func New(opts Options) (http.Handler, error) {
 	protected.GET("/sessions", a.listSessions)
 	protected.DELETE("/sessions/:id", a.endSession)
 	protected.POST("/auth/logout-all", a.logoutAll)
+	protected.GET("/libraries", a.listLibraries)
+	protected.POST("/libraries", a.makeLibrary)
+	protected.PATCH("/libraries/:id", a.renameLibrary)
+	protected.GET("/libraries/:id/key", a.libraryKey)
 
 	// Cookies are sent by the browser on its own, so other sites mustn't be able
 	// to make it send requests that change something.
@@ -104,10 +110,14 @@ func failWith(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, auth.ErrInvalidToken):
 		fail(c, http.StatusUnauthorized, "invalid or expired token")
-	case errors.Is(err, auth.ErrNotFound):
+	case errors.Is(err, auth.ErrNotFound), errors.Is(err, libraries.ErrNotFound):
 		fail(c, http.StatusNotFound, "not found")
 	case errors.Is(err, auth.ErrInvalidName):
 		fail(c, http.StatusBadRequest, "a name needs 1 to 100 characters")
+	case errors.Is(err, libraries.ErrInvalidName):
+		fail(c, http.StatusBadRequest, "a library's name needs 1 to 255 characters")
+	case errors.Is(err, libraries.ErrInvalidID):
+		fail(c, http.StatusBadRequest, "a library needs an id")
 	case errors.Is(err, auth.ErrInvalidPicture):
 		fail(c, http.StatusBadRequest, "a picture has to be PNG or JPEG, up to 1 MB and 1024 × 1024")
 	default:
