@@ -1,6 +1,6 @@
 # 2. Libraries and keys
 
-Approved 2026-12-30. Part of [file sync](README.md). Needs piece 1.
+Approved and built 2026-12-30. Part of [file sync](README.md). Needs piece 1.
 
 **Done when** a chosen folder has a library on the server, a second computer can connect
 its own folder to the same library, and each computer can get the library's key.
@@ -45,6 +45,10 @@ Until the app has a design for it, connecting is a command:
 
 If the folder already has files, piece 5 says how the two are joined.
 
+`connect` can also take a folder that's already chosen. It then leaves the library it had, and its list
+of files starts anew. It refuses a folder inside or around another chosen one, and one that another
+library has.
+
 A folder inside another chosen folder isn't a library. It syncs as part of the outer one,
 as it does now.
 
@@ -78,6 +82,7 @@ type Wrapper interface {
 ```
 
 - In development, the master key comes from `MASTER_KEY` in `.env`.
+- The server doesn't start with another master key than before, so that no new keys are wrapped with it.
 - In production it should be in a key service, such as AWS KMS or Google Cloud KMS. That
   service encrypts and decrypts, but never gives the master key out, not even to us.
 
@@ -134,12 +139,12 @@ CREATE TABLE libraries (
 | Route | What it does |
 | ----- | ------------ |
 | `GET /libraries` | The user's libraries |
-| `POST /libraries` | Makes one. The daemon sends the id, so trying again can't make two |
+| `POST /libraries` | Makes one. The daemon sends the id, so trying again can't make two, and the user's id, so it can't end up with somebody who signed in meanwhile |
 | `PATCH /libraries/:id` | Renames it |
 | `GET /libraries/:id/key` | The key, for a signed-in owner. Never logged |
 
-Each query checks the owner. Somebody else's library is "not found". One function does this
-check, so sharing later changes only that.
+Each query checks the owner. Somebody else's library is "not found". One SQL condition does
+this check, so sharing later changes only that.
 
 ## Parts
 

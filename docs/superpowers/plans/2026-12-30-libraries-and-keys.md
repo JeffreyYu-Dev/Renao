@@ -113,7 +113,7 @@ MasterKey []byte // MASTER_KEY, 64 hex characters
 - Wrapped is one byte for the format, now `1`, and then what `Seal` returns.
 - `.env.example`: say what it's for, `openssl rand -hex 32`, and that losing or changing it loses every file.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `TestWrap`: what's wrapped for a library opens for it. Wrapping twice gives different bytes, and neither has the
     key in it.
   - `TestDoesntOpen`: `ErrCantOpen` for another library's id, another master key, each single byte changed, an empty
@@ -121,8 +121,8 @@ MasterKey []byte // MASTER_KEY, 64 hex characters
   - `TestNewLocal`: 0, 16, 31 and 33 bytes are refused.
   - `config`: a good key becomes 32 bytes. Missing, `"secret"` and 62 characters are errors that name `MASTER_KEY` and
     don't repeat its value. Add it to `setAll` and to `TestLoadReportsEveryProblem`.
-- [ ] **Run them.** They fail to build. **Write the code.** They pass.
-- [ ] **Commit:** `Wrap library keys with a master key`
+- [x] **Run them.** They fail to build. **Write the code.** They pass.
+- [x] **Commit:** `Wrap library keys with a master key`
 
 ### Task 2: Libraries on the server
 
@@ -169,22 +169,22 @@ The migration is the spec's `CREATE TABLE libraries`, with `CREATE INDEX librari
   who is signed in. A key that doesn't open is a 500, and its log line has the library's id only.
 - `main.go` calls `CheckMasterKey` after migrating. If it fails: `MASTER_KEY isn't the one that was used before`.
 
-- [ ] **Write the tests** in `libraries`:
+- [x] **Write the tests** in `libraries`:
   - `TestMakeTwice`: one row, the same key, the first name. Also 10 at once.
   - `TestSomebodyElses`: `Make`, `Rename` and `Key` are `ErrNotFound`, and `List` is empty.
   - `TestMovedKey`: `UPDATE` puts one library's `wrapped_key` in another's row: `Key` fails with `keys.ErrCantOpen`.
   - `TestNames`: `" Documents "` is trimmed, 255 × `é` works, and `""`, `"  "`, `"a\nb"` and 256 × `a` are refused.
   - `TestCheckMasterKey`: fine without libraries and with the same key, an error with another one.
   - `TestDeleteUser`: Postgres refuses to delete a user who has a library.
-- [ ] **Write the tests** in `httpapi`, with `ts.email` for the second person:
+- [x] **Write the tests** in `httpapi`, with `ts.email` for the second person:
   - `TestLibraries`: make, list, rename, get the key. It's 32 bytes and the same twice, with `Cache-Control: no-store`.
   - `TestSomebodyElsesLibrary`: all four routes. 404 where there's an id, and an empty list.
   - `TestLibraryForSomebodyElse`: another `user_id` gives 409 and makes nothing.
   - `TestLibrariesNeedSignIn`: each route is 401 without a token.
   - `TestKeysStayOutOfTheLog`: set `gin.DefaultWriter` and slog's default to a buffer, use every route, and break one key
     so that it fails. The buffer isn't empty, and has no key or master key, raw, in hex or in base64.
-- [ ] **Run them.** They fail. **Write the code.** They pass.
-- [ ] **Commit:** `Add libraries and their keys to the server`
+- [x] **Run them.** They fail. **Write the code.** They pass.
+- [x] **Commit:** `Add libraries and their keys to the server`
 
 ### Task 3: Folders belong to an account
 
@@ -251,7 +251,7 @@ func follow(statuses <-chan session.Status, setUser func(id string) error)
   computer without internet goes on. `roots` now builds each `syncengine.Folder` by hand, without the library, so
   that an engine doesn't restart when its library is ready.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `database`, `TestFoldersSurviveAccounts`: apply only the first three migrations, add two folders with files and
     delete a third with the highest id. Then open it. Folders, markers, ids and all files are there, deleting a folder
     still deletes its files, both indexes exist, and a new folder doesn't get the deleted one's id.
@@ -268,8 +268,8 @@ func follow(statuses <-chan session.Status, setUser func(id string) error)
     - Existing tests call `SetUser("ada")` first.
   - `cmd/daemon`: `TestFollow` with each state. `TestSyncsChosenFolders` also signs in Bo, and the changes of Ada's files
     are gone from the list until Ada is back.
-- [ ] **Run them.** They fail. **Write the code.** They pass.
-- [ ] **Commit:** `Give each account its own folders`
+- [x] **Run them.** They fail. **Write the code.** They pass.
+- [x] **Commit:** `Give each account its own folders`
 
 ### Task 4: The app waits for the right folders
 
@@ -291,14 +291,14 @@ message WatchFoldersResponse {
   user is `None`, as from an older daemon, or that user. Otherwise it waits on the sign-in screen, as it does now until the
   first folders arrive.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `api`: `user_id` is sent, and is there but empty for nobody.
   - `client/src/tests.rs`: Ada is signed in and has chosen, signs out, and Bo signs in. Before Bo's folders arrive, the
     sign-in screen stays. With `chosen: false` come the setup steps, and with `true` Home. The same if the folders arrive
     first. `user: None` works as before.
-- [ ] **Run them.** They fail. **Write the code.** Then all of `cargo test` passes, and pictures of the sign-in and
+- [x] **Run them.** They fail. **Write the code.** Then all of `cargo test` passes, and pictures of the sign-in and
   setup screens are the same as before.
-- [ ] **Commit:** `Tell the app whose folders they are`
+- [x] **Commit:** `Tell the app whose folders they are`
 
 ### Task 5: The daemon makes libraries and gets keys
 
@@ -346,7 +346,7 @@ func (k *Keeper) Keys(library string) (chunks.Keys, bool)
 - `cmd/daemon` wants the library of each of `Roots()` that has one. Making and connecting happen beside syncing, and
   never hold it up.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `chunks`: the two keys differ, are the same every time, and match values written in the test. Work those out with
     another BLAKE3, `b3sum --derive-key` in a container, not with this code. 31 bytes are refused.
   - `cloud`: each call sends the token, path and body the server expects. 401, 404, 409 and 500 give the right errors. A
@@ -363,8 +363,8 @@ func (k *Keeper) Keys(library string) (chunks.Keys, bool)
     - `TestSwitchingAccounts`: Ada's library never shows up at Bo's, and Ada's key is forgotten.
     - `TestOddFolderNames`: a line break and invalid text (the latter on Linux only) still get a library.
     - `TestKeysStayOutOfTheLog`: slog into a buffer through all of the above. No key or token, raw, in hex or in base64.
-- [ ] **Run them.** They fail. **Write the code.** They pass 5 times in a row: `go test -race -count 5 ./internal/cloud ./cmd/daemon`
-- [ ] **Commit:** `Make a library for each folder, and get its key`
+- [x] **Run them.** They fail. **Write the code.** They pass 5 times in a row: `go test -race -count 5 ./internal/cloud ./cmd/daemon`
+- [x] **Commit:** `Make a library for each folder, and get its key`
 
 ### Task 6: `renao libraries` and `renao connect`
 
@@ -464,21 +464,21 @@ Projects syncs with /Users/ada/Renao/Projects
 | Needs a folder | `choose a folder for it: renao connect <library> <folder>` |
 | An older daemon | `The daemon is too old for this. Update it.` |
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `folders`: `TestConnect` for a new, a chosen and a default folder: marker, library, `OnServer`, position, and no old
     files. `TestConnectRefuses` for each error: the list and the disk stay as they were. `TestConnectNames`: `a/b` is
     `base/a-b`, and `..`, `.` and `""` are refused.
   - `api`: both calls over a socket with fakes, each problem, signed out, and a server error whose details don't show.
   - `renao`: the exact text above, for each row. A name with spaces, a relative folder, and wrong numbers of arguments.
   - `cmd/daemon`: `TestSecondComputer` now connects through the API.
-- [ ] **Run them.** They fail. **Write the code.** They pass.
-- [ ] **Commit:** `Connect a folder to a library with renao`
+- [x] **Run them.** They fail. **Write the code.** They pass.
+- [x] **Commit:** `Connect a folder to a library with renao`
 
 ### Task 7: Try it for real
 
 **Files:** `daemon/README.md`, `server/README.md`, the spec's `README.md` and `2-libraries-and-keys.md`.
 
-- [ ] **The whole way,** with the real server and Postgres. Use a new database in the development Postgres, removed
+- [x] **The whole way,** with the real server and Postgres. Use a new database in the development Postgres, removed
   afterwards, another port, and daemons with their own socket, database and token store. The owner's server, daemon,
   keychain and `.env` stay as they are.
   1. Two people, and two computers for the first one. Choose a folder on one, and connect it on the other.
@@ -486,11 +486,11 @@ Projects syncs with /Users/ada/Renao/Projects
   3. Stop the server, choose a folder, and start it again: the library appears by itself.
   4. Start the server with another `MASTER_KEY`: it refuses.
   5. Dump the database: no library key is in it, in hex or base64.
-- [ ] **An old database:** copy one made by the daemon from `main`, with 100,000 files, and open it with the new one.
+- [x] **An old database:** copy one made by the daemon from `main`, with 100,000 files, and open it with the new one.
   Nothing is lost. Note how long it takes.
-- [ ] **On Linux** in Docker: `go test ./...` for the daemon.
-- [ ] **Measure** memory and CPU in an idle minute, as the README says. Idle has to stay under 15 MB. If it doesn't, stop
+- [x] **On Linux** in Docker: `go test ./...` for the daemon.
+- [x] **Measure** memory and CPU in an idle minute, as the README says. Idle has to stay under 15 MB. If it doesn't, stop
   and say so.
-- [ ] **Update the docs.** Server: routes, layout, `MASTER_KEY` and keeping a copy of it. Daemon: parts, the two commands,
+- [x] **Update the docs.** Server: routes, layout, `MASTER_KEY` and keeping a copy of it. Daemon: parts, the two commands,
   accounts, `RENAO_SYNC_FOLDER`, the numbers. Spec: the status, `user_id` in `POST /libraries`, and connecting a chosen folder.
-- [ ] **Commit:** `Document libraries and keys`
+- [x] **Commit:** `Document libraries and keys`
