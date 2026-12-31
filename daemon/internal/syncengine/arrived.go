@@ -10,14 +10,26 @@ type incoming struct {
 	RetryAt int64
 	Behind  int64 // the row that's in its way, if one is
 
-	Doing string // what's being done on disk right now: "put", "swap" or "delete"
+	Doing doing
 	Put   putting
 }
 
-// putting is the file that's being put in place. The news may be about a newer version by now.
+// doing is what's being done on disk right now.
+type doing string
+
+const (
+	puttingNew  doing = "put"    // a new version goes to its place
+	removingOld doing = "old"    // and the one that was there before goes away
+	movingFile  doing = "move"   // maybe with another one that has its place
+	deleting    doing = "delete" // by way of .renao/incoming
+)
+
+// putting is the file that something is being done with. The news may be about a newer
+// version by now.
 type putting struct {
 	Stat       Stat
 	Version    string
+	Path       string // where it goes
 	ContentID  chunks.Name
 	Executable bool // as the server has it. Not every drive can keep that
 }

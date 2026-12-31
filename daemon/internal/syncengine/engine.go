@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
 	"path"
 	"runtime/debug"
 	"strings"
@@ -94,9 +95,11 @@ type engine struct {
 
 	uploads *uploads // nil if nothing is uploaded
 
+	swapFiles func(from, to *os.File, old, new string) error // swap, but for tests
+
 	// table is held during a whole look, and while what the server said is read or saved.
 	// Until a look ends, a file that moved can be in the table as added. While files are
-	// uploaded, it also guards what's below up to answered.
+	// uploaded, it also guards what's below up to loose.
 	table   sync.Mutex
 	state   State
 	leftOut leftOut
@@ -105,6 +108,10 @@ type engine struct {
 	stale   bool      // and whether something was uploaded since
 	// While the server is asked what's new: what it answered meanwhile about files, by their id there.
 	answered map[string]int64
+	// Something that a download did on disk may not be finished, so that comes first.
+	unsettled bool
+	probed    bool // whether the next one is known
+	loose     bool // the drive can't swap files, and may not keep inodes either
 
 	looker looker
 	queue  *queue
@@ -114,13 +121,17 @@ type engine struct {
 
 func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *engine {
 	return &engine{
-		folder:  folder,
-		index:   index{db: db, folder: folder.ID},
-		times:   times,
-		report:  report,
-		batch:   batchSize,
-		looked:  func() {},
-		step:    func(string) {},
+		folder: folder,
+		index:  index{db: db, folder: folder.ID},
+		times:  times,
+		report: report,
+		batch:  batchSize,
+		looked: func() {},
+		step:   func(string) {},
+
+		swapFiles: swap,
+		unsettled: true,
+
 		looker:  looker{root: folder.Path, quiet: times.quiet},
 		queue:   newQueue(times.quiet, times.longest),
 		state:   State{Folder: folder},
@@ -242,6 +253,9 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 	e.table.Lock()
 	defer e.table.Unlock()
 	e.compared = 0
+	if err := (&placer{e}).settled(ctx); err != nil {
+		return nil, err // or the look would take half a download for an edit
+	}
 	c := comparison{index: e.index, check: e.here, batch: e.batch}
 	left := newLeftOut()
 	if !all {

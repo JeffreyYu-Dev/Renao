@@ -9,12 +9,14 @@ import (
 const (
 	selectIncoming = `
 		SELECT id, server_file, version, change, dir, name, size, modified_ns, executable, content_id, deleted, waiting, retry_at, behind,
-			doing, put_size, put_modified_ns, put_inode, put_executable, put_version, put_content_id, put_version_executable
+			doing, put_size, put_modified_ns, put_inode, put_executable, put_version, put_path, put_content_id, put_version_executable
 		FROM incoming WHERE folder_id = ? AND `
 
 	// Conditions for rows.
 	isAt       = `dir = ? AND name = ?`
 	isOnServer = `server_file <> '' AND server_file = ?`
+
+	selectDoing = `doing <> '' ORDER BY id`
 
 	// What waits for something here to happen, and not for time to pass.
 	waitsForUs = `waiting <> '' AND waiting IN ('queued', 'outdated', 'name_taken')`
@@ -42,7 +44,7 @@ func (x index) incoming(ctx context.Context, db executor, condition string, args
 		)
 		if err := found.Scan(&in.ID, &r.FileID, &r.VersionID, &r.Change, &dir, &name, &r.Size, &r.ModifiedNS, &r.Executable, &id, &r.Deleted,
 			&in.Waiting, &in.RetryAt, &in.Behind, &in.Doing, &putStat.Size, &putStat.ModifiedNS, &putStat.Inode, &putStat.Executable,
-			&put.Version, &putID, &put.Executable); err != nil {
+			&put.Version, &put.Path, &putID, &put.Executable); err != nil {
 			return nil, err
 		}
 		in.Path = path.Join(dir, name)
@@ -120,6 +122,52 @@ func (x index) outdate(ctx context.Context, tx *sql.Tx, serverFile string, chang
 	_, err := tx.ExecContext(ctx, `DELETE FROM incoming WHERE folder_id = ? AND server_file = ? AND change < ? AND doing = ''`,
 		x.folder, serverFile, change)
 	return err
+}
+
+// note saves what's about to be done on disk, or that it's done if what is empty.
+func (x index) note(ctx context.Context, db executor, id int64, what doing, put putting) error {
+	_, err := db.ExecContext(ctx, `
+		UPDATE incoming SET doing = ?, put_size = ?, put_modified_ns = ?, put_inode = ?, put_executable = ?, put_version = ?, put_path = ?,
+			put_content_id = ?, put_version_executable = ? WHERE id = ? AND folder_id = ?`,
+		what, put.Stat.Size, put.Stat.ModifiedNS, put.Stat.Inode, put.Stat.Executable, put.Version, put.Path, put.ContentID[:], put.Executable, id, x.folder)
+	return err
+}
+
+// done is for news after something was done on disk. now is the file's row, if it has one.
+// Without anything left to do, the news goes.
+func (x index) done(ctx context.Context, tx *sql.Tx, id int64, now *row) error {
+	list, err := x.incoming(ctx, tx, `id = ?`, id)
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	if do, _, _ := decide(list[0], now, nil); do == toForget {
+		_, err = tx.ExecContext(ctx, `DELETE FROM incoming WHERE id = ?`, id)
+		return err
+	}
+	if err := x.note(ctx, tx, id, "", putting{}); err != nil {
+		return err
+	}
+	return x.hold(ctx, tx, id, "", 0, 0)
+}
+
+// placeRow saves a whole row, also where the file is and what it looks like. Without an ID
+// it's a new one.
+func (x index) placeRow(ctx context.Context, tx *sql.Tx, r row) (row, error) {
+	dir, name := split(r.Path)
+	var err error
+	if r.ID == 0 {
+		err = tx.QueryRowContext(ctx, `
+			INSERT INTO files (folder_id, dir, name, size, modified_ns, inode, executable, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			x.folder, dir, name, r.Stat.Size, r.Stat.ModifiedNS, r.Stat.Inode, r.Stat.Executable, r.Change).Scan(&r.ID)
+	} else {
+		_, err = tx.ExecContext(ctx, `
+			UPDATE files SET dir = ?, name = ?, size = ?, modified_ns = ?, inode = ?, executable = ? WHERE id = ? AND folder_id = ?`,
+			dir, name, r.Stat.Size, r.Stat.ModifiedNS, r.Stat.Inode, r.Stat.Executable, r.ID, x.folder)
+	}
+	if err != nil {
+		return r, err
+	}
+	return r, x.setRow(ctx, tx, r)
 }
 
 // hold lets news wait. behind is the row that's in its way, or 0.

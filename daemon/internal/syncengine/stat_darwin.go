@@ -33,10 +33,14 @@ func realPath(dir string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	return pathOf(f)
+}
+
+func pathOf(f *os.File) (string, error) {
 	var buf [unix.PathMax]byte
 	_, _, errno := unix.Syscall(unix.SYS_FCNTL, f.Fd(), unix.F_GETPATH, uintptr(unsafe.Pointer(&buf[0])))
 	if errno != 0 {
-		return "", &os.PathError{Op: "getpath", Path: dir, Err: errno}
+		return "", &os.PathError{Op: "getpath", Path: f.Name(), Err: errno}
 	}
 	name, _, _ := bytes.Cut(buf[:], []byte{0})
 	return string(name), nil

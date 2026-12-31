@@ -23,13 +23,16 @@ CREATE TABLE incoming (
     behind       INTEGER NOT NULL DEFAULT 0,
 
     -- What's being done on disk right now. After a crash it's finished or undone.
-    doing        TEXT NOT NULL DEFAULT '' CHECK (doing IN ('', 'put', 'swap', 'delete')),
-    -- What the new file looks like, and which version it is. By now there may be a newer one.
+    -- 'put' puts a new version in place, and 'old' removes the one that was there before.
+    doing        TEXT NOT NULL DEFAULT '' CHECK (doing IN ('', 'put', 'old', 'move', 'delete')),
+    -- What that file looks like, which version it is, and where it goes. By now there may be
+    -- newer news.
     put_size               INTEGER NOT NULL DEFAULT 0,
     put_modified_ns        INTEGER NOT NULL DEFAULT 0,
     put_inode              INTEGER NOT NULL DEFAULT 0,
     put_executable         INTEGER NOT NULL DEFAULT 0,
     put_version            TEXT NOT NULL DEFAULT '',
+    put_path               TEXT NOT NULL DEFAULT '',
     put_content_id         BLOB,
     put_version_executable INTEGER NOT NULL DEFAULT 0,
     UNIQUE (folder_id, server_file)

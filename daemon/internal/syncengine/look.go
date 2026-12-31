@@ -121,7 +121,7 @@ func newWalk(ctx context.Context, lk looker, visit func(listing) error) (*walk, 
 	if err != nil {
 		return nil, err
 	}
-	above, err := os.Lstat(filepath.Dir(lk.root))
+	drive, err := isDrive(lk.root, info)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func newWalk(ctx context.Context, lk looker, visit func(listing) error) (*walk, 
 		looker:    lk,
 		ctx:       ctx,
 		visit:     visit,
-		drive:     system(above).Dev != device,
+		drive:     drive,
 		names:     map[string][]string{},
 		elsewhere: func(info fs.FileInfo) bool { return system(info).Dev != device },
 	}, nil
@@ -304,6 +304,12 @@ func namesIn(folder *os.Root) ([]string, error) {
 
 func (w *walk) ignores(dir, name string) bool {
 	return name == hidden || dir == "" && w.drive && slices.Contains(systemFolders, name)
+}
+
+// isDrive says whether root, whose info that is, is a whole drive.
+func isDrive(root string, info fs.FileInfo) (bool, error) {
+	above, err := os.Lstat(filepath.Dir(root))
+	return err == nil && system(above).Dev != system(info).Dev, err
 }
 
 func parent(p string) string {

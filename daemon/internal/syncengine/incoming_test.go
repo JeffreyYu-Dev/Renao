@@ -372,14 +372,19 @@ func TestSameFileOnBoth(t *testing.T) {
 	elsewhere := newFolder(t, db)
 	writeBytes(t, elsewhere, "c", []byte("same"))
 	newSending(t, db, elsewhere, server).finish(t)
+	writeBytes(t, s.folder, "c", []byte("same"))
+	if _, err := s.look(t.Context(), nil, true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.hear(t.Context(), server, testLibrary); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.index.hold(t.Context(), s.index.db, arrivals(t, s.index)[0].ID, Queued, 999, 0); err != nil {
 		t.Fatal(err)
 	}
-	writeBytes(t, s.folder, "c", []byte("same"))
-	s.finish(t)
+	if err := s.uploader.start(t.Context(), []row{rowAt(t, s.index, "c")}); err != nil {
+		t.Fatal(err)
+	}
 	in, mine := arrivals(t, s.index)[0], rowAt(t, s.index, "c")
 	if do, _, _ := decide(in, &mine, &mine); in.Waiting != "" || do != toForget {
 		t.Errorf("it waits as %q, and then it's %v", in.Waiting, do)
