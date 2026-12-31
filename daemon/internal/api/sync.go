@@ -2,17 +2,24 @@ package api
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"daemon/internal/api/daemonv1"
+	"daemon/internal/cloud"
+	"daemon/internal/session"
 	"daemon/internal/syncengine"
 )
 
-// Sync is what the API needs to show what syncs.
+// Sync is what the API needs to show what syncs, and to settle files with two edits.
 type Sync interface {
 	Watch(ctx context.Context) <-chan []syncengine.State
 	Changes(ctx context.Context, each func(folder string, files []syncengine.Unsent) error) error
+	Settle(ctx context.Context, path string, choice syncengine.Choice, computer string, each func(settled int, left []syncengine.Unsettled) error) error
 }
 
 type syncService struct {
@@ -42,6 +49,18 @@ var waitReasons = map[syncengine.Reason]daemonv1.WaitReason{
 	syncengine.Failing:    daemonv1.WaitReason_WAIT_REASON_FAILING,
 	syncengine.NoRoom:     daemonv1.WaitReason_WAIT_REASON_NO_ROOM,
 	syncengine.Unwritable: daemonv1.WaitReason_WAIT_REASON_UNWRITABLE,
+}
+
+var choices = map[daemonv1.SettleChoice]syncengine.Choice{
+	daemonv1.SettleChoice_SETTLE_CHOICE_MINE:   syncengine.Mine,
+	daemonv1.SettleChoice_SETTLE_CHOICE_THEIRS: syncengine.Theirs,
+	daemonv1.SettleChoice_SETTLE_CHOICE_BOTH:   syncengine.Both,
+}
+
+var settleProblems = map[syncengine.Problem]daemonv1.SettleProblem{
+	syncengine.Syncing: daemonv1.SettleProblem_SETTLE_PROBLEM_SYNCING,
+	syncengine.Which:   daemonv1.SettleProblem_SETTLE_PROBLEM_WHICH,
+	syncengine.Changed: daemonv1.SettleProblem_SETTLE_PROBLEM_CHANGED,
 }
 
 func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
@@ -78,8 +97,37 @@ func (s *syncService) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.Se
 				Kind:      changeKinds[file.Change],
 				MovedFrom: file.MovedFrom,
 				Waiting:   waitReasons[file.Waiting],
+				Computers: file.Computers,
 			})
 		}
 		return stream.Send(resp)
 	})
+}
+
+func (s *syncService) Settle(req *daemonv1.SettleRequest, stream grpc.ServerStreamingServer[daemonv1.SettleResponse]) error {
+	choice, ok := choices[req.GetChoice()]
+	if !ok {
+		return status.Error(codes.InvalidArgument, "choose mine, theirs or both")
+	}
+	if req.GetComputer() != "" && choice != syncengine.Theirs {
+		return status.Error(codes.InvalidArgument, "a computer is only for theirs")
+	}
+	err := s.sync.Settle(stream.Context(), req.GetPath(), choice, req.GetComputer(), func(settled int, left []syncengine.Unsettled) error {
+		resp := &daemonv1.SettleResponse{Settled: int64(settled)}
+		for _, file := range left {
+			resp.Unsettled = append(resp.Unsettled, &daemonv1.Unsettled{Path: file.Path, Problem: settleProblems[file.Why], Computers: file.Computers})
+		}
+		return stream.Send(resp)
+	})
+	switch {
+	case errors.Is(err, syncengine.ErrNoFolder):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, session.ErrSignedOut), errors.Is(err, cloud.ErrSignedOut):
+		return errSignedOut
+	case errors.Is(err, syncengine.ErrNoAnswer):
+		slog.Warn("can't settle files", "err", err)
+		// Not Unavailable, which means that the daemon isn't running.
+		return status.Error(codes.FailedPrecondition, "can't reach the server")
+	}
+	return err
 }

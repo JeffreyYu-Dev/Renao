@@ -144,7 +144,7 @@ type WaitReason int32
 const (
 	// It doesn't wait.
 	WaitReason_WAIT_REASON_UNSPECIFIED WaitReason = 0
-	// It was also changed on another computer, which was first.
+	// It has two edits, and somebody has to choose.
 	WaitReason_WAIT_REASON_OUTDATED   WaitReason = 1
 	WaitReason_WAIT_REASON_NAME_TAKEN WaitReason = 2
 	WaitReason_WAIT_REASON_UNREADABLE WaitReason = 3
@@ -205,6 +205,116 @@ func (x WaitReason) Number() protoreflect.EnumNumber {
 // Deprecated: Use WaitReason.Descriptor instead.
 func (WaitReason) EnumDescriptor() ([]byte, []int) {
 	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{2}
+}
+
+type SettleChoice int32
+
+const (
+	SettleChoice_SETTLE_CHOICE_UNSPECIFIED SettleChoice = 0
+	// The version on this computer wins.
+	SettleChoice_SETTLE_CHOICE_MINE SettleChoice = 1
+	// The other one does.
+	SettleChoice_SETTLE_CHOICE_THEIRS SettleChoice = 2
+	// Each version becomes a file of its own.
+	SettleChoice_SETTLE_CHOICE_BOTH SettleChoice = 3
+)
+
+// Enum value maps for SettleChoice.
+var (
+	SettleChoice_name = map[int32]string{
+		0: "SETTLE_CHOICE_UNSPECIFIED",
+		1: "SETTLE_CHOICE_MINE",
+		2: "SETTLE_CHOICE_THEIRS",
+		3: "SETTLE_CHOICE_BOTH",
+	}
+	SettleChoice_value = map[string]int32{
+		"SETTLE_CHOICE_UNSPECIFIED": 0,
+		"SETTLE_CHOICE_MINE":        1,
+		"SETTLE_CHOICE_THEIRS":      2,
+		"SETTLE_CHOICE_BOTH":        3,
+	}
+)
+
+func (x SettleChoice) Enum() *SettleChoice {
+	p := new(SettleChoice)
+	*p = x
+	return p
+}
+
+func (x SettleChoice) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SettleChoice) Descriptor() protoreflect.EnumDescriptor {
+	return file_renao_daemon_v1_sync_proto_enumTypes[3].Descriptor()
+}
+
+func (SettleChoice) Type() protoreflect.EnumType {
+	return &file_renao_daemon_v1_sync_proto_enumTypes[3]
+}
+
+func (x SettleChoice) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SettleChoice.Descriptor instead.
+func (SettleChoice) EnumDescriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{3}
+}
+
+type SettleProblem int32
+
+const (
+	SettleProblem_SETTLE_PROBLEM_UNSPECIFIED SettleProblem = 0
+	// What's on this computer isn't on the server yet, or the other way around.
+	SettleProblem_SETTLE_PROBLEM_SYNCING SettleProblem = 1
+	// There are several other versions, or none from that computer.
+	SettleProblem_SETTLE_PROBLEM_WHICH SettleProblem = 2
+	// Somebody changed it just now.
+	SettleProblem_SETTLE_PROBLEM_CHANGED SettleProblem = 3
+)
+
+// Enum value maps for SettleProblem.
+var (
+	SettleProblem_name = map[int32]string{
+		0: "SETTLE_PROBLEM_UNSPECIFIED",
+		1: "SETTLE_PROBLEM_SYNCING",
+		2: "SETTLE_PROBLEM_WHICH",
+		3: "SETTLE_PROBLEM_CHANGED",
+	}
+	SettleProblem_value = map[string]int32{
+		"SETTLE_PROBLEM_UNSPECIFIED": 0,
+		"SETTLE_PROBLEM_SYNCING":     1,
+		"SETTLE_PROBLEM_WHICH":       2,
+		"SETTLE_PROBLEM_CHANGED":     3,
+	}
+)
+
+func (x SettleProblem) Enum() *SettleProblem {
+	p := new(SettleProblem)
+	*p = x
+	return p
+}
+
+func (x SettleProblem) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SettleProblem) Descriptor() protoreflect.EnumDescriptor {
+	return file_renao_daemon_v1_sync_proto_enumTypes[4].Descriptor()
+}
+
+func (SettleProblem) Type() protoreflect.EnumType {
+	return &file_renao_daemon_v1_sync_proto_enumTypes[4]
+}
+
+func (x SettleProblem) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SettleProblem.Descriptor instead.
+func (SettleProblem) EnumDescriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{4}
 }
 
 type WatchSyncRequest struct {
@@ -293,13 +403,14 @@ type FolderSync struct {
 	// The full path.
 	Path  string      `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Phase FolderPhase `protobuf:"varint,2,opt,name=phase,proto3,enum=renao.daemon.v1.FolderPhase" json:"phase,omitempty"`
-	// Files that aren't on the server as they are here.
+	// Files that aren't on the server as they are here, or that have two edits.
 	Changes int64 `protobuf:"varint,3,opt,name=changes,proto3" json:"changes,omitempty"`
 	// Links and other things that can't sync.
 	Skipped int64 `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	// Folders inside it that the daemon isn't allowed to read.
 	Unreadable int64 `protobuf:"varint,5,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
-	// Files that were also changed on another computer, which was first.
+	// Files with two edits: they were changed here and on another computer, or on two others.
+	// Somebody has to choose, with Settle.
 	Outdated int64 `protobuf:"varint,6,opt,name=outdated,proto3" json:"outdated,omitempty"`
 	// Files whose name another one has on the server.
 	NameTaken int64 `protobuf:"varint,7,opt,name=name_taken,json=nameTaken,proto3" json:"name_taken,omitempty"`
@@ -518,7 +629,9 @@ type FileChange struct {
 	// Where it was, if it was moved. An edited or deleted file may have been moved too.
 	MovedFrom string `protobuf:"bytes,3,opt,name=moved_from,json=movedFrom,proto3" json:"moved_from,omitempty"`
 	// Why it isn't uploaded for now, or downloaded.
-	Waiting       WaitReason `protobuf:"varint,4,opt,name=waiting,proto3,enum=renao.daemon.v1.WaitReason" json:"waiting,omitempty"`
+	Waiting WaitReason `protobuf:"varint,4,opt,name=waiting,proto3,enum=renao.daemon.v1.WaitReason" json:"waiting,omitempty"`
+	// Where the other edits were made, if it waits as outdated.
+	Computers     []string `protobuf:"bytes,5,rep,name=computers,proto3" json:"computers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -581,6 +694,191 @@ func (x *FileChange) GetWaiting() WaitReason {
 	return WaitReason_WAIT_REASON_UNSPECIFIED
 }
 
+func (x *FileChange) GetComputers() []string {
+	if x != nil {
+		return x.Computers
+	}
+	return nil
+}
+
+type SettleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The full path of a file or a folder.
+	Path   string       `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Choice SettleChoice `protobuf:"varint,2,opt,name=choice,proto3,enum=renao.daemon.v1.SettleChoice" json:"choice,omitempty"`
+	// Where the version was made that wins. Only for theirs, and only needed if there are several.
+	Computer      string `protobuf:"bytes,3,opt,name=computer,proto3" json:"computer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SettleRequest) Reset() {
+	*x = SettleRequest{}
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SettleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SettleRequest) ProtoMessage() {}
+
+func (x *SettleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SettleRequest.ProtoReflect.Descriptor instead.
+func (*SettleRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SettleRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *SettleRequest) GetChoice() SettleChoice {
+	if x != nil {
+		return x.Choice
+	}
+	return SettleChoice_SETTLE_CHOICE_UNSPECIFIED
+}
+
+func (x *SettleRequest) GetComputer() string {
+	if x != nil {
+		return x.Computer
+	}
+	return ""
+}
+
+type SettleResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How many files were settled.
+	Settled       int64        `protobuf:"varint,1,opt,name=settled,proto3" json:"settled,omitempty"`
+	Unsettled     []*Unsettled `protobuf:"bytes,2,rep,name=unsettled,proto3" json:"unsettled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SettleResponse) Reset() {
+	*x = SettleResponse{}
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SettleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SettleResponse) ProtoMessage() {}
+
+func (x *SettleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SettleResponse.ProtoReflect.Descriptor instead.
+func (*SettleResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *SettleResponse) GetSettled() int64 {
+	if x != nil {
+		return x.Settled
+	}
+	return 0
+}
+
+func (x *SettleResponse) GetUnsettled() []*Unsettled {
+	if x != nil {
+		return x.Unsettled
+	}
+	return nil
+}
+
+// Unsettled is a file that still has two edits.
+type Unsettled struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The full path.
+	Path    string        `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Problem SettleProblem `protobuf:"varint,2,opt,name=problem,proto3,enum=renao.daemon.v1.SettleProblem" json:"problem,omitempty"`
+	// Where the other versions were made, if somebody has to say which one.
+	Computers     []string `protobuf:"bytes,3,rep,name=computers,proto3" json:"computers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Unsettled) Reset() {
+	*x = Unsettled{}
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Unsettled) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Unsettled) ProtoMessage() {}
+
+func (x *Unsettled) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_sync_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Unsettled.ProtoReflect.Descriptor instead.
+func (*Unsettled) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_sync_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Unsettled) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Unsettled) GetProblem() SettleProblem {
+	if x != nil {
+		return x.Problem
+	}
+	return SettleProblem_SETTLE_PROBLEM_UNSPECIFIED
+}
+
+func (x *Unsettled) GetComputers() []string {
+	if x != nil {
+		return x.Computers
+	}
+	return nil
+}
+
 var File_renao_daemon_v1_sync_proto protoreflect.FileDescriptor
 
 const file_renao_daemon_v1_sync_proto_rawDesc = "" +
@@ -610,14 +908,26 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x12ListChangesRequest\"d\n" +
 	"\x13ListChangesResponse\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x125\n" +
-	"\achanges\x18\x02 \x03(\v2\x1b.renao.daemon.v1.FileChangeR\achanges\"\xa7\x01\n" +
+	"\achanges\x18\x02 \x03(\v2\x1b.renao.daemon.v1.FileChangeR\achanges\"\xc5\x01\n" +
 	"\n" +
 	"FileChange\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.renao.daemon.v1.ChangeKindR\x04kind\x12\x1d\n" +
 	"\n" +
 	"moved_from\x18\x03 \x01(\tR\tmovedFrom\x125\n" +
-	"\awaiting\x18\x04 \x01(\x0e2\x1b.renao.daemon.v1.WaitReasonR\awaiting*w\n" +
+	"\awaiting\x18\x04 \x01(\x0e2\x1b.renao.daemon.v1.WaitReasonR\awaiting\x12\x1c\n" +
+	"\tcomputers\x18\x05 \x03(\tR\tcomputers\"v\n" +
+	"\rSettleRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x125\n" +
+	"\x06choice\x18\x02 \x01(\x0e2\x1d.renao.daemon.v1.SettleChoiceR\x06choice\x12\x1a\n" +
+	"\bcomputer\x18\x03 \x01(\tR\bcomputer\"d\n" +
+	"\x0eSettleResponse\x12\x18\n" +
+	"\asettled\x18\x01 \x01(\x03R\asettled\x128\n" +
+	"\tunsettled\x18\x02 \x03(\v2\x1a.renao.daemon.v1.UnsettledR\tunsettled\"w\n" +
+	"\tUnsettled\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x128\n" +
+	"\aproblem\x18\x02 \x01(\x0e2\x1e.renao.daemon.v1.SettleProblemR\aproblem\x12\x1c\n" +
+	"\tcomputers\x18\x03 \x03(\tR\tcomputers*w\n" +
 	"\vFolderPhase\x12\x1c\n" +
 	"\x18FOLDER_PHASE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14FOLDER_PHASE_LOOKING\x10\x01\x12\x19\n" +
@@ -640,10 +950,21 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x15WAIT_REASON_TOO_LARGE\x10\x04\x12\x17\n" +
 	"\x13WAIT_REASON_FAILING\x10\x05\x12\x17\n" +
 	"\x13WAIT_REASON_NO_ROOM\x10\x06\x12\x1a\n" +
-	"\x16WAIT_REASON_UNWRITABLE\x10\a2\xbf\x01\n" +
+	"\x16WAIT_REASON_UNWRITABLE\x10\a*w\n" +
+	"\fSettleChoice\x12\x1d\n" +
+	"\x19SETTLE_CHOICE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12SETTLE_CHOICE_MINE\x10\x01\x12\x18\n" +
+	"\x14SETTLE_CHOICE_THEIRS\x10\x02\x12\x16\n" +
+	"\x12SETTLE_CHOICE_BOTH\x10\x03*\x81\x01\n" +
+	"\rSettleProblem\x12\x1e\n" +
+	"\x1aSETTLE_PROBLEM_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16SETTLE_PROBLEM_SYNCING\x10\x01\x12\x18\n" +
+	"\x14SETTLE_PROBLEM_WHICH\x10\x02\x12\x1a\n" +
+	"\x16SETTLE_PROBLEM_CHANGED\x10\x032\x8c\x02\n" +
 	"\vSyncService\x12T\n" +
 	"\tWatchSync\x12!.renao.daemon.v1.WatchSyncRequest\x1a\".renao.daemon.v1.WatchSyncResponse0\x01\x12Z\n" +
-	"\vListChanges\x12#.renao.daemon.v1.ListChangesRequest\x1a$.renao.daemon.v1.ListChangesResponse0\x01B\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
+	"\vListChanges\x12#.renao.daemon.v1.ListChangesRequest\x1a$.renao.daemon.v1.ListChangesResponse0\x01\x12K\n" +
+	"\x06Settle\x12\x1e.renao.daemon.v1.SettleRequest\x1a\x1f.renao.daemon.v1.SettleResponse0\x01B\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
 
 var (
 	file_renao_daemon_v1_sync_proto_rawDescOnce sync.Once
@@ -657,34 +978,44 @@ func file_renao_daemon_v1_sync_proto_rawDescGZIP() []byte {
 	return file_renao_daemon_v1_sync_proto_rawDescData
 }
 
-var file_renao_daemon_v1_sync_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_renao_daemon_v1_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_renao_daemon_v1_sync_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_renao_daemon_v1_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_renao_daemon_v1_sync_proto_goTypes = []any{
 	(FolderPhase)(0),            // 0: renao.daemon.v1.FolderPhase
 	(ChangeKind)(0),             // 1: renao.daemon.v1.ChangeKind
 	(WaitReason)(0),             // 2: renao.daemon.v1.WaitReason
-	(*WatchSyncRequest)(nil),    // 3: renao.daemon.v1.WatchSyncRequest
-	(*WatchSyncResponse)(nil),   // 4: renao.daemon.v1.WatchSyncResponse
-	(*FolderSync)(nil),          // 5: renao.daemon.v1.FolderSync
-	(*ListChangesRequest)(nil),  // 6: renao.daemon.v1.ListChangesRequest
-	(*ListChangesResponse)(nil), // 7: renao.daemon.v1.ListChangesResponse
-	(*FileChange)(nil),          // 8: renao.daemon.v1.FileChange
+	(SettleChoice)(0),           // 3: renao.daemon.v1.SettleChoice
+	(SettleProblem)(0),          // 4: renao.daemon.v1.SettleProblem
+	(*WatchSyncRequest)(nil),    // 5: renao.daemon.v1.WatchSyncRequest
+	(*WatchSyncResponse)(nil),   // 6: renao.daemon.v1.WatchSyncResponse
+	(*FolderSync)(nil),          // 7: renao.daemon.v1.FolderSync
+	(*ListChangesRequest)(nil),  // 8: renao.daemon.v1.ListChangesRequest
+	(*ListChangesResponse)(nil), // 9: renao.daemon.v1.ListChangesResponse
+	(*FileChange)(nil),          // 10: renao.daemon.v1.FileChange
+	(*SettleRequest)(nil),       // 11: renao.daemon.v1.SettleRequest
+	(*SettleResponse)(nil),      // 12: renao.daemon.v1.SettleResponse
+	(*Unsettled)(nil),           // 13: renao.daemon.v1.Unsettled
 }
 var file_renao_daemon_v1_sync_proto_depIdxs = []int32{
-	5, // 0: renao.daemon.v1.WatchSyncResponse.folders:type_name -> renao.daemon.v1.FolderSync
-	0, // 1: renao.daemon.v1.FolderSync.phase:type_name -> renao.daemon.v1.FolderPhase
-	8, // 2: renao.daemon.v1.ListChangesResponse.changes:type_name -> renao.daemon.v1.FileChange
-	1, // 3: renao.daemon.v1.FileChange.kind:type_name -> renao.daemon.v1.ChangeKind
-	2, // 4: renao.daemon.v1.FileChange.waiting:type_name -> renao.daemon.v1.WaitReason
-	3, // 5: renao.daemon.v1.SyncService.WatchSync:input_type -> renao.daemon.v1.WatchSyncRequest
-	6, // 6: renao.daemon.v1.SyncService.ListChanges:input_type -> renao.daemon.v1.ListChangesRequest
-	4, // 7: renao.daemon.v1.SyncService.WatchSync:output_type -> renao.daemon.v1.WatchSyncResponse
-	7, // 8: renao.daemon.v1.SyncService.ListChanges:output_type -> renao.daemon.v1.ListChangesResponse
-	7, // [7:9] is the sub-list for method output_type
-	5, // [5:7] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	7,  // 0: renao.daemon.v1.WatchSyncResponse.folders:type_name -> renao.daemon.v1.FolderSync
+	0,  // 1: renao.daemon.v1.FolderSync.phase:type_name -> renao.daemon.v1.FolderPhase
+	10, // 2: renao.daemon.v1.ListChangesResponse.changes:type_name -> renao.daemon.v1.FileChange
+	1,  // 3: renao.daemon.v1.FileChange.kind:type_name -> renao.daemon.v1.ChangeKind
+	2,  // 4: renao.daemon.v1.FileChange.waiting:type_name -> renao.daemon.v1.WaitReason
+	3,  // 5: renao.daemon.v1.SettleRequest.choice:type_name -> renao.daemon.v1.SettleChoice
+	13, // 6: renao.daemon.v1.SettleResponse.unsettled:type_name -> renao.daemon.v1.Unsettled
+	4,  // 7: renao.daemon.v1.Unsettled.problem:type_name -> renao.daemon.v1.SettleProblem
+	5,  // 8: renao.daemon.v1.SyncService.WatchSync:input_type -> renao.daemon.v1.WatchSyncRequest
+	8,  // 9: renao.daemon.v1.SyncService.ListChanges:input_type -> renao.daemon.v1.ListChangesRequest
+	11, // 10: renao.daemon.v1.SyncService.Settle:input_type -> renao.daemon.v1.SettleRequest
+	6,  // 11: renao.daemon.v1.SyncService.WatchSync:output_type -> renao.daemon.v1.WatchSyncResponse
+	9,  // 12: renao.daemon.v1.SyncService.ListChanges:output_type -> renao.daemon.v1.ListChangesResponse
+	12, // 13: renao.daemon.v1.SyncService.Settle:output_type -> renao.daemon.v1.SettleResponse
+	11, // [11:14] is the sub-list for method output_type
+	8,  // [8:11] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_renao_daemon_v1_sync_proto_init() }
@@ -697,8 +1028,8 @@ func file_renao_daemon_v1_sync_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_renao_daemon_v1_sync_proto_rawDesc), len(file_renao_daemon_v1_sync_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   6,
+			NumEnums:      5,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

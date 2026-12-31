@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -15,33 +16,49 @@ import (
 	"daemon/internal/api/daemonv1"
 )
 
-// news is what happened in a library: files that were added, the last one with the highest number.
+// news is what happened in a library: its files, the one that changed last at the end.
 type news struct {
-	files   []map[string]any
-	chunks  map[string]any // by version
-	changed chan struct{}  // closed and replaced at every change
+	files    []map[string]any
+	change   int                       // the number of the last change
+	chunks   map[string]any            // by version
+	versions map[string]map[string]any // what else there is to know about those of edited files
+	changed  chan struct{}             // closed and replaced at every change
 }
 
 // newsOf is called with the lock.
 func (f *fakeServer) newsOf(library string) *news {
 	if f.news[library] == nil {
-		f.news[library] = &news{chunks: map[string]any{}, changed: make(chan struct{})}
+		f.news[library] = &news{chunks: map[string]any{}, versions: map[string]map[string]any{}, changed: make(chan struct{})}
 	}
 	return f.news[library]
 }
 
 // add adds a new file from an upload.
 func (n *news) add(u *upload, position int) map[string]any {
+	added := n.version(u, position)
+	added["id"], added["path"] = uuid.New().String(), u.Files[position].Path
+	n.tell(added)
+	return added
+}
+
+// version saves the chunks of a new version, and returns what else there is to know about it.
+func (n *news) version(u *upload, position int) map[string]any {
 	file, list := u.Files[position], []any{}
 	for _, i := range file.Chunks {
 		list = append(list, map[string]any{"name": u.Chunks[i].Name, "size": u.Chunks[i].Size})
 	}
-	added := map[string]any{"id": uuid.New().String(), "version_id": uuid.New().String(), "path": file.Path, "size": file.Size,
-		"content_id": file.ContentID, "modified_ns": file.ModifiedNS, "change": len(n.files) + 1}
-	n.files, n.chunks[added["version_id"].(string)] = append(n.files, added), list
+	id := uuid.New().String()
+	n.chunks[id] = list
+	return map[string]any{"version_id": id, "device": computerName, "size": file.Size, "content_id": file.ContentID, "modified_ns": file.ModifiedNS}
+}
+
+// tell gives a file the next number, and tells everybody who listens.
+func (n *news) tell(file map[string]any) {
+	n.change++
+	file["change"] = n.change
+	n.files = append(slices.DeleteFunc(n.files, func(f map[string]any) bool { return f["id"] == file["id"] }), file)
 	close(n.changed)
 	n.changed = make(chan struct{})
-	return added
 }
 
 // downloadRoutes adds what's needed to download those files. mayUse is called with the lock.
@@ -57,7 +74,13 @@ func (f *fakeServer) downloadRoutes(mux *http.ServeMux, mayUse func(w http.Respo
 	}
 	with("GET /libraries/{id}/changes", func(r *http.Request, n *news) any {
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
-		return map[string]any{"files": n.files[min(after, len(n.files)):]}
+		files := []map[string]any{}
+		for _, file := range n.files {
+			if file["change"].(int) > after {
+				files = append(files, file)
+			}
+		}
+		return map[string]any{"files": files}
 	})
 	with("POST /libraries/{id}/versions", func(r *http.Request, n *news) any {
 		var body struct{ Versions []string }
@@ -106,7 +129,7 @@ func (f *fakeServer) downloadRoutes(mux *http.ServeMux, mayUse func(w http.Respo
 				return
 			}
 			n := f.newsOf(library)
-			line, changed := map[string]any{"library": library, "change": len(n.files)}, n.changed
+			line, changed := map[string]any{"library": library, "change": n.change}, n.changed
 			f.mu.Unlock()
 			json.NewEncoder(w).Encode(line)
 			w.(http.Flusher).Flush()

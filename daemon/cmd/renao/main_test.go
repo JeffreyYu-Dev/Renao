@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"daemon/internal/api/daemonv1"
 )
@@ -43,6 +46,20 @@ type fakeSync struct {
 	daemonv1.UnimplementedSyncServiceServer
 	folders []*daemonv1.FolderSync
 	changes []*daemonv1.ListChangesResponse
+
+	settled   []*daemonv1.SettleResponse
+	settleErr error // after those
+	asked     *daemonv1.SettleRequest
+}
+
+func (f *fakeSync) Settle(req *daemonv1.SettleRequest, stream grpc.ServerStreamingServer[daemonv1.SettleResponse]) error {
+	f.asked = req
+	for _, part := range f.settled {
+		if err := stream.Send(part); err != nil {
+			return err
+		}
+	}
+	return f.settleErr
 }
 
 func (f *fakeSync) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
@@ -226,6 +243,9 @@ func TestChanges(t *testing.T) {
 		{Folder: "/a", Changes: []*daemonv1.FileChange{{Path: "c", Kind: edited}}},
 		{Folder: "/a", Changes: []*daemonv1.FileChange{
 			{Path: "report.docx", Kind: edited, Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED},
+			{Path: "Soil report.docx", Kind: edited, Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED, Computers: []string{"MacBook Pro"}},
+			{Path: "Plan.docx", Kind: edited, MovedFrom: "Old.docx", Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED, Computers: []string{"MacBook Pro", "iMac"}},
+			{Path: "List.txt", Kind: edited, Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED, Computers: []string{"Mini", "Mini", "iMac", "a\x1b[31m"}},
 			{Path: "photo.jpg", Kind: moved, MovedFrom: "x.jpg", Waiting: daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN},
 			{Path: "1", Kind: added, Waiting: daemonv1.WaitReason_WAIT_REASON_UNREADABLE},
 			{Path: "2", Kind: added, Waiting: daemonv1.WaitReason_WAIT_REASON_TOO_LARGE},
@@ -243,6 +263,9 @@ func TestChanges(t *testing.T) {
   moved    b.txt, from old/b.txt
   edited   c
   edited   report.docx, changed elsewhere too
+  edited   Soil report.docx, changed on MacBook Pro too
+  edited   Plan.docx, from Old.docx, changed on MacBook Pro and iMac too
+  edited   List.txt, changed on Mini, iMac and "a\x1b[31m" too
   moved    photo.jpg, from x.jpg, the name is taken
   added    1, can't be read
   added    2, too large
@@ -290,9 +313,77 @@ func TestNotRunning(t *testing.T) {
 }
 
 func TestBadArguments(t *testing.T) {
-	for _, args := range [][]string{nil, {"dance"}, {"login", "myspace"}, {"status", "now"}, {"login", "github", "now"}, {"libraries", "now"}, {"connect"}, {"connect", "a", "b", "c"}} {
+	for _, args := range [][]string{nil, {"dance"}, {"login", "myspace"}, {"status", "now"}, {"login", "github", "now"}, {"libraries", "now"}, {"connect"}, {"connect", "a", "b", "c"},
+		{"settle"}, {"settle", "a"}, {"settle", "a", "mine", "b", "c"}} {
 		if printed, _, err := try(t, &fakeDaemon{}, args...); err == nil {
 			t.Errorf("%q worked, and printed %q", args, printed)
 		}
+	}
+}
+
+func TestSettle(t *testing.T) {
+	const syncing, which, changed = daemonv1.SettleProblem_SETTLE_PROBLEM_SYNCING, daemonv1.SettleProblem_SETTLE_PROBLEM_WHICH, daemonv1.SettleProblem_SETTLE_PROBLEM_CHANGED
+	t.Chdir(t.TempDir())
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(name string) string { return filepath.Join(here, name) }
+	left := func(name string, why daemonv1.SettleProblem, computers ...string) *daemonv1.Unsettled {
+		return &daemonv1.Unsettled{Path: name, Problem: why, Computers: computers}
+	}
+	for what, test := range map[string]struct {
+		args  []string
+		parts []*daemonv1.SettleResponse
+		err   error
+		asked *daemonv1.SettleRequest
+		want  string
+		fails string
+	}{
+		"one file": {[]string{"Soil report.docx", "mine"}, []*daemonv1.SettleResponse{{Settled: 1}}, nil,
+			&daemonv1.SettleRequest{Path: in("Soil report.docx"), Choice: daemonv1.SettleChoice_SETTLE_CHOICE_MINE}, "1 file settled\n", ""},
+		"both": {[]string{"/a/../b", "both"}, []*daemonv1.SettleResponse{{Settled: 1000}, {Settled: 204}}, nil,
+			&daemonv1.SettleRequest{Path: "/b", Choice: daemonv1.SettleChoice_SETTLE_CHOICE_BOTH}, "1,204 files settled\n", ""},
+		"a folder": {[]string{".", "theirs"}, []*daemonv1.SettleResponse{
+			{Settled: 5, Unsettled: []*daemonv1.Unsettled{left(in("Plan.docx"), which, "MacBook Pro", "iMac"), left(in("Notes.txt"), syncing)}},
+			{Settled: 7, Unsettled: []*daemonv1.Unsettled{left(in("a/List.txt"), changed), left("/else/\x1b.txt", syncing), left(in("..b"), 99)}},
+		}, nil, &daemonv1.SettleRequest{Path: here, Choice: daemonv1.SettleChoice_SETTLE_CHOICE_THEIRS}, `12 files settled
+Plan.docx: changed on MacBook Pro and iMac. Say which one: renao settle <file> theirs <computer>
+Notes.txt: still syncing. Try again in a moment
+a/List.txt: changed again just now. Look at it once more
+"/else/\x1b.txt": still syncing. Try again in a moment
+..b: can't be settled
+`, "5 files aren't settled"},
+		"no such computer": {[]string{"a", "theirs", "Mini"}, []*daemonv1.SettleResponse{{Unsettled: []*daemonv1.Unsettled{left(in("a"), which, "MacBook Pro")}}}, nil,
+			&daemonv1.SettleRequest{Path: in("a"), Choice: daemonv1.SettleChoice_SETTLE_CHOICE_THEIRS, Computer: "Mini"},
+			"a: changed on MacBook Pro. Say which one: renao settle <file> theirs <computer>\n", "1 file isn't settled"},
+		"two with that name": {[]string{"a", "theirs", "imac"}, []*daemonv1.SettleResponse{{Unsettled: []*daemonv1.Unsettled{left(in("a"), which, "iMac", "Mini", "iMac")}}}, nil,
+			&daemonv1.SettleRequest{Path: in("a"), Choice: daemonv1.SettleChoice_SETTLE_CHOICE_THEIRS, Computer: "imac"},
+			"a: changed more than once on iMac. Settle it on the computer that has the right one: renao settle <file> mine\n", "1 file isn't settled"},
+		"nothing": {[]string{"a", "mine"}, nil, nil, &daemonv1.SettleRequest{Path: in("a"), Choice: daemonv1.SettleChoice_SETTLE_CHOICE_MINE}, "Nothing to settle\n", ""},
+		"no folder": {[]string{"a", "mine"}, nil, status.Error(codes.NotFound, "it isn't in a folder that syncs"),
+			&daemonv1.SettleRequest{Path: in("a"), Choice: daemonv1.SettleChoice_SETTLE_CHOICE_MINE}, "", "it isn't in a folder that syncs"},
+		"signed out": {[]string{"a", "mine"}, nil, status.Error(codes.Unauthenticated, "not signed in"),
+			&daemonv1.SettleRequest{Path: in("a"), Choice: daemonv1.SettleChoice_SETTLE_CHOICE_MINE}, "", "not signed in. Sign in with: renao login"},
+		"the server goes away": {[]string{"a", "mine"}, []*daemonv1.SettleResponse{{Settled: 1000}}, status.Error(codes.FailedPrecondition, "can't reach the server"),
+			&daemonv1.SettleRequest{Path: in("a"), Choice: daemonv1.SettleChoice_SETTLE_CHOICE_MINE}, "1,000 files settled\n", "can't reach the server"},
+		"no choice":       {[]string{"a", "yours"}, nil, nil, nil, "", "choose mine, theirs or both"},
+		"mine, of others": {[]string{"a", "mine", "iMac"}, nil, nil, nil, "", "a computer is only for theirs"},
+	} {
+		fake := &fakeSync{settled: test.parts, settleErr: test.err}
+		printed, _, err := try(t, &fakeDaemon{sync: fake}, append([]string{"settle"}, test.args...)...)
+		fails := ""
+		if err != nil {
+			fails = err.Error()
+		}
+		if printed != test.want || fails != test.fails {
+			t.Errorf("%s: got %q, %q\nwant %q, %q", what, printed, fails, test.want, test.fails)
+		}
+		if !proto.Equal(fake.asked, test.asked) {
+			t.Errorf("%s: asked %v, want %v", what, fake.asked, test.asked)
+		}
+	}
+	if _, _, err := try(t, &fakeDaemon{}, "settle", "a", "mine"); err == nil || err.Error() != "The daemon is too old for this. Update it." {
+		t.Errorf("an older daemon: got %v", err)
 	}
 }

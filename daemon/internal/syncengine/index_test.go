@@ -175,7 +175,7 @@ func TestChangedInParts(t *testing.T) {
 	var got []string
 	var after File
 	for {
-		part, err := x.changed(t.Context(), after, 500)
+		part, err := x.apart(t.Context(), after, 500)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -18,6 +18,7 @@ const (
 // Group syncs all chosen folders. It's safe for concurrent use.
 type Group struct {
 	db        *sql.DB
+	server    Server // nil without one
 	uploads   *uploads
 	downloads *downloads
 	times     timing
@@ -30,7 +31,7 @@ type Group struct {
 // NewGroup returns a Group that remembers files in db, and keeps them the same as on server.
 // Without a server it only notices what changes.
 func NewGroup(db *sql.DB, server Server, keys Keys, limits Limits) *Group {
-	g := &Group{db: db, times: usual, changed: make(chan struct{})}
+	g := &Group{db: db, server: server, times: usual, changed: make(chan struct{})}
 	if server != nil {
 		g.uploads, g.downloads = newUploads(server, keys, limits), newDownloads(server, keys, limits)
 	}
@@ -156,11 +157,12 @@ func (g *Group) Watch(ctx context.Context) <-chan []State {
 	return out
 }
 
-// Unsent is a file that isn't on the server as it is here, or one from there that can't be
-// downloaded.
+// Unsent is a file that isn't on the server as it is here, one from there that can't be
+// downloaded, or one with two edits. That's always Edited and Outdated.
 type Unsent struct {
 	File
-	Waiting Reason
+	Waiting   Reason
+	Computers []string // where the other versions were made, if there are two edits
 }
 
 // Changes calls each with what isn't on the server yet, some files of one folder at a time.
@@ -169,7 +171,7 @@ func (g *Group) Changes(ctx context.Context, each func(folder string, files []Un
 	states, _ := g.current()
 	for _, state := range states {
 		x := index{db: g.db, folder: state.Folder.ID}
-		for _, list := range []func(context.Context, File, int) ([]Unsent, error){x.changed, x.stuck} {
+		for _, list := range []func(context.Context, File, int) ([]Unsent, error){x.apart, x.stuck} {
 			for after := (File{}); ; {
 				files, err := list(ctx, after, changesAtOnce)
 				if err != nil {

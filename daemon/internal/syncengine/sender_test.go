@@ -367,7 +367,7 @@ func TestWaits(t *testing.T) {
 		}
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	counted(State{Changes: 1 + unreadables, NameTaken: 1, Failing: unreadables})
+	counted(State{Changes: 2 + unreadables, Outdated: 1, NameTaken: 1, Failing: unreadables})
 	if got := server.contents(); got["fine"] != "fine" || got["shared"] != "from another computer" || got["Taken"] != "other" {
 		t.Errorf("the server has %q", got)
 	}
@@ -394,7 +394,7 @@ func TestWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBytes(t, folder, "closed", []byte("open"))
-	counted(State{})
+	counted(State{Changes: 1, Outdated: 1}) // that's for somebody to settle
 }
 
 // A name that was taken is tried again once something here made room.

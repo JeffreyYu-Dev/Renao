@@ -77,6 +77,15 @@ func list(ids []int64) string {
 	return string(text)
 }
 
+// texts is list for ids on the server.
+func texts(ids []string) string {
+	if len(ids) == 0 {
+		return "[]"
+	}
+	text, _ := json.Marshal(ids) // and so do texts
+	return string(text)
+}
+
 // folders returns the names of the folders in dir that have files, some of them twice.
 func (x index) folders(ctx context.Context, dir string) ([]string, error) {
 	from, to := below(dir)
@@ -132,17 +141,6 @@ func below(dir string) (from, to string) {
 		return "\x01", "\xff" // no folder's name is outside that
 	}
 	return dir + "/", dir + "0" // 0 comes right after /
-}
-
-// changed returns up to limit files with a change, in order, after one.
-func (x index) changed(ctx context.Context, after File, limit int) ([]Unsent, error) {
-	dir, name := split(after.Path)
-	rows, err := x.rows(ctx, `change <> 'none' AND (dir, name) > (?, ?) ORDER BY dir, name LIMIT ?`, dir, name, limit)
-	files := make([]Unsent, len(rows))
-	for i, r := range rows {
-		files[i] = Unsent{File: r.File, Waiting: r.Waiting}
-	}
-	return files, err
 }
 
 // count returns how many files have a change.

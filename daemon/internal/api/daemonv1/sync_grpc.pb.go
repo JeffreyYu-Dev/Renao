@@ -26,6 +26,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	SyncService_WatchSync_FullMethodName   = "/renao.daemon.v1.SyncService/WatchSync"
 	SyncService_ListChanges_FullMethodName = "/renao.daemon.v1.SyncService/ListChanges"
+	SyncService_Settle_FullMethodName      = "/renao.daemon.v1.SyncService/Settle"
 )
 
 // SyncServiceClient is the client API for SyncService service.
@@ -35,8 +36,12 @@ type SyncServiceClient interface {
 	// Sends each folder's state, then sends them again on each change, at most 4 times
 	// a second.
 	WatchSync(ctx context.Context, in *WatchSyncRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSyncResponse], error)
-	// Lists what hasn't been uploaded yet, and what can't be downloaded, in parts, then ends.
+	// Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
+	// parts, then ends.
 	ListChanges(ctx context.Context, in *ListChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListChangesResponse], error)
+	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
+	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
+	Settle(ctx context.Context, in *SettleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SettleResponse], error)
 }
 
 type syncServiceClient struct {
@@ -85,6 +90,25 @@ func (c *syncServiceClient) ListChanges(ctx context.Context, in *ListChangesRequ
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_ListChangesClient = grpc.ServerStreamingClient[ListChangesResponse]
 
+func (c *syncServiceClient) Settle(ctx context.Context, in *SettleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SettleResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SyncService_ServiceDesc.Streams[2], SyncService_Settle_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SettleRequest, SettleResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SyncService_SettleClient = grpc.ServerStreamingClient[SettleResponse]
+
 // SyncServiceServer is the server API for SyncService service.
 // All implementations must embed UnimplementedSyncServiceServer
 // for forward compatibility.
@@ -92,8 +116,12 @@ type SyncServiceServer interface {
 	// Sends each folder's state, then sends them again on each change, at most 4 times
 	// a second.
 	WatchSync(*WatchSyncRequest, grpc.ServerStreamingServer[WatchSyncResponse]) error
-	// Lists what hasn't been uploaded yet, and what can't be downloaded, in parts, then ends.
+	// Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
+	// parts, then ends.
 	ListChanges(*ListChangesRequest, grpc.ServerStreamingServer[ListChangesResponse]) error
+	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
+	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
+	Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error
 	mustEmbedUnimplementedSyncServiceServer()
 }
 
@@ -109,6 +137,9 @@ func (UnimplementedSyncServiceServer) WatchSync(*WatchSyncRequest, grpc.ServerSt
 }
 func (UnimplementedSyncServiceServer) ListChanges(*ListChangesRequest, grpc.ServerStreamingServer[ListChangesResponse]) error {
 	return status.Error(codes.Unimplemented, "method ListChanges not implemented")
+}
+func (UnimplementedSyncServiceServer) Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error {
+	return status.Error(codes.Unimplemented, "method Settle not implemented")
 }
 func (UnimplementedSyncServiceServer) mustEmbedUnimplementedSyncServiceServer() {}
 func (UnimplementedSyncServiceServer) testEmbeddedByValue()                     {}
@@ -153,6 +184,17 @@ func _SyncService_ListChanges_Handler(srv interface{}, stream grpc.ServerStream)
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_ListChangesServer = grpc.ServerStreamingServer[ListChangesResponse]
 
+func _SyncService_Settle_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(SettleRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SyncServiceServer).Settle(m, &grpc.GenericServerStream[SettleRequest, SettleResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SyncService_SettleServer = grpc.ServerStreamingServer[SettleResponse]
+
 // SyncService_ServiceDesc is the grpc.ServiceDesc for SyncService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -169,6 +211,11 @@ var SyncService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ListChanges",
 			Handler:       _SyncService_ListChanges_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "Settle",
+			Handler:       _SyncService_Settle_Handler,
 			ServerStreams: true,
 		},
 	},

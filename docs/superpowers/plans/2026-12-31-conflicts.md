@@ -404,7 +404,7 @@ List.txt: changed again just now. Look at it once more
 
 Without anything to settle: `Nothing to settle`. The command makes the path a full one, as `connect` does, and fails if something is left.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `TestSettleChoices`: each choice on the computer with the side branch, on the one with the main line, and on a third with neither.
     Three versions: `mine` and `both` settle all, `theirs` says `Which`, and with a name it works. Two with the same name: `Which`.
   - `TestSettleSyncing`: edited, sending, and behind the main line. `TestSettleChanged`: the server is ahead of `edits`.
@@ -412,8 +412,8 @@ Without anything to settle: `Nothing to settle`. The command makes the path a fu
   - `TestGroup`, `TestStatusOfFolders`, `TestChanges`: the counts, also for a file with two edits and one more edit on top.
   - In `api` and `cmd/renao`: the exact text above, no folder, signed out, the server away, a bad choice, `computer` with `mine`.
   - In `cmd/daemon`: `TestSettleTwoComputers`: two daemons, both edit, one settles with `renao`, and both have the same.
-- [ ] **Run them.** They fail. **Write the code.** They pass, and so does `cargo test` in `client/`.
-- [ ] **Commit:** `Settle two edits with renao settle`
+- [x] **Run them.** They fail. **Write the code.** They pass, and so does `cargo test` in `client/`.
+- [x] **Commit:** `Settle two edits with renao settle`
 
 ### Task 8: Computers at random
 

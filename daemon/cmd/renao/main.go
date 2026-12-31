@@ -29,11 +29,18 @@ const usage = `usage: renao <command>
   login [github|google]  sign in with your browser (github if not given)
   logout                 sign this computer out
   status                 show who is signed in, and how the folders are
-  changes                list what has to be uploaded, and what can't be downloaded
+  changes                list what has to be uploaded, what was changed on two
+                         computers, and what can't be downloaded
   libraries              list the libraries in this account
   connect <library> [folder]
                          sync a folder with a library from another computer
                          (~/Renao/<name> if no folder is given)
+  settle <file> mine|theirs|both
+                         choose, if a file was changed on two computers: keep
+                         the one here, the other one, or both as separate files.
+                         With a folder, that's for all such files in it
+  settle <file> theirs <computer>
+                         the same, if there are more than two
 
 The daemon has to be running. RENAO_SOCKET is where it is, if not in the usual
 place.`
@@ -60,13 +67,20 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 	defer conn.Close()
 	client, libraries := daemonv1.NewSessionServiceClient(conn), daemonv1.NewLibraryServiceClient(conn)
 
-	// A library's name can have spaces, so this can't be joined like the others.
+	// Names can have spaces, so these can't be joined like the others.
 	if (len(args) == 2 || len(args) == 3) && args[0] == "connect" {
 		folder := ""
 		if len(args) == 3 {
 			folder = args[2]
 		}
 		return explain(connect(ctx, libraries, args[1], folder, out))
+	}
+	if (len(args) == 3 || len(args) == 4) && args[0] == "settle" {
+		computer := ""
+		if len(args) == 4 {
+			computer = args[3]
+		}
+		return explain(settle(ctx, daemonv1.NewSyncServiceClient(conn), args[1], args[2], computer, out))
 	}
 	switch command := strings.Join(args, " "); command {
 	case "login", "login github":

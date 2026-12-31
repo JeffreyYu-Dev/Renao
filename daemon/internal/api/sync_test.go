@@ -7,9 +7,13 @@ import (
 	"io"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"daemon/internal/api/daemonv1"
+	"daemon/internal/cloud"
+	"daemon/internal/session"
 	"daemon/internal/syncengine"
 )
 
@@ -17,6 +21,22 @@ type fakeSync struct {
 	states []syncengine.State
 	files  []syncengine.Unsent
 	err    error // after all files
+
+	settled   [][]syncengine.Unsettled // what each part leaves. Each part settles 1,000
+	path      string
+	choice    syncengine.Choice
+	computer  string
+	settleErr error // after all parts
+}
+
+func (f *fakeSync) Settle(_ context.Context, path string, choice syncengine.Choice, computer string, each func(int, []syncengine.Unsettled) error) error {
+	f.path, f.choice, f.computer = path, choice, computer
+	for _, left := range f.settled {
+		if err := each(1000, left); err != nil {
+			return err
+		}
+	}
+	return f.settleErr
 }
 
 func (f *fakeSync) Watch(context.Context) <-chan []syncengine.State {
@@ -70,7 +90,7 @@ func TestListChanges(t *testing.T) {
 		file("edited", syncengine.Edited, "before", ""),
 		file("moved", syncengine.Moved, "from", ""),
 		file("deleted", syncengine.Deleted, "", ""),
-		file("1", syncengine.Added, "", syncengine.Outdated),
+		{File: syncengine.File{Path: "1", Change: syncengine.Edited}, Waiting: syncengine.Outdated, Computers: []string{"iMac", "Mini"}},
 		file("2", syncengine.Added, "", syncengine.NameTaken),
 		file("3", syncengine.Added, "", syncengine.Unreadable),
 		file("4", syncengine.Added, "", syncengine.TooLarge),
@@ -85,7 +105,7 @@ func TestListChanges(t *testing.T) {
 		{Path: "edited", Kind: daemonv1.ChangeKind_CHANGE_KIND_EDITED, MovedFrom: "before"},
 		{Path: "moved", Kind: daemonv1.ChangeKind_CHANGE_KIND_MOVED, MovedFrom: "from"},
 		{Path: "deleted", Kind: daemonv1.ChangeKind_CHANGE_KIND_DELETED},
-		{Path: "1", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED},
+		{Path: "1", Kind: daemonv1.ChangeKind_CHANGE_KIND_EDITED, Waiting: daemonv1.WaitReason_WAIT_REASON_OUTDATED, Computers: []string{"iMac", "Mini"}},
 		{Path: "2", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN},
 		{Path: "3", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_UNREADABLE},
 		{Path: "4", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_TOO_LARGE},
@@ -128,5 +148,85 @@ func TestListChanges(t *testing.T) {
 
 	fake.err = errors.New("secret-token")
 	_, end = list()
+	wantInternal(t, end)
+}
+
+func TestSettle(t *testing.T) {
+	fake := &fakeSync{settled: [][]syncengine.Unsettled{
+		{{Path: "/a/1", Why: syncengine.Syncing}, {Path: "/a/2", Why: syncengine.Which, Computers: []string{"iMac", "Mini"}}},
+		{{Path: "/a/3", Why: syncengine.Changed}},
+		nil,
+	}}
+	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, fake))
+	// settle returns the parts, and how the stream ended.
+	settle := func(req *daemonv1.SettleRequest) (got []*daemonv1.SettleResponse, end error) {
+		t.Helper()
+		stream, err := client.Settle(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			resp, err := stream.Recv()
+			if err != nil {
+				return got, err
+			}
+			got = append(got, resp)
+		}
+	}
+	const mine, theirs, both = daemonv1.SettleChoice_SETTLE_CHOICE_MINE, daemonv1.SettleChoice_SETTLE_CHOICE_THEIRS, daemonv1.SettleChoice_SETTLE_CHOICE_BOTH
+
+	got, end := settle(&daemonv1.SettleRequest{Path: "/a", Choice: theirs, Computer: "iMac"})
+	want := []*daemonv1.SettleResponse{
+		{Settled: 1000, Unsettled: []*daemonv1.Unsettled{
+			{Path: "/a/1", Problem: daemonv1.SettleProblem_SETTLE_PROBLEM_SYNCING},
+			{Path: "/a/2", Problem: daemonv1.SettleProblem_SETTLE_PROBLEM_WHICH, Computers: []string{"iMac", "Mini"}}}},
+		{Settled: 1000, Unsettled: []*daemonv1.Unsettled{{Path: "/a/3", Problem: daemonv1.SettleProblem_SETTLE_PROBLEM_CHANGED}}},
+		{Settled: 1000},
+	}
+	if end != io.EOF || len(got) != len(want) {
+		t.Fatalf("got %v, %v", got, end)
+	}
+	for i := range want {
+		if !proto.Equal(got[i], want[i]) {
+			t.Errorf("part %d: got %v, want %v", i, got[i], want[i])
+		}
+	}
+	if fake.path != "/a" || fake.choice != syncengine.Theirs || fake.computer != "iMac" {
+		t.Errorf("it was asked for %q, %q, %q", fake.path, fake.choice, fake.computer)
+	}
+	for choice, want := range map[daemonv1.SettleChoice]syncengine.Choice{mine: syncengine.Mine, theirs: syncengine.Theirs, both: syncengine.Both} {
+		if _, end := settle(&daemonv1.SettleRequest{Path: "/a", Choice: choice}); end != io.EOF || fake.choice != want {
+			t.Errorf("%v: got %q, %v", choice, fake.choice, end)
+		}
+	}
+
+	for what, test := range map[string]struct {
+		req  *daemonv1.SettleRequest
+		err  error
+		code codes.Code
+		text string
+	}{
+		"no choice":       {&daemonv1.SettleRequest{Path: "/a"}, nil, codes.InvalidArgument, "choose mine, theirs or both"},
+		"a newer choice":  {&daemonv1.SettleRequest{Path: "/a", Choice: 99}, nil, codes.InvalidArgument, "choose mine, theirs or both"},
+		"mine, of others": {&daemonv1.SettleRequest{Path: "/a", Choice: mine, Computer: "iMac"}, nil, codes.InvalidArgument, "a computer is only for theirs"},
+		"both, of others": {&daemonv1.SettleRequest{Path: "/a", Choice: both, Computer: "iMac"}, nil, codes.InvalidArgument, "a computer is only for theirs"},
+		"no folder":       {&daemonv1.SettleRequest{Path: "/b", Choice: mine}, syncengine.ErrNoFolder, codes.NotFound, "it isn't in a folder that syncs"},
+		"signed out":      {&daemonv1.SettleRequest{Path: "/a", Choice: mine}, fmt.Errorf("%w: %w", syncengine.ErrNoAnswer, session.ErrSignedOut), codes.Unauthenticated, "not signed in"},
+		"not signed in anymore": {&daemonv1.SettleRequest{Path: "/a", Choice: mine}, fmt.Errorf("%w: %w", syncengine.ErrNoAnswer, cloud.ErrSignedOut),
+			codes.Unauthenticated, "not signed in"},
+		"no server": {&daemonv1.SettleRequest{Path: "/a", Choice: mine}, fmt.Errorf("%w: secret-token", syncengine.ErrNoAnswer), codes.FailedPrecondition,
+			"can't reach the server"},
+	} {
+		fake.settleErr, fake.choice = test.err, ""
+		_, end := settle(test.req)
+		if status.Code(end) != test.code || status.Convert(end).Message() != test.text {
+			t.Errorf("%s: got %v, want %v: %s", what, end, test.code, test.text)
+		}
+		if test.code == codes.InvalidArgument && fake.choice != "" {
+			t.Errorf("%s: it was settled", what)
+		}
+	}
+	fake.settleErr = errors.New("secret-token")
+	_, end = settle(&daemonv1.SettleRequest{Path: "/a", Choice: mine})
 	wantInternal(t, end)
 }

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -143,6 +146,9 @@ func showChanges(ctx context.Context, client daemonv1.SyncServiceClient, out io.
 				fmt.Fprintf(out, ", from %s", printable(from))
 			}
 			why := waitReasons[change.GetWaiting()]
+			if computers := change.GetComputers(); len(computers) > 0 {
+				why = "changed on " + names(computers) + " too"
+			}
 			if change.GetKind() == daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD && change.GetWaiting() == daemonv1.WaitReason_WAIT_REASON_FAILING {
 				why = "downloading fails"
 			}
@@ -162,6 +168,110 @@ func showChanges(ctx context.Context, client daemonv1.SyncServiceClient, out io.
 func printable(path string) string {
 	if strings.ContainsFunc(path, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return strconv.Quote(path)
+	}
+	return path
+}
+
+// names lists computers, such as MacBook Pro and iMac. Each name is in it once.
+func names(computers []string) string {
+	var list []string
+	for _, computer := range computers {
+		if name := printable(computer); !slices.Contains(list, name) {
+			list = append(list, name)
+		}
+	}
+	if len(list) < 2 {
+		return strings.Join(list, "")
+	}
+	last := len(list) - 1
+	return strings.Join(list[:last], ", ") + " and " + list[last]
+}
+
+var choices = map[string]daemonv1.SettleChoice{
+	"mine":   daemonv1.SettleChoice_SETTLE_CHOICE_MINE,
+	"theirs": daemonv1.SettleChoice_SETTLE_CHOICE_THEIRS,
+	"both":   daemonv1.SettleChoice_SETTLE_CHOICE_BOTH,
+}
+
+// settle settles a file, or all of them in a folder. It fails if some of them still have two edits.
+func settle(ctx context.Context, client daemonv1.SyncServiceClient, path, choice, computer string, out io.Writer) error {
+	req := &daemonv1.SettleRequest{Choice: choices[choice], Computer: computer}
+	if req.Choice == daemonv1.SettleChoice_SETTLE_CHOICE_UNSPECIFIED {
+		return errors.New("choose mine, theirs or both")
+	}
+	if computer != "" && req.Choice != daemonv1.SettleChoice_SETTLE_CHOICE_THEIRS {
+		return errors.New("a computer is only for theirs")
+	}
+	var err error
+	if req.Path, err = filepath.Abs(path); err != nil {
+		return err
+	}
+	stream, err := client.Settle(ctx, req)
+	if err != nil {
+		return err
+	}
+	var settled int64
+	var left []*daemonv1.Unsettled
+	for {
+		var resp *daemonv1.SettleResponse
+		if resp, err = stream.Recv(); err != nil {
+			break
+		}
+		settled += resp.GetSettled()
+		left = append(left, resp.GetUnsettled()...)
+	}
+	// Also if it broke off, because these are settled.
+	if settled > 0 {
+		fmt.Fprintf(out, "%s settled\n", count(settled, "file"))
+	}
+	for _, file := range left {
+		fmt.Fprintf(out, "%s: %s\n", printable(fromHere(file.GetPath())), whyUnsettled(file, computer))
+	}
+	switch {
+	case !errors.Is(err, io.EOF):
+		return err
+	case len(left) == 1:
+		return errors.New("1 file isn't settled")
+	case len(left) > 1:
+		return fmt.Errorf("%s aren't settled", count(int64(len(left)), "file"))
+	case settled == 0:
+		fmt.Fprintln(out, "Nothing to settle")
+	}
+	return nil
+}
+
+// whyUnsettled says what to do about a file that still has two edits, after somebody asked for the version
+// from computer, if that isn't empty.
+func whyUnsettled(file *daemonv1.Unsettled, computer string) string {
+	switch file.GetProblem() {
+	case daemonv1.SettleProblem_SETTLE_PROBLEM_SYNCING:
+		return "still syncing. Try again in a moment"
+	case daemonv1.SettleProblem_SETTLE_PROBLEM_CHANGED:
+		return "changed again just now. Look at it once more"
+	case daemonv1.SettleProblem_SETTLE_PROBLEM_WHICH:
+		var same []string
+		for _, other := range file.GetComputers() {
+			if strings.EqualFold(other, computer) {
+				same = append(same, other)
+			}
+		}
+		if len(same) > 1 {
+			return "changed more than once on " + printable(same[0]) + ". Settle it on the computer that has the right one: renao settle <file> mine"
+		}
+		return "changed on " + names(file.GetComputers()) + ". Say which one: renao settle <file> theirs <computer>"
+	default:
+		return "can't be settled"
+	}
+}
+
+// fromHere returns a full path as seen from the current folder, if it's in there.
+func fromHere(path string) string {
+	here, err := os.Getwd()
+	if err != nil {
+		return path
+	}
+	if inside, err := filepath.Rel(here, path); err == nil && filepath.IsLocal(inside) {
+		return inside
 	}
 	return path
 }

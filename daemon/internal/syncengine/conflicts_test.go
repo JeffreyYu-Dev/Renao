@@ -139,6 +139,12 @@ func TestBothChanged(t *testing.T) {
 	a, b := all[0], all[1]
 	server.expectTreeAt(t, "report.txt", "1o 2a<1 3b<1 | 2 | 3@B")
 	expectQuiet(t, server)
+	for _, c := range all { // everybody is told, once
+		eventually(t, "it's counted", func() bool { s := c.state(); return s.Outdated == 1 && s.Changes == 1 && s.Failing == 0 })
+		if got := c.unsent(); !slices.Equal(got, []string{"report.txt: outdated"}) {
+			t.Errorf("%s lists %q", c.device, got)
+		}
+	}
 
 	// More edits stay on their own lines.
 	a.write("report.txt", "c")
@@ -158,6 +164,9 @@ func TestBothChanged(t *testing.T) {
 	b.write("report.txt", "c") // so they agree
 	eventually(t, "the side branch ends", func() bool { return server.treeAt(t, "report.txt") == "1o 2a<1 3b<1 4c<2 5d<3 | 4" })
 	expectAgreed(t, server, disks[a], a, b)
+	for _, c := range all {
+		eventually(t, "nothing is counted", func() bool { s := c.state(); return s.Outdated == 0 && s.Changes == 0 })
+	}
 	b.write("report.txt", "e")
 	disks[a]["report.txt"] = "e"
 	expectAgreed(t, server, disks[a], a, b)
@@ -510,7 +519,7 @@ func TestClashes(t *testing.T) {
 		c.write("cafe\u0301", "mine") // on a Mac that's the same name, so these are two edits
 		c.start()
 		eventually(t, "it's a side branch", func() bool {
-			return server.treeAt(t, "caf\u00e9") == "1theirs 2mine | 1 | 2@A" && len(c.unsent()) == 0
+			return server.treeAt(t, "caf\u00e9") == "1theirs 2mine | 1 | 2@A" && slices.Equal(c.unsent(), []string{"cafe\u0301: outdated"})
 		})
 		if got := slices.Collect(maps.Values(c.disk())); !slices.Equal(got, []string{"mine"}) {
 			t.Errorf("there's %q", got)

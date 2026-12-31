@@ -47,6 +47,9 @@ type upload struct {
 		Size int
 	}
 	Files []struct {
+		FileID     string `json:"file_id"`
+		BasedOn    string `json:"based_on"`
+		Side       bool
 		Path       string
 		Size       int64
 		ContentID  []byte `json:"content_id"`
@@ -67,7 +70,7 @@ func (f *fakeServer) missing(u *upload) []int {
 	return missing
 }
 
-// uploadRoutes adds the routes for new files. That's all these tests upload.
+// uploadRoutes adds the routes to upload files.
 func (f *fakeServer) uploadRoutes(mux *http.ServeMux, user func(r *http.Request) string) {
 	f.open, f.bucket, f.received, f.files = map[string]*upload{}, map[string][]byte{}, map[string]int{}, map[string]string{}
 	f.news, f.fetched, f.accepted = map[string]*news{}, map[string]int{}, map[string]string{}
@@ -152,6 +155,10 @@ func (f *fakeServer) uploadRoutes(mux *http.ServeMux, user func(r *http.Request)
 			if err != nil {
 				slog.Error("a chunk can't be opened", "err", err)
 			}
+			if file.FileID != "" {
+				results = append(results, f.newsOf(u.library).edit(u, i))
+				continue
+			}
 			f.files[u.library+"/"+file.Path] = content
 			added := f.newsOf(u.library).add(u, i)
 			results = append(results, map[string]any{"result": "committed", "file_id": added["id"], "version_id": added["version_id"], "number": 1,
@@ -160,6 +167,7 @@ func (f *fakeServer) uploadRoutes(mux *http.ServeMux, user func(r *http.Request)
 		reply(w, map[string]any{"files": results})
 	})
 	f.downloadRoutes(mux, mayUse)
+	f.settleRoute(mux, mayUse)
 	mux.HandleFunc("PUT /bucket/{chunk}", func(w http.ResponseWriter, r *http.Request) {
 		if f.send(w, r) {
 			return

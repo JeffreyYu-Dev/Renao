@@ -43,12 +43,12 @@ const (
 type State struct {
 	Folder     Folder
 	Phase      Phase
-	Changes    int // files that aren't on the server as they are here
+	Changes    int // files that aren't on the server as they are here, or that have two edits
 	Skipped    int // links and other things that can't sync
 	Unreadable int // folders that the daemon isn't allowed in
 
 	// Changes that can't be uploaded for now.
-	Outdated  int // the file was changed on another computer first
+	Outdated  int // the file has two edits, or was changed on another computer first
 	NameTaken int // another file has that name on the server
 	Failing   int // the file can't be read, is too large, or its upload fails
 
@@ -369,7 +369,10 @@ func (e *engine) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	next.Outdated, next.NameTaken = waiting[Outdated], waiting[NameTaken]
+	if err := e.index.countTwoEdits(ctx, &next, waiting); err != nil {
+		return err
+	}
+	next.Outdated, next.NameTaken = next.Outdated+waiting[Outdated], waiting[NameTaken]
 	next.Failing = waiting[Unreadable] + waiting[TooLarge] + waiting[Failing]
 	if err := e.countNews(ctx, &next); err != nil {
 		return err

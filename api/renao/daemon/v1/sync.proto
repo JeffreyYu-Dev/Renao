@@ -14,8 +14,13 @@ service SyncService {
   // a second.
   rpc WatchSync(WatchSyncRequest) returns (stream WatchSyncResponse);
 
-  // Lists what hasn't been uploaded yet, and what can't be downloaded, in parts, then ends.
+  // Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
+  // parts, then ends.
   rpc ListChanges(ListChangesRequest) returns (stream ListChangesResponse);
+
+  // Settles a file with two edits, or all of them in a folder. Sends what became of them, in
+  // parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
+  rpc Settle(SettleRequest) returns (stream SettleResponse);
 }
 
 message WatchSyncRequest {}
@@ -29,7 +34,7 @@ message FolderSync {
   // The full path.
   string path = 1;
   FolderPhase phase = 2;
-  // Files that aren't on the server as they are here.
+  // Files that aren't on the server as they are here, or that have two edits.
   int64 changes = 3;
   // Links and other things that can't sync.
   int64 skipped = 4;
@@ -38,7 +43,8 @@ message FolderSync {
 
   // These are counted in changes too.
 
-  // Files that were also changed on another computer, which was first.
+  // Files with two edits: they were changed here and on another computer, or on two others.
+  // Somebody has to choose, with Settle.
   int64 outdated = 6;
   // Files whose name another one has on the server.
   int64 name_taken = 7;
@@ -77,6 +83,8 @@ message FileChange {
   string moved_from = 3;
   // Why it isn't uploaded for now, or downloaded.
   WaitReason waiting = 4;
+  // Where the other edits were made, if it waits as outdated.
+  repeated string computers = 5;
 }
 
 enum ChangeKind {
@@ -92,7 +100,7 @@ enum ChangeKind {
 enum WaitReason {
   // It doesn't wait.
   WAIT_REASON_UNSPECIFIED = 0;
-  // It was also changed on another computer, which was first.
+  // It has two edits, and somebody has to choose.
   WAIT_REASON_OUTDATED = 1;
   WAIT_REASON_NAME_TAKEN = 2;
   WAIT_REASON_UNREADABLE = 3;
@@ -102,4 +110,47 @@ enum WaitReason {
   WAIT_REASON_NO_ROOM = 6;
   // It can't be saved at its path.
   WAIT_REASON_UNWRITABLE = 7;
+}
+
+message SettleRequest {
+  // The full path of a file or a folder.
+  string path = 1;
+  SettleChoice choice = 2;
+  // Where the version was made that wins. Only for theirs, and only needed if there are several.
+  string computer = 3;
+}
+
+enum SettleChoice {
+  SETTLE_CHOICE_UNSPECIFIED = 0;
+  // The version on this computer wins.
+  SETTLE_CHOICE_MINE = 1;
+  // The other one does.
+  SETTLE_CHOICE_THEIRS = 2;
+  // Each version becomes a file of its own.
+  SETTLE_CHOICE_BOTH = 3;
+}
+
+message SettleResponse {
+  // How many files were settled.
+  int64 settled = 1;
+  repeated Unsettled unsettled = 2;
+}
+
+// Unsettled is a file that still has two edits.
+message Unsettled {
+  // The full path.
+  string path = 1;
+  SettleProblem problem = 2;
+  // Where the other versions were made, if somebody has to say which one.
+  repeated string computers = 3;
+}
+
+enum SettleProblem {
+  SETTLE_PROBLEM_UNSPECIFIED = 0;
+  // What's on this computer isn't on the server yet, or the other way around.
+  SETTLE_PROBLEM_SYNCING = 1;
+  // There are several other versions, or none from that computer.
+  SETTLE_PROBLEM_WHICH = 2;
+  // Somebody changed it just now.
+  SETTLE_PROBLEM_CHANGED = 3;
 }
