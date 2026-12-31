@@ -330,3 +330,29 @@ func TestAccountLateAnswer(t *testing.T) {
 		t.Errorf("got %+v, want the newer answer", got)
 	}
 }
+
+func TestForget(t *testing.T) {
+	account, _, _ := newTestAccount(t, "r")
+	token := func() string {
+		t.Helper()
+		token, err := account.AccessToken(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	first := token()
+	account.Forget("another")
+	if got := token(); got != first {
+		t.Errorf("forgetting another token gave %q", got)
+	}
+	account.Forget(first)
+	second := token()
+	if second == first {
+		t.Error("the refused token is still in use")
+	}
+	account.Forget(first) // late
+	if got := token(); got != second {
+		t.Errorf("a newer token was forgotten, and now it's %q", got)
+	}
+}

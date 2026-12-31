@@ -199,6 +199,8 @@ type computer struct {
 // AccessToken stands in for the session.
 func (c *computer) AccessToken(context.Context) (string, error) { return c.Load() }
 
+func (c *computer) Forget(string) {}
+
 func newComputer(t *testing.T, server *fakeServer, user string) *computer {
 	t.Helper()
 	db, err := database.Open(t.Context(), filepath.Join(t.TempDir(), "renao.db"))

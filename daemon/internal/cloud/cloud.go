@@ -30,6 +30,8 @@ var (
 // Tokens gives out access tokens. session.Account does.
 type Tokens interface {
 	AccessToken(ctx context.Context) (string, error)
+	// Forget says that the server refused token, so that the next one is new.
+	Forget(token string)
 }
 
 // Library is a folder that syncs, on any computer.
@@ -79,22 +81,35 @@ func (c *Client) LibraryKey(ctx context.Context, library string) ([]byte, error)
 // call sends in as JSON, if there's any, and reads the reply into out. Its errors
 // never have anything from the reply, because that can be a key.
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
-	token, err := c.tokens.AccessToken(ctx)
-	if err != nil {
-		return fmt.Errorf("%s /%s: get a token: %w", method, path, err)
-	}
-	body := []byte{}
+	var body []byte
 	if in != nil {
+		var err error
 		if body, err = json.Marshal(in); err != nil {
 			return err
 		}
 	}
+	for again := false; ; again = true {
+		token, err := c.tokens.AccessToken(ctx)
+		if err != nil {
+			return fmt.Errorf("%s /%s: get a token: %w", method, path, err)
+		}
+		err = c.send(ctx, method, path, token, body, out)
+		if again || !errors.Is(err, ErrSignedOut) {
+			return err
+		}
+		// Maybe only the token has ended. A new one settles it.
+		c.tokens.Forget(token)
+	}
+}
+
+// send is one try of call. Without a body it's nil.
+func (c *Client) send(ctx context.Context, method, path, token string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.server.JoinPath(path).String(), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	if in != nil {
+	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)

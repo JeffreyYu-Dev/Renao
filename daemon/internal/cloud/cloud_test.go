@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,8 @@ func (t token) AccessToken(context.Context) (string, error) {
 	}
 	return string(t), nil
 }
+
+func (t token) Forget(string) {}
 
 var errNoToken = errors.New("no token")
 
@@ -96,5 +99,40 @@ func TestErrors(t *testing.T) {
 	c.tokens = token("")
 	if _, err := c.Libraries(t.Context()); !errors.Is(err, errNoToken) {
 		t.Errorf("without a token: got %v", err)
+	}
+}
+
+// renewed gives out a new token once the last one is forgotten.
+type renewed struct{ n int }
+
+func (r *renewed) AccessToken(context.Context) (string, error) { return fmt.Sprint("token ", r.n), nil }
+
+func (r *renewed) Forget(token string) {
+	if token == fmt.Sprint("token ", r.n) {
+		r.n++
+	}
+}
+
+func TestRefusedToken(t *testing.T) {
+	accepted, calls := "Bearer token 1", 0
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body map[string]string
+		if json.NewDecoder(r.Body).Decode(&body); body["name"] != "Documents" {
+			t.Errorf("call %d sent %v", calls, body)
+		}
+		if r.Header.Get("Authorization") != accepted {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{}`)
+	})
+	c.tokens = &renewed{}
+	if err := c.MakeLibrary(t.Context(), "ada", Library{"1", "Documents"}); err != nil || calls != 2 {
+		t.Errorf("got %v after %d calls", err, calls)
+	}
+	accepted, calls = "none", 0
+	if err := c.MakeLibrary(t.Context(), "ada", Library{"1", "Documents"}); !errors.Is(err, ErrSignedOut) || calls != 2 {
+		t.Errorf("none is accepted: got %v after %d calls", err, calls)
 	}
 }

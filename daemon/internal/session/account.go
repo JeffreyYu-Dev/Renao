@@ -189,6 +189,10 @@ func (a *Account) AccessToken(ctx context.Context) (string, error) {
 	return token, err
 }
 
+// Forget says that the server refused token, so that AccessToken gets a new one. If
+// that's not the one in use, nothing changes.
+func (a *Account) Forget(token string) { a.client.forget(token) }
+
 // Watch checks who is signed in, sends that, and sends it again whenever it
 // changes. A slow reader misses what happened in between, but always gets the
 // latest. The channel closes when ctx ends or the Account is closed.
