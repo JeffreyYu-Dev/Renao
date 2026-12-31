@@ -49,7 +49,7 @@ func (s *folderService) SetFolders(_ context.Context, req *daemonv1.SetFoldersRe
 
 func (s *folderService) WatchFolders(_ *daemonv1.WatchFoldersRequest, stream grpc.ServerStreamingServer[daemonv1.WatchFoldersResponse]) error {
 	for current := range s.folders.Watch(stream.Context()) {
-		if err := stream.Send(&daemonv1.WatchFoldersResponse{Paths: current.Paths(), Chosen: current.Chosen}); err != nil {
+		if err := stream.Send(&daemonv1.WatchFoldersResponse{Paths: current.Paths(), Chosen: current.Chosen, UserId: &current.User}); err != nil {
 			return err
 		}
 	}

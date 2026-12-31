@@ -1005,7 +1005,7 @@ fn signs_in_and_out_with_the_daemon() {
 }
 
 fn nothing_chosen() -> Folders {
-    Folders { paths: Vec::new(), chosen: false }
+    Folders { paths: Vec::new(), chosen: false, user: None }
 }
 
 /// Opens the app right after somebody's first sign-in on this computer.
@@ -1084,11 +1084,55 @@ fn setting_up_waits_for_the_folders() {
     let mut ui = starting(WIDE);
     ui.change(|ui| ui.sign_in.folders = None);
     ui.hear(State::SignedIn(ada()), None);
-    ui.change(|ui| ui.folders_changed(Folders { paths: vec!["/a/Projects".into()], chosen: true }));
+    ui.change(|ui| ui.folders_changed(Folders { paths: vec!["/a/Projects".into()], chosen: true, user: None }));
     ui.change(|ui| {
         assert!(ui.screen == Screen::Home);
         assert_eq!(ui.data.settings.folders[0].name, "Projects");
     });
+}
+
+/// The daemon says who is signed in and what their folders are in any order.
+#[test]
+fn the_next_person_waits_for_their_own_folders() {
+    let bo = User { id: "2".into(), name: "Bo".into(), email: "bo@example.com".into(), ..ada() };
+    let folders = |user: &str, paths: &[&str], chosen| Folders {
+        paths: paths.iter().map(|path| path.into()).collect(),
+        chosen,
+        user: Some(user.into()),
+    };
+    for (chosen, goes_to) in [(false, Screen::Setup), (true, Screen::Home)] {
+        for folders_first in [false, true] {
+            let mut ui = starting(WIDE);
+            let ada_has = folders(&ada().id, &["/a/Projects"], true);
+            ui.change(|ui| ui.folders_changed(ada_has));
+            ui.hear(State::SignedIn(ada()), None);
+            assert!(ui.change(|ui| ui.screen == Screen::Home));
+            ui.hear(State::SignedOut, None);
+            assert!(ui.change(|ui| ui.screen == Screen::SignIn));
+
+            // With nobody signed in there are no folders, and it stays here.
+            ui.change(|ui| ui.folders_changed(folders("", &[], false)));
+            let bo_has = folders(&bo.id, &[], chosen);
+            if folders_first {
+                ui.change(|ui| ui.folders_changed(bo_has));
+                assert!(ui.change(|ui| ui.screen == Screen::SignIn));
+                ui.hear(State::SignedIn(bo.clone()), None);
+            } else {
+                ui.hear(State::SignedIn(bo.clone()), None);
+                assert!(ui.change(|ui| ui.screen == Screen::SignIn));
+                ui.change(|ui| ui.folders_changed(bo_has));
+            }
+            assert!(ui.change(|ui| ui.screen == goes_to));
+            assert!(ui.change(|ui| ui.data.settings.folders.is_empty()));
+        }
+    }
+
+    // The app may hear of Bo before it hears that Ada's folders are gone.
+    let mut ui = starting(WIDE);
+    let ada_has = folders(&ada().id, &["/a/Projects"], true);
+    ui.change(|ui| ui.folders_changed(ada_has));
+    ui.hear(State::SignedIn(bo), None);
+    assert!(ui.change(|ui| ui.screen == Screen::SignIn));
 }
 
 #[test]

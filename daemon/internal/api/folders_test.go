@@ -44,6 +44,17 @@ func TestFolders(t *testing.T) {
 		t.Errorf("got %v, %v", got, err)
 	}
 
+	for _, user := range []string{"ada", ""} {
+		fake.status.User = user
+		stream, err := client.WatchFolders(t.Context(), &daemonv1.WatchFoldersRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := stream.Recv(); err != nil || got.UserId == nil || got.GetUserId() != user {
+			t.Errorf("for %q: got %v, %v", user, got, err)
+		}
+	}
+
 	check := func(canOpen bool, cantOpen string) {
 		t.Helper()
 		if got, err := client.CheckFolder(t.Context(), &daemonv1.CheckFolderRequest{Path: "/b"}); err != nil || got.GetCanOpen() != canOpen {

@@ -1,4 +1,4 @@
-// The folders that sync on this computer.
+// The folders that sync on this computer, for whoever is signed in.
 //
 // Add fields and calls freely, but never reuse or renumber them: an app and a
 // daemon of different ages have to understand each other.
@@ -243,9 +243,12 @@ func (*WatchFoldersRequest) Descriptor() ([]byte, []int) {
 
 type WatchFoldersResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Paths []string               `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`
-	// Somebody has set the folders on this computer, even if to none.
-	Chosen        bool `protobuf:"varint,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
+	// Of whoever is signed in.
+	Paths []string `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`
+	// They have set their folders on this computer, even if to none.
+	Chosen bool `protobuf:"varint,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
+	// Whose folders these are. Empty if nobody is signed in. An older daemon leaves it out.
+	UserId        *string `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3,oneof" json:"user_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -294,6 +297,13 @@ func (x *WatchFoldersResponse) GetChosen() bool {
 	return false
 }
 
+func (x *WatchFoldersResponse) GetUserId() string {
+	if x != nil && x.UserId != nil {
+		return *x.UserId
+	}
+	return ""
+}
+
 var File_renao_daemon_v1_folders_proto protoreflect.FileDescriptor
 
 const file_renao_daemon_v1_folders_proto_rawDesc = "" +
@@ -307,10 +317,13 @@ const file_renao_daemon_v1_folders_proto_rawDesc = "" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\"1\n" +
 	"\x12SetFoldersResponse\x12\x1b\n" +
 	"\tcant_open\x18\x01 \x01(\tR\bcantOpen\"\x15\n" +
-	"\x13WatchFoldersRequest\"D\n" +
+	"\x13WatchFoldersRequest\"n\n" +
 	"\x14WatchFoldersResponse\x12\x14\n" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x16\n" +
-	"\x06chosen\x18\x02 \x01(\bR\x06chosen2\x9f\x02\n" +
+	"\x06chosen\x18\x02 \x01(\bR\x06chosen\x12\x1c\n" +
+	"\auser_id\x18\x03 \x01(\tH\x00R\x06userId\x88\x01\x01B\n" +
+	"\n" +
+	"\b_user_id2\x9f\x02\n" +
 	"\rFolderService\x12X\n" +
 	"\vCheckFolder\x12#.renao.daemon.v1.CheckFolderRequest\x1a$.renao.daemon.v1.CheckFolderResponse\x12U\n" +
 	"\n" +
@@ -357,6 +370,7 @@ func file_renao_daemon_v1_folders_proto_init() {
 	if File_renao_daemon_v1_folders_proto != nil {
 		return
 	}
+	file_renao_daemon_v1_folders_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

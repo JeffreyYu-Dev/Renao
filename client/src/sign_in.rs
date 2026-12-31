@@ -43,7 +43,7 @@ impl Default for SignIn {
         Self {
             daemon: None,
             session: Some(Session { state: State::SignedOut, failure: None }),
-            folders: Some(Folders { paths: Vec::new(), chosen: true }),
+            folders: Some(Folders { paths: Vec::new(), chosen: true, user: None }),
             page: None,
             provider: Provider::GitHub,
             signed_in_with: None,
@@ -192,6 +192,8 @@ impl Renao {
         }
         match (self.sign_in.session.as_ref().map(|session| &session.state), &self.sign_in.folders) {
             (Some(State::Unavailable(Some(_))), _) => self.enter_app(),
+            // Those of whoever was here before. The right ones are on their way.
+            (Some(State::SignedIn(user)), Some(Folders { user: Some(whose), .. })) if *whose != user.id => {}
             (Some(State::SignedIn(_)), Some(Folders { chosen: true, .. })) => self.enter_app(),
             (Some(State::SignedIn(_)), Some(_)) => self.start_setup(),
             _ => {}
