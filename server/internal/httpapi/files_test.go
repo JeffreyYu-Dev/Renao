@@ -200,6 +200,10 @@ func TestUploadRoutes(t *testing.T) {
 	if file.Change = 2; len(results.Results) != 1 || results.Results[0] != file {
 		t.Errorf("got %+v", results)
 	}
+	ts.call(t, post(ada, "/libraries/"+library+"/settle", nothingToSettle()), &results)
+	if len(results.Results) != 1 || results.Results[0].Result != files.Outdated {
+		t.Errorf("got %+v", results)
+	}
 
 	for _, bad := range []request{
 		post(ada, "/libraries/"+library+"/uploads", files.Upload{}),
@@ -208,6 +212,7 @@ func TestUploadRoutes(t *testing.T) {
 		post(ada, path+"/stored", map[string]any{"chunks": []int{7}}),
 		post(ada, path+"/stored", "text"),
 		post(ada, "/libraries/"+library+"/changes", map[string]any{}),
+		post(ada, "/libraries/"+library+"/settle", map[string]any{}),
 		{method: "GET", path: "/libraries/" + library + "/changes", bearer: ada.token},
 		{method: "GET", path: "/libraries/" + library + "/changes?after=x", bearer: ada.token},
 		{method: "GET", path: "/libraries/" + library + "/changes?after=-1", bearer: ada.token},
@@ -265,7 +270,13 @@ func everyFileRoute(p person, library, upload string) []request {
 		{method: "GET", path: "/libraries/" + library + "/changes?after=0", bearer: p.token},
 		post(p, "/libraries/"+library+"/versions", map[string]any{"versions": []uuid.UUID{uuid.New()}}),
 		post(p, "/libraries/"+library+"/links", map[string]any{"chunks": [][]byte{name[:]}}),
+		post(p, "/libraries/"+library+"/settle", nothingToSettle()),
 	}
+}
+
+func nothingToSettle() map[string]any {
+	seen := uuid.New()
+	return map[string]any{"files": []files.Settling{{FileID: uuid.New(), Keep: seen, Seen: []uuid.UUID{seen}}}}
 }
 
 func TestSomebodyElsesFiles(t *testing.T) {

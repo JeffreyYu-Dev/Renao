@@ -225,7 +225,7 @@ func (s *Service) Settle(ctx context.Context, by Author, library uuid.UUID, file
   `Soil report (MacBook Pro).docx`, or `Soil report (MacBook Pro 2).docx` if that's taken. Then the branch goes, and its versions stay.
 - In a device name, `/` and control characters become `-`. The name is cut before its ending so that it stays within 255 bytes.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `TestSettle`: keep the main line, keep a side branch, and separate, each with one and with three side branches: contents,
     parents, numbers, paths, and all old versions are still there. `Changes` lists every file that changed.
   - `TestSettleOutdated`: a newer main line, a newer side branch, one more side branch, and settled already.
@@ -235,8 +235,8 @@ func (s *Service) Settle(ctx context.Context, by Author, library uuid.UUID, file
   - `TestSettleWhileCommitting`: `Settle` and an edit of the side branch at once, 50 times: either it's `outdated`, or the edit
     begins a new side branch. No version is without a branch or a successor.
   - In `httpapi`: the route once, and signed out.
-- [ ] **Run them.** They fail. **Write the code.** They pass.
-- [ ] **Commit:** `Settle files that were edited twice`
+- [x] **Run them.** They fail. **Write the code.** They pass.
+- [x] **Commit:** `Settle files that were edited twice`
 
 ### Task 4: The daemon speaks it
 

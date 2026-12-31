@@ -97,6 +97,7 @@ func New(opts Options) (http.Handler, error) {
 	slow.GET("/libraries/:id/changes", a.listChanges)
 	slow.POST("/libraries/:id/versions", a.versionChunks)
 	slow.POST("/libraries/:id/links", a.downloadLinks)
+	slow.POST("/libraries/:id/settle", a.settleFiles)
 
 	// Cookies are sent by the browser on its own, so other sites mustn't be able
 	// to make it send requests that change something.

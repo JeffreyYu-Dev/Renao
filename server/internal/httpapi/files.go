@@ -24,6 +24,7 @@ var fileRoutes = map[string]bool{
 	"/libraries/:id/changes":  true,
 	"/libraries/:id/versions": true,
 	"/libraries/:id/links":    true,
+	"/libraries/:id/settle":   true,
 	"/uploads/:id":            true,
 	"/uploads/:id/links":      true,
 	"/uploads/:id/stored":     true,
@@ -99,6 +100,18 @@ func (a *api) applyChanges(c *gin.Context) {
 		return
 	}
 	results, err := a.Files.Apply(c.Request.Context(), author(c), library, body.Changes)
+	send(c, gin.H{"results": results}, err)
+}
+
+func (a *api) settleFiles(c *gin.Context) {
+	var body struct {
+		Files []files.Settling `json:"files"`
+	}
+	library, ok := idAndBody(c, &body)
+	if !ok {
+		return
+	}
+	results, err := a.Files.Settle(c.Request.Context(), author(c), library, body.Files)
 	send(c, gin.H{"results": results}, err)
 }
 
