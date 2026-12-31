@@ -1,0 +1,63 @@
+// The libraries in the account of whoever is signed in. A library is a folder that
+// syncs, on any of their computers.
+//
+// Add fields and calls freely, but never reuse or renumber them: an app and a
+// daemon of different ages have to understand each other.
+
+syntax = "proto3";
+
+package renao.daemon.v1;
+
+option go_package = "daemon/internal/api/daemonv1";
+
+// Both calls ask the server. They fail with UNAUTHENTICATED if nobody is signed in, and
+// with FAILED_PRECONDITION if the server can't be reached.
+service LibraryService {
+  rpc ListLibraries(ListLibrariesRequest) returns (ListLibrariesResponse);
+
+  // Syncs a folder on this computer with a library that exists. A folder that's
+  // chosen already leaves the library it had.
+  rpc ConnectLibrary(ConnectLibraryRequest) returns (ConnectLibraryResponse);
+}
+
+message Library {
+  string id = 1;
+  // More than one can have the same.
+  string name = 2;
+  // The full path of its folder on this computer, or empty.
+  string folder = 3;
+}
+
+message ListLibrariesRequest {}
+
+message ListLibrariesResponse {
+  repeated Library libraries = 1;
+}
+
+message ConnectLibraryRequest {
+  string library_id = 1;
+  // The full path. If empty, a folder with the library's name is made in ~/Renao.
+  string folder = 2;
+}
+
+message ConnectLibraryResponse {
+  // The full path, also if it can't be opened.
+  string folder = 1;
+  // If there is one, nothing changed.
+  ConnectProblem problem = 2;
+  // The folder that's in the way, for OVERLAPS and ALREADY_HERE.
+  string other_folder = 3;
+}
+
+enum ConnectProblem {
+  CONNECT_PROBLEM_UNSPECIFIED = 0;
+  CONNECT_PROBLEM_NOT_FOUND = 1;
+  CONNECT_PROBLEM_CANT_OPEN = 2;
+  // It's inside or around a folder that syncs.
+  CONNECT_PROBLEM_OVERLAPS = 3;
+  // Another folder on this computer has this library.
+  CONNECT_PROBLEM_ALREADY_HERE = 4;
+  // There's no folder to make, because of the library's name or because another
+  // library has that folder. One has to be given.
+  CONNECT_PROBLEM_NEEDS_FOLDER = 5;
+}

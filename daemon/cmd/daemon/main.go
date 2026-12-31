@@ -74,7 +74,7 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if cfg.SyncFolder != "" {
 		first = append(first, cfg.SyncFolder)
 	}
-	chosen, err := folders.Open(ctx, db, first...)
+	chosen, err := folders.Open(ctx, db, cfg.Base, first...)
 	if err != nil {
 		return err
 	}
@@ -89,9 +89,10 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
 	syncing.Go(func() { follow(account.Watch(ctx), chosen.SetUser) })
-	keeper := cloud.NewKeeper(cloud.New(cfg.ServerURL, account))
+	server := cloud.New(cfg.ServerURL, account)
+	keeper := cloud.NewKeeper(server)
 	syncing.Go(func() { keeper.Run(ctx, wanted(chosen.Watch(ctx)), chosen.MadeLibrary) })
-	srv := api.NewServer(account, chosen, group)
+	srv := api.NewServer(account, chosen, group, server)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
 

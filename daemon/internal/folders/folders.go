@@ -72,15 +72,17 @@ func (s Status) Paths() []string {
 func (s Status) Roots() []Folder {
 	var roots []Folder
 	for _, folder := range s.Folders {
-		inside := func(other Folder) bool {
-			rel, err := filepath.Rel(other.Path, folder.Path)
-			return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-		}
-		if !slices.ContainsFunc(s.Folders, inside) {
+		if !slices.ContainsFunc(s.Folders, func(other Folder) bool { return inside(other.Path, folder.Path) }) {
 			roots = append(roots, folder)
 		}
 	}
 	return roots
+}
+
+// inside returns whether path is somewhere in outer. It isn't inside itself.
+func inside(outer, path string) bool {
+	rel, err := filepath.Rel(outer, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // at returns the folder at path, or a new one.
@@ -106,6 +108,7 @@ func (e *CantOpenError) Unwrap() error { return e.Err }
 // safe for concurrent use.
 type Folders struct {
 	db    *sql.DB
+	base  string   // where Connect makes folders
 	first []string // what syncs until somebody chooses
 
 	// setting is held during every change. That can take long, because the system may
@@ -118,9 +121,9 @@ type Folders struct {
 }
 
 // Open reads the list from db, for whoever was signed in last. Until somebody sets
-// theirs, it's first.
-func Open(ctx context.Context, db *sql.DB, first ...string) (*Folders, error) {
-	f := &Folders{db: db, first: first, changed: make(chan struct{})}
+// theirs, it's first. Connect makes folders in base.
+func Open(ctx context.Context, db *sql.DB, base string, first ...string) (*Folders, error) {
+	f := &Folders{db: db, base: base, first: first, changed: make(chan struct{})}
 	var user string
 	err := db.QueryRowContext(ctx, `SELECT value FROM settings WHERE name = 'user'`).Scan(&user)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -315,7 +318,8 @@ func (f *Folders) change(next Status) {
 
 // save replaces the list of one user, and returns it with the ids. A folder that
 // stays keeps its id, so that what is known about the files in it can refer to that.
-// Each root gets a library, before the server hears of it.
+// One without an id starts anew, even if there was one at that path. Each root gets a
+// library, before the server hears of it.
 func save(db *sql.DB, status Status) (Status, error) {
 	tx, err := db.Begin()
 	if err != nil {
@@ -331,6 +335,11 @@ func save(db *sql.DB, status Status) (Status, error) {
 	for i, folder := range status.Folders {
 		if folder.Library == "" && folder.Marker != "" && slices.Contains(roots, folder.Path) {
 			folder.Library = uuid.New().String()
+		}
+		if folder.ID == 0 {
+			if _, err := tx.Exec(`DELETE FROM folders WHERE user_id = ? AND path = ?`, status.User, folder.Path); err != nil {
+				return Status{}, err
+			}
 		}
 		if err := tx.QueryRow(`
 			INSERT INTO folders (user_id, path, position, marker, library_id, on_server)
@@ -377,6 +386,12 @@ func (f *Folders) Watch(ctx context.Context) <-chan Status {
 		}
 	}()
 	return statuses
+}
+
+// Current returns the folders as they are now.
+func (f *Folders) Current() Status {
+	status, _ := f.current()
+	return status
 }
 
 // current returns the folders, and a channel that closes when they change.

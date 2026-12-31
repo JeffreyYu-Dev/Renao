@@ -35,7 +35,7 @@ func open(t *testing.T, db *sql.DB, first ...string) *Folders {
 
 func openAsLast(t *testing.T, db *sql.DB, first ...string) *Folders {
 	t.Helper()
-	f, err := Open(t.Context(), db, first...)
+	f, err := Open(t.Context(), db, filepath.Join(t.TempDir(), "Renao"), first...)
 	if err != nil {
 		t.Fatal(err)
 	}

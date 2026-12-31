@@ -14,9 +14,17 @@ import (
 )
 
 type fakeFolders struct {
-	set    []string
-	err    error
-	status folders.Status
+	set       []string
+	connected string
+	err       error
+	status    folders.Status
+}
+
+func (f *fakeFolders) Current() folders.Status { return f.status }
+
+func (f *fakeFolders) Connect(library, name, path string) (string, error) {
+	f.connected = library + " " + name + " " + path
+	return path, f.err
 }
 
 func (f *fakeFolders) Check(string) error { return f.err }

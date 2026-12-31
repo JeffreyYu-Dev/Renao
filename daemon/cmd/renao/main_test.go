@@ -34,7 +34,9 @@ type fakeDaemon struct {
 	provider daemonv1.Provider
 	ended    bool
 	sessions []*daemonv1.Session
-	sync     *fakeSync // nil in an older daemon
+	// Both are nil in an older daemon.
+	sync      *fakeSync
+	libraries *fakeLibraries
 }
 
 type fakeSync struct {
@@ -102,6 +104,9 @@ func try(t *testing.T, fake *fakeDaemon, args ...string) (printed, opened string
 	daemonv1.RegisterSessionServiceServer(srv, fake)
 	if fake.sync != nil {
 		daemonv1.RegisterSyncServiceServer(srv, fake.sync)
+	}
+	if fake.libraries != nil {
+		daemonv1.RegisterLibraryServiceServer(srv, fake.libraries)
 	}
 	go srv.Serve(l)
 	t.Cleanup(srv.Stop)
@@ -239,7 +244,7 @@ func TestNotRunning(t *testing.T) {
 }
 
 func TestBadArguments(t *testing.T) {
-	for _, args := range [][]string{nil, {"dance"}, {"login", "myspace"}, {"status", "now"}, {"login", "github", "now"}} {
+	for _, args := range [][]string{nil, {"dance"}, {"login", "myspace"}, {"status", "now"}, {"login", "github", "now"}, {"libraries", "now"}, {"connect"}, {"connect", "a", "b", "c"}} {
 		if printed, _, err := try(t, &fakeDaemon{}, args...); err == nil {
 			t.Errorf("%q worked, and printed %q", args, printed)
 		}

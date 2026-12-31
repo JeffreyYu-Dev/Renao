@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -48,12 +47,12 @@ type fakeServer struct {
 
 	mu        sync.Mutex
 	libraries map[string]library
-	keysSent  int
+	keysSent  map[string]int
 }
 
 func newServer(t *testing.T) *fakeServer {
 	t.Helper()
-	f := &fakeServer{libraries: map[string]library{}}
+	f := &fakeServer{libraries: map[string]library{}, keysSent: map[string]int{}}
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, body any) { json.NewEncoder(w).Encode(body) }
 	user := func(r *http.Request) string {
@@ -104,7 +103,7 @@ func newServer(t *testing.T) *fakeServer {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		f.keysSent++
+		f.keysSent[r.PathValue("id")]++
 		reply(w, map[string][]byte{"key": found.key})
 	})
 	server := httptest.NewServer(mux)
@@ -129,10 +128,70 @@ func (f *fakeServer) of(user string) map[string]string {
 	return names
 }
 
+// sent returns how many times a library's key was asked for.
+func (f *fakeServer) sent(library string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.keysSent[library]
+}
+
+// wholeComputer is a daemon that's reached through its socket.
+type wholeComputer struct {
+	base      string
+	folders   daemonv1.FolderServiceClient
+	libraries daemonv1.LibraryServiceClient
+	stop      func()
+}
+
+// shortDir returns a folder for a socket. t.TempDir is too long for one.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "renao")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func startComputer(t *testing.T, server *fakeServer, user, dir string) *wholeComputer {
+	t.Helper()
+	cfg, path := testConfig(dir), filepath.Join(dir, "daemon.sock")
+	cfg.ServerURL = server.url
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan error, 1)
+	go func() { stopped <- run(ctx, cfg, &tokenStore{token: tokenOf(user)}, path) }()
+	conn, err := grpc.NewClient("unix:"+path, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := sync.OnceFunc(func() {
+		conn.Close()
+		cancel()
+		if err := <-stopped; err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(stop)
+	return &wholeComputer{cfg.Base, daemonv1.NewFolderServiceClient(conn), daemonv1.NewLibraryServiceClient(conn), stop}
+}
+
+// set chooses a folder, once the daemon knows who is signed in.
+func (c *wholeComputer) set(t *testing.T, folder string) {
+	t.Helper()
+	eventually(t, "somebody can choose", func() bool {
+		_, err := c.folders.SetFolders(t.Context(), &daemonv1.SetFoldersRequest{Paths: []string{folder}})
+		if err != nil && status.Code(err) != codes.FailedPrecondition {
+			t.Fatal(err)
+		}
+		return err == nil
+	})
+}
+
 // computer is a daemon without its socket and its sync engine.
 type computer struct {
 	*folders.Folders
-	db     *sql.DB
 	keeper *cloud.Keeper
 	*tokenStore
 }
@@ -147,8 +206,8 @@ func newComputer(t *testing.T, server *fakeServer, user string) *computer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	c := &computer{db: db, tokenStore: &tokenStore{token: tokenOf(user)}}
-	if c.Folders, err = folders.Open(t.Context(), db); err != nil {
+	c := &computer{tokenStore: &tokenStore{token: tokenOf(user)}}
+	if c.Folders, err = folders.Open(t.Context(), db, filepath.Join(t.TempDir(), "Renao")); err != nil {
 		t.Fatal(err)
 	}
 	c.switchTo(t, user)
@@ -178,18 +237,11 @@ func (c *computer) choose(t *testing.T, paths ...string) {
 	}
 }
 
-func (c *computer) now(t *testing.T) folders.Status {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	return <-c.Watch(ctx)
-}
-
 // keys waits for the keys of the folder at path.
 func (c *computer) keys(t *testing.T, path string) (keys chunks.Keys) {
 	t.Helper()
 	eventually(t, "the keys of "+path, func() (ok bool) {
-		for _, folder := range c.now(t).Folders {
+		for _, folder := range c.Current().Folders {
 			if folder.Path == path && folder.OnServer {
 				keys, ok = c.keeper.Keys(folder.Library)
 			}
@@ -210,30 +262,67 @@ func TestMakesLibraries(t *testing.T) {
 	mac.choose(t, outer, inner)
 	mac.keys(t, outer)
 	made := server.of("ada")
-	if len(made) != 1 || made[mac.now(t).Folders[0].Library] != "Documents" {
+	if len(made) != 1 || made[mac.Current().Folders[0].Library] != "Documents" {
 		t.Errorf("made %v", made)
 	}
 }
 
+// Two whole daemons, and everything through their APIs.
 func TestSecondComputer(t *testing.T) {
+	server := newServer(t)
+	mac, linux := startComputer(t, server, "ada", shortDir(t)), startComputer(t, server, "ada", shortDir(t))
+	a := filepath.Join(t.TempDir(), "Projects")
+	if err := os.Mkdir(a, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mac.set(t, a)
+	var library *daemonv1.Library
+	eventually(t, "the library is there", func() bool {
+		list, err := linux.libraries.ListLibraries(t.Context(), &daemonv1.ListLibrariesRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, library = range list.GetLibraries() {
+		}
+		return library != nil
+	})
+	if library.GetName() != "Projects" || library.GetFolder() != "" {
+		t.Errorf("Linux sees %v", library)
+	}
+
+	// The first time, Linux may not know yet who is signed in.
+	var connected *daemonv1.ConnectLibraryResponse
+	eventually(t, "Ada can connect", func() (ok bool) {
+		var err error
+		connected, err = linux.libraries.ConnectLibrary(t.Context(), &daemonv1.ConnectLibraryRequest{LibraryId: library.GetId()})
+		if err != nil && status.Code(err) != codes.Unauthenticated {
+			t.Fatal(err)
+		}
+		return err == nil
+	})
+	if connected.GetProblem() != 0 || connected.GetFolder() != filepath.Join(linux.base, "Projects") {
+		t.Errorf("got %v", connected)
+	}
+	eventually(t, "both got the key", func() bool { return server.sent(library.GetId()) == 2 })
+	if made := server.of("ada"); len(made) != 1 {
+		t.Errorf("made %v", made)
+	}
+}
+
+func TestSameKeysOnBothComputers(t *testing.T) {
 	server := newServer(t)
 	mac, linux := newComputer(t, server, "ada"), newComputer(t, server, "ada")
 	a, b := t.TempDir(), t.TempDir()
 	mac.choose(t, a)
-	first := mac.keys(t, a)
-
 	linux.choose(t, b)
+	first := mac.keys(t, a)
 	if linux.keys(t, b) == first {
-		t.Error("two folders have the same keys")
+		t.Error("two libraries have the same keys")
 	}
-	if _, err := linux.db.Exec(`UPDATE folders SET library_id = ?`, mac.now(t).Folders[0].Library); err != nil {
+	if _, err := linux.Connect(mac.Current().Folders[0].Library, "a", b); err != nil {
 		t.Fatal(err)
 	}
-	linux.switchTo(t, "")
-	linux.switchTo(t, "ada")
-	if linux.keys(t, b) != first {
-		t.Error("one library has other keys on another computer")
-	}
+	eventually(t, "the other keys", func() bool { return linux.keys(t, b) == first })
 }
 
 func TestSwitchingAccounts(t *testing.T) {
@@ -242,7 +331,7 @@ func TestSwitchingAccounts(t *testing.T) {
 	a, late, b := t.TempDir(), t.TempDir(), t.TempDir()
 	mac.choose(t, a)
 	mac.keys(t, a)
-	library := mac.now(t).Folders[0].Library
+	library := mac.Current().Folders[0].Library
 
 	// Bo's token is here before the daemon knows that it's Bo.
 	mac.Save(tokenOf("bo"))
@@ -253,7 +342,7 @@ func TestSwitchingAccounts(t *testing.T) {
 	if _, ok := mac.keeper.Keys(library); ok {
 		t.Error("Ada's key is still in memory")
 	}
-	if got := server.of("bo"); len(got) != 1 || got[mac.now(t).Folders[0].Library] != filepath.Base(b) {
+	if got := server.of("bo"); len(got) != 1 || got[mac.Current().Folders[0].Library] != filepath.Base(b) {
 		t.Errorf("Bo has %v", got)
 	}
 
@@ -279,7 +368,7 @@ func TestOddFolderNames(t *testing.T) {
 		}
 		mac.choose(t, path)
 		mac.keys(t, path)
-		if got := server.of("ada")[mac.now(t).Folders[0].Library]; got != want {
+		if got := server.of("ada")[mac.Current().Folders[0].Library]; got != want {
 			t.Errorf("%q is called %q, want %q", name, got, want)
 		}
 	}
@@ -309,36 +398,10 @@ func TestKeysStayOutOfTheLog(t *testing.T) {
 	old := slog.Default()
 	defer slog.SetDefault(old)
 
-	dir, err := os.MkdirTemp("/tmp", "renao") // t.TempDir is too long for a socket
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	server, path := newServer(t), filepath.Join(dir, "daemon.sock")
-	cfg := testConfig(dir)
-	cfg.ServerURL = server.url
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
+	server, dir := newServer(t), shortDir(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	stopped := make(chan error, 1)
-	go func() { stopped <- run(ctx, cfg, &tokenStore{token: tokenOf("ada")}, path) }()
-
-	conn, err := grpc.NewClient("unix:"+path, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	client := daemonv1.NewFolderServiceClient(conn)
-	set := func(folder string) {
-		eventually(t, "Ada can choose", func() bool {
-			_, err := client.SetFolders(ctx, &daemonv1.SetFoldersRequest{Paths: []string{folder}}, grpc.WaitForReady(true))
-			if err != nil && status.Code(err) != codes.FailedPrecondition {
-				t.Fatal(err)
-			}
-			return err == nil
-		})
-	}
-	set(t.TempDir())
+	mac := startComputer(t, server, "ada", dir)
+	mac.set(t, t.TempDir())
 	var id string
 	eventually(t, "the library is ready", func() bool {
 		for id = range server.of("ada") {
@@ -354,26 +417,18 @@ func TestKeysStayOutOfTheLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	secrets = append(secrets, keys.Naming[:], keys.Encryption[:])
-	stop()
-	if err := <-stopped; err != nil {
-		t.Fatal(err)
-	}
+	mac.stop()
 
-	// Somebody else's now, and too short: neither can be used.
+	// A key that's too short can't be used.
 	server.mu.Lock()
 	server.libraries[id] = library{owner: "ada", key: broken.key[:31]}
 	server.mu.Unlock()
-	ctx, stop = context.WithCancel(t.Context())
-	defer stop()
 	before := len(log.String())
-	go func() { stopped <- run(ctx, cfg, &tokenStore{token: tokenOf("ada")}, path) }()
+	mac = startComputer(t, server, "ada", dir)
 	eventually(t, "a warning", func() bool {
 		return strings.Contains(log.String()[before:], "level=WARN msg=\"can't get a library ready")
 	})
-	stop()
-	if err := <-stopped; err != nil {
-		t.Fatal(err)
-	}
+	mac.stop()
 	secrets = append(secrets, broken.key[:31])
 
 	got := log.String()

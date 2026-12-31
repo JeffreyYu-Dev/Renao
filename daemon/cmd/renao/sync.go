@@ -79,9 +79,6 @@ func showChanges(ctx context.Context, client daemonv1.SyncServiceClient, out io.
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if status.Code(err) == codes.Unimplemented {
-			return errors.New("The daemon is too old for this. Update it.")
-		}
 		if err != nil {
 			return err
 		}

@@ -87,6 +87,7 @@ func testConfig(dir string) config.Config {
 		ServerURL:  &url.URL{Scheme: "http", Host: "127.0.0.1:1"},
 		SyncFolder: filepath.Join(dir, "missing"),
 		Database:   filepath.Join(dir, "renao.db"),
+		Base:       filepath.Join(dir, "Renao"),
 	}
 }
 
@@ -172,7 +173,7 @@ func TestSyncsChosenFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	chosen, err := folders.Open(t.Context(), db)
+	chosen, err := folders.Open(t.Context(), db, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

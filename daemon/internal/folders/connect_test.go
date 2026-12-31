@@ -1,0 +1,186 @@
+package folders
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+// files returns how many files are known in a folder.
+func files(t *testing.T, f *Folders, folder Folder) (n int) {
+	t.Helper()
+	if err := f.db.QueryRow(`SELECT count(*) FROM files WHERE folder_id = ?`, folder.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func connect(t *testing.T, f *Folders, library, name, path string) string {
+	t.Helper()
+	got, err := f.Connect(library, name, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestConnect(t *testing.T) {
+	db := newDatabase(t)
+	a, b, c := t.TempDir(), t.TempDir(), t.TempDir()
+	f := open(t, db)
+
+	// The first folder can be a connected one. That counts as choosing.
+	if got := connect(t, f, "lib-a", "Documents", a+"/"); got != a {
+		t.Errorf("connected %s", got)
+	}
+	expectNow(t, f, "ada", true, a)
+	set(t, f, a, b, c)
+	if _, err := db.Exec(`
+		INSERT INTO files (folder_id, dir, name, size, modified_ns, inode, executable, change) VALUES (?, '', 'x', 1, 1, 1, 0, 'added')`,
+		current(f).at(b).ID); err != nil {
+		t.Fatal(err)
+	}
+	before := current(f)
+
+	// One that's chosen leaves its library, and starts anew in the same place.
+	connect(t, f, "lib-b", "Projects", b)
+	for _, f := range []*Folders{f, openAsLast(t, db)} {
+		expectNow(t, f, "ada", true, a, b, c)
+		got := current(f)
+		if got.at(a) != before.at(a) || got.at(c) != before.at(c) || !got.at(a).OnServer || got.at(a).Library != "lib-a" {
+			t.Errorf("the others: got %+v, want %+v", got, before)
+		}
+		folder := got.at(b)
+		if folder.Library != "lib-b" || !folder.OnServer || folder.Marker != markerIn(t, b) || folder.ID <= before.at(c).ID {
+			t.Errorf("got %+v", folder)
+		}
+		if n := files(t, f, folder) + files(t, f, before.at(b)); n != 0 {
+			t.Errorf("%d files are left", n)
+		}
+	}
+
+	// Again changes nothing.
+	before = current(f)
+	connect(t, f, "lib-b", "Projects", b)
+	if got := current(f); !reflect.DeepEqual(got, before) {
+		t.Errorf("got %+v, want %+v", got, before)
+	}
+}
+
+func TestConnectMakesAFolder(t *testing.T) {
+	f := open(t, newDatabase(t))
+	for name, want := range map[string]string{"Projects": "Projects", "a/b": "a-b", "../.ssh": "..-.ssh", "a\nb\x00": "a-b-", "...": "..."} {
+		path := filepath.Join(f.base, want)
+		if got := connect(t, f, "lib "+name, name, ""); got != path {
+			t.Errorf("%q went to %s, want %s", name, got, path)
+		}
+		if folder := current(f).at(path); folder.Marker != markerIn(t, path) || folder.Library != "lib "+name {
+			t.Errorf("got %+v", folder)
+		}
+	}
+	made, err := os.ReadDir(f.base)
+	if err != nil || len(made) != 5 {
+		t.Errorf("got %v, %v", made, err)
+	}
+}
+
+func TestConnectRefuses(t *testing.T) {
+	a, outer := t.TempDir(), t.TempDir()
+	inner, sibling := filepath.Join(outer, "inner"), filepath.Join(outer, "sibling")
+	deeper := filepath.Join(inner, "deeper")
+	if err := os.MkdirAll(deeper, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(sibling, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, newDatabase(t))
+	connect(t, f, "lib-a", "A", a)
+	connect(t, f, "lib-inner", "Inner", inner)
+	connect(t, f, "lib-docs", "Documents", "")
+	before := current(f)
+
+	var (
+		cantOpen *CantOpenError
+		overlap  *OverlapError
+		already  *AlreadyHereError
+	)
+	refuse := func(library, name, path string, ok func(err error) bool) {
+		t.Helper()
+		if got, err := f.Connect(library, name, path); err == nil || !ok(err) {
+			t.Errorf("%s to %q: got %q, %v", library, path, got, err)
+		}
+		if got := current(f); !reflect.DeepEqual(got, before) {
+			t.Errorf("%s to %q changed the list to %+v", library, path, got)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	refuse("new", "New", missing, func(err error) bool { return errors.As(err, &cantOpen) && cantOpen.Path == missing })
+	refuse("new", "New", "relative", func(err error) bool { return errors.As(err, &cantOpen) })
+	for _, path := range []string{outer, deeper} {
+		refuse("new", "New", path, func(err error) bool {
+			return errors.As(err, &overlap) && overlap.Path == path && overlap.Other == inner
+		})
+		if _, err := os.Lstat(filepath.Join(path, ".renao")); err == nil {
+			t.Errorf("%s has a marker", path)
+		}
+	}
+	refuse("lib-a", "A", sibling, func(err error) bool { return errors.As(err, &already) && already.Folder == a })
+	for _, name := range []string{"", ".", ".."} {
+		refuse("new", name, "", func(err error) bool { return errors.Is(err, ErrNeedsFolder) })
+	}
+	// Another library is called the same, and has that folder.
+	refuse("new", "Documents", "", func(err error) bool { return errors.Is(err, ErrNeedsFolder) })
+	if made, err := os.ReadDir(f.base); err != nil || len(made) != 1 {
+		t.Errorf("in the base: got %v, %v", made, err)
+	}
+
+	setUser(t, f, "")
+	before = current(f)
+	refuse("new", "New", "", func(err error) bool { return errors.Is(err, ErrNobody) })
+	if _, err := os.Lstat(filepath.Join(f.base, "New")); err == nil {
+		t.Error("a folder was made for nobody")
+	}
+}
+
+// If everything collected in the base syncs as one folder, nothing in it can be a library.
+func TestConnectInsideTheBase(t *testing.T) {
+	f := open(t, newDatabase(t))
+	if err := os.MkdirAll(f.base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	set(t, f, f.base)
+	var overlap *OverlapError
+	if _, err := f.Connect("new", "New", ""); !errors.As(err, &overlap) || overlap.Other != f.base {
+		t.Errorf("got %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.base, "New")); err == nil {
+		t.Error("the folder was made")
+	}
+}
+
+// Two libraries in one folder would mix their files. A Mac opens Documents as
+// documents too, and a link leads to the same folder everywhere.
+func TestConnectSameFolderUnderAnotherName(t *testing.T) {
+	f := open(t, newDatabase(t))
+	first := connect(t, f, "lib-a", "Documents", "")
+	before := current(f)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(first, link); err != nil {
+		t.Fatal(err)
+	}
+	var overlap *OverlapError
+	if _, err := f.Connect("lib-b", "documents", link); !errors.As(err, &overlap) || overlap.Other != first {
+		t.Errorf("a link: got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.base, "documents")); err == nil {
+		if _, err := f.Connect("lib-b", "documents", ""); !errors.Is(err, ErrNeedsFolder) {
+			t.Errorf("only capitals differ: got %v", err)
+		}
+	}
+	if got := current(f); !reflect.DeepEqual(got, before) {
+		t.Errorf("got %+v, want %+v", got, before)
+	}
+}

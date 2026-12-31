@@ -30,6 +30,10 @@ const usage = `usage: renao <command>
   logout                 sign this computer out
   status                 show who is signed in, and how the folders are
   changes                list what has to be uploaded
+  libraries              list the libraries in this account
+  connect <library> [folder]
+                         sync a folder with a library from another computer
+                         (~/Renao/<name> if no folder is given)
 
 The daemon has to be running. RENAO_SOCKET is where it is, if not in the usual
 place.`
@@ -54,8 +58,16 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 		return err
 	}
 	defer conn.Close()
-	client := daemonv1.NewSessionServiceClient(conn)
+	client, libraries := daemonv1.NewSessionServiceClient(conn), daemonv1.NewLibraryServiceClient(conn)
 
+	// A library's name can have spaces, so this can't be joined like the others.
+	if (len(args) == 2 || len(args) == 3) && args[0] == "connect" {
+		folder := ""
+		if len(args) == 3 {
+			folder = args[2]
+		}
+		return explain(connect(ctx, libraries, args[1], folder, out))
+	}
 	switch command := strings.Join(args, " "); command {
 	case "login", "login github":
 		err = login(ctx, client, daemonv1.Provider_PROVIDER_GITHUB, open, out)
@@ -69,6 +81,8 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 		}
 	case "changes":
 		err = showChanges(ctx, daemonv1.NewSyncServiceClient(conn), out)
+	case "libraries":
+		err = showLibraries(ctx, libraries, out)
 	case "help", "-h", "--help":
 		fmt.Fprintln(out, usage)
 	default:
@@ -89,8 +103,13 @@ func dial(socketPath string) (*grpc.ClientConn, error) {
 // explain turns gRPC errors into something to read.
 func explain(err error) error {
 	if s, ok := status.FromError(err); ok && err != nil {
-		if s.Code() == codes.Unavailable {
+		switch s.Code() {
+		case codes.Unavailable:
 			return errors.New("the daemon isn't running. Start it with: daemon")
+		case codes.Unauthenticated:
+			return errors.New("not signed in. Sign in with: renao login")
+		case codes.Unimplemented:
+			return errors.New("The daemon is too old for this. Update it.")
 		}
 		return errors.New(s.Message())
 	}
