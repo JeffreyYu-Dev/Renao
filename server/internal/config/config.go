@@ -3,12 +3,14 @@ package config
 
 import (
 	"cmp"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 
 	"server/internal/auth"
+	"server/internal/keys"
 )
 
 // Config is the server's settings. .env.example describes each one.
@@ -16,6 +18,7 @@ type Config struct {
 	Addr              string
 	DatabaseURL       string
 	JWTSecret         []byte
+	MasterKey         []byte
 	PublicURL         *url.URL
 	WebURL            *url.URL
 	MobileRedirectURI string
@@ -32,6 +35,14 @@ func Load() (Config, error) {
 		}
 		return value
 	}
+	key := func(name string) []byte {
+		value := required(name)
+		key, err := hex.DecodeString(value)
+		if value != "" && (err != nil || len(key) != keys.Size) {
+			errs = append(errs, fmt.Errorf("%s must be %d hex characters", name, 2*keys.Size))
+		}
+		return key
+	}
 	origin := func(name, fallback string) *url.URL {
 		u, err := url.Parse(cmp.Or(os.Getenv(name), fallback))
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -45,6 +56,7 @@ func Load() (Config, error) {
 		Addr:              cmp.Or(os.Getenv("ADDR"), "localhost:8080"),
 		DatabaseURL:       required("DATABASE_URL"),
 		JWTSecret:         []byte(required("JWT_SECRET")),
+		MasterKey:         key("MASTER_KEY"),
 		PublicURL:         origin("PUBLIC_URL", "http://localhost:8080"),
 		MobileRedirectURI: os.Getenv("MOBILE_REDIRECT_URI"),
 		Providers:         map[string]auth.Provider{},
