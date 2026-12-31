@@ -67,7 +67,7 @@ After that, signing in leaves it alone. The same goes for their name.
 A library is a folder that syncs. The daemon picks its id, so making it twice gives one
 library. It also sends the id of the user it's for, and gets a 409 if somebody else has
 signed in since. Somebody else's library is a 404 everywhere. Who may use one is decided in
-one place, `mayUse` in `internal/libraries`.
+one place, `MayUse` in `internal/libraries`.
 
 To protect a new route, add it to the `protected` group in
 `internal/httpapi/httpapi.go`. Its handler gets the user from `identity(c)`.

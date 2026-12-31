@@ -20,8 +20,9 @@ import (
 const (
 	maxNameLength = 255 // as long as a folder's name can be
 
-	// mayUse is who may use a library. Every query for a person has it, with them as $1.
-	mayUse = `libraries.owner_id = $1`
+	// MayUse is who may use a library. Every query for a person has it, with them as $1.
+	// Whatever else belongs to a library is joined with it.
+	MayUse = `libraries.owner_id = $1`
 
 	// columns and fields go together in a query.
 	columns = `libraries.id, libraries.name, libraries.created_at`
@@ -60,7 +61,7 @@ func NewService(db *pgxpool.Pool, wrapper keys.Wrapper) *Service {
 // List returns the libraries that user may use, by name.
 func (s *Service) List(ctx context.Context, user uuid.UUID) ([]Library, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT `+columns+` FROM libraries WHERE `+mayUse+`
+		SELECT `+columns+` FROM libraries WHERE `+MayUse+`
 		ORDER BY lower(name), created_at, id`, user)
 	if err != nil {
 		return nil, fmt.Errorf("list libraries: %w", err)
@@ -95,7 +96,7 @@ func (s *Service) Make(ctx context.Context, user, id uuid.UUID, name string) (Li
 		return Library{}, fmt.Errorf("make library: %w", err)
 	}
 	var library Library
-	err = s.get(ctx, `SELECT `+columns+` FROM libraries WHERE `+mayUse+` AND id = $2`, []any{user, id}, library.fields()...)
+	err = s.get(ctx, `SELECT `+columns+` FROM libraries WHERE `+MayUse+` AND id = $2`, []any{user, id}, library.fields()...)
 	return library, err
 }
 
@@ -106,7 +107,7 @@ func (s *Service) Rename(ctx context.Context, user, id uuid.UUID, name string) (
 		return Library{}, err
 	}
 	var library Library
-	err = s.get(ctx, `UPDATE libraries SET name = $3 WHERE `+mayUse+` AND id = $2 RETURNING `+columns,
+	err = s.get(ctx, `UPDATE libraries SET name = $3 WHERE `+MayUse+` AND id = $2 RETURNING `+columns,
 		[]any{user, id, name}, library.fields()...)
 	return library, err
 }
@@ -114,7 +115,7 @@ func (s *Service) Rename(ctx context.Context, user, id uuid.UUID, name string) (
 // Key returns the key that a library's files are encrypted with. Never log it.
 func (s *Service) Key(ctx context.Context, user, id uuid.UUID) ([]byte, error) {
 	var wrapped []byte
-	if err := s.get(ctx, `SELECT wrapped_key FROM libraries WHERE `+mayUse+` AND id = $2`, []any{user, id}, &wrapped); err != nil {
+	if err := s.get(ctx, `SELECT wrapped_key FROM libraries WHERE `+MayUse+` AND id = $2`, []any{user, id}, &wrapped); err != nil {
 		return nil, err
 	}
 	return s.unwrap(ctx, id, wrapped)
