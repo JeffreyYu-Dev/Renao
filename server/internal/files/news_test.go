@@ -131,9 +131,9 @@ func TestListenAgain(t *testing.T) {
 	news := w.watch(t, w.library)
 	expectNews(t, "at first", news, News{w.library, 0})
 	for i := range 3 {
-		w.exec(t, `SELECT pg_terminate_backend($1)`, int32(w.listens(t, w.Service)))
-		// Nobody hears of this one while the connection is gone.
+		// Without a notice, so nobody hears of this one until there's a new connection.
 		w.exec(t, `UPDATE libraries SET last_change = last_change + 1 WHERE id = $1`, w.library)
+		w.exec(t, `SELECT pg_terminate_backend($1)`, int32(w.listens(t, w.Service)))
 		for next(t, news).Change != int64(i+1) {
 		}
 	}
