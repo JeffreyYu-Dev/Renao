@@ -61,15 +61,15 @@ func TestFileCalls(t *testing.T) {
 		t.Error("one link for two chunks was accepted")
 	}
 
-	outcomes := []syncengine.Outcome{{Result: "committed", FileID: "f", VersionID: "v", Number: 3}}
-	reply = `{"missing": null, "files": [{"result": "committed", "file_id": "f", "version_id": "v", "number": 3}]}`
+	outcomes := []syncengine.Outcome{{Result: "committed", FileID: "f", VersionID: "v", Number: 3, Change: 9}}
+	reply = `{"missing": null, "files": [{"result": "committed", "file_id": "f", "version_id": "v", "number": 3, "change": 9}]}`
 	files, missing, err := c.FinishUpload(ctx, "u")
 	expect("POST /uploads/u/finish", "", files, outcomes, err)
 	if len(missing) != 0 {
 		t.Errorf("missing %v", missing)
 	}
 
-	reply = `{"results": [{"result": "committed", "file_id": "f", "version_id": "v", "number": 3}]}`
+	reply = `{"results": [{"result": "committed", "file_id": "f", "version_id": "v", "number": 3, "change": 9}]}`
 	results, err := c.SendChanges(ctx, "7", []syncengine.FileChange{{FileID: "f", BasedOn: "v", Path: "x"}})
 	expect("POST /libraries/7/changes", `{"changes":[{"file_id":"f","based_on":"v","path":"x","deleted":false}]}`, results, outcomes, err)
 	if _, err := c.SendChanges(ctx, "7", make([]syncengine.FileChange, 2)); err == nil {

@@ -43,7 +43,7 @@ type Sealed struct {
 	SHA256 [32]byte
 }
 
-// Link is where one sealed chunk can be sent to. Never log it.
+// Link is where one sealed chunk can be sent to, or fetched from. Never log it.
 type Link struct {
 	URL     string
 	Headers map[string]string
@@ -68,7 +68,21 @@ type Outcome struct {
 	Result            string
 	FileID, VersionID string // the newest version
 	Number            int
+	// Change is the library's number when the file last changed. 0 if the server doesn't say.
+	Change int64
 }
+
+// Remote is a file as the server has it now.
+type Remote struct {
+	Change                  int64 // the library's number when it last changed
+	FileID, VersionID, Path string
+	Size, ModifiedNS        int64
+	ContentID               chunks.Name
+	Executable, Deleted     bool
+}
+
+// maxListed is how many files ChangesAfter returns at once.
+const maxListed = 1000
 
 // Server is what the engine needs from it. cloud.Client is one.
 type Server interface {
@@ -83,4 +97,17 @@ type Server interface {
 	// FinishUpload returns what became of each file, or the chunks that are missing.
 	FinishUpload(ctx context.Context, upload string) (files []Outcome, missing []int, err error)
 	SendChanges(ctx context.Context, library string, changes []FileChange) ([]Outcome, error)
+
+	// ChangesAfter returns the files that changed after a number, the oldest change first. If
+	// there are maxListed, there may be more.
+	ChangesAfter(ctx context.Context, library string, change int64) ([]Remote, error)
+	// Versions returns the chunks of up to 100 versions, in order.
+	Versions(ctx context.Context, library string, versions []string) ([][]chunks.Chunk, error)
+	// Downloads returns a link to get each of up to 100 chunks.
+	Downloads(ctx context.Context, library string, names []chunks.Name) ([]Link, error)
+	// Fetch gets a sealed chunk of up to most bytes.
+	Fetch(ctx context.Context, link Link, most int) ([]byte, error)
+	// Listen tells news which number each library is at, and then whenever that changes. It
+	// always ends with an error: ctx's, or why the connection broke.
+	Listen(ctx context.Context, libraries []string, news func(library string, change int64)) error
 }

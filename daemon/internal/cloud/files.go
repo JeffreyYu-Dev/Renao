@@ -46,6 +46,7 @@ type wireOutcome struct {
 	FileID    string `json:"file_id"`
 	VersionID string `json:"version_id"`
 	Number    int    `json:"number"`
+	Change    int64  `json:"change"`
 }
 
 type wireMissing struct {
@@ -88,24 +89,7 @@ func (c *Client) Links(ctx context.Context, upload string, chunks []syncengine.S
 	for i, chunk := range chunks {
 		body.Chunks[i] = wireSealed{chunk.Chunk, chunk.Size, chunk.SHA256[:]}
 	}
-	var reply struct {
-		Links []struct {
-			URL     string            `json:"url"`
-			Headers map[string]string `json:"headers"`
-		} `json:"links"`
-	}
-	path := uploadPath(upload, "/links")
-	if err := c.long(ctx, http.MethodPost, path, body, &reply); err != nil {
-		return nil, err
-	}
-	if len(reply.Links) != len(chunks) {
-		return nil, fmt.Errorf("POST /%s: %d links for %d chunks", path, len(reply.Links), len(chunks))
-	}
-	links := make([]syncengine.Link, len(chunks))
-	for i, link := range reply.Links {
-		links[i] = syncengine.Link{URL: link.URL, Headers: link.Headers}
-	}
-	return links, nil
+	return c.links(ctx, uploadPath(upload, "/links"), body, len(chunks))
 }
 
 func (c *Client) Stored(ctx context.Context, upload string, chunks []int) ([]int, error) {

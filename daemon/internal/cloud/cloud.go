@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"daemon/internal/syncengine"
@@ -55,12 +56,14 @@ type Client struct {
 	tokens Tokens
 	http   *http.Client
 	sender *sender
+
+	silence time.Duration // see usualSilence
 }
 
 // New returns a Client for the server at the given URL. It sends up to limit bytes of
 // chunks a second, or as many as it can if that's 0.
 func New(server *url.URL, tokens Tokens, limit int) *Client {
-	return &Client{server: server, tokens: tokens, http: &http.Client{}, sender: newSender(limit)}
+	return &Client{server: server, tokens: tokens, http: &http.Client{}, sender: newSender(limit), silence: usualSilence}
 }
 
 // Libraries returns those of whoever is signed in.
@@ -126,7 +129,10 @@ func (c *Client) callWith(ctx context.Context, most limits, method, path string,
 func (c *Client) try(ctx context.Context, most limits, method, path, token string, body []byte, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, most.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, c.server.JoinPath(path).String(), bytes.NewReader(body))
+	path, query, _ := strings.Cut(path, "?")
+	address := c.server.JoinPath(path)
+	address.RawQuery = query
+	req, err := http.NewRequestWithContext(ctx, method, address.String(), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

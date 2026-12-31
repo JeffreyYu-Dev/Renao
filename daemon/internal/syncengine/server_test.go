@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -38,11 +39,16 @@ type memoryServer struct {
 	sent     map[chunks.Name]int // how often each chunk was sent
 	bytes    int64               // of all chunks that were sent
 	versions int
-	light    bool     // forgets what's in the chunks, for very large files
-	accents  bool     // e' is another way to write e
-	invalid  int      // answers that mean the engine did something wrong
-	calls    []string // that were answered, in order, without those about chunks
-	refused  int      // files that were outdated or had no room
+	light    bool                   // forgets what's in the chunks, for very large files
+	accents  bool                   // e' is another way to write e
+	invalid  int                    // answers that mean the engine did something wrong
+	calls    []string               // that were answered, in order, without those about chunks
+	refused  int                    // files that were outdated or had no room
+	change   int64                  // the library's number
+	news     map[chan struct{}]bool // told whenever that changes
+	fetched  map[chunks.Name]int    // how often each chunk was fetched
+	damaged  map[chunks.Name]bool   // comes back with a byte changed
+	bytesOut int64                  // of all chunks that were fetched
 
 	// before is called before each call, with its name. An error is the answer. after is
 	// the same, once it's done, so the answer gets lost.
@@ -54,6 +60,7 @@ type memoryServer struct {
 type memoryFile struct {
 	path    string
 	deleted bool
+	change  int64 // the library's number when it last changed
 	history []memoryVersion
 }
 
@@ -61,6 +68,8 @@ type memoryVersion struct {
 	id         string
 	content    []byte
 	executable bool
+	modified   int64
+	chunks     []chunks.Chunk
 }
 
 type memoryUpload struct {
@@ -72,6 +81,7 @@ func newMemoryServer(t testing.TB) *memoryServer {
 	nothing := func(string) error { return nil }
 	return &memoryServer{t: t, files: map[string]*memoryFile{}, uploads: map[string]*memoryUpload{},
 		bucket: map[chunks.Name][]byte{}, sent: map[chunks.Name]int{}, before: nothing, after: nothing,
+		news: map[chan struct{}]bool{}, fetched: map[chunks.Name]int{}, damaged: map[chunks.Name]bool{},
 		sending: func(context.Context, []byte) error { return nil }}
 }
 
@@ -222,7 +232,19 @@ func (s *memoryServer) at(path string) (id string, file *memoryFile) {
 func (f *memoryFile) newest() memoryVersion { return f.history[len(f.history)-1] }
 
 func (f *memoryFile) outcome(id string) Outcome {
-	return Outcome{Result: committed, FileID: id, VersionID: f.newest().id, Number: len(f.history)}
+	return Outcome{Result: committed, FileID: id, VersionID: f.newest().id, Number: len(f.history), Change: f.change}
+}
+
+// changed gives a file the library's next number.
+func (s *memoryServer) changed(f *memoryFile) {
+	s.change++
+	f.change = s.change
+	for wake := range s.news {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (s *memoryServer) FinishUpload(ctx context.Context, upload string) (files []Outcome, missing []int, err error) {
@@ -253,7 +275,10 @@ func (s *memoryServer) commit(u *memoryUpload, file NewVersion) Outcome {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	next := memoryVersion{id: uuid.New().String(), content: []byte{}, executable: file.Executable}
+	next := memoryVersion{id: uuid.New().String(), content: []byte{}, executable: file.Executable, modified: file.ModifiedNS}
+	for _, i := range file.Chunks {
+		next.chunks = append(next.chunks, u.Chunks[i])
+	}
 	if s.light {
 		file.Chunks, next.content = nil, file.ContentID[:]
 	}
@@ -292,10 +317,12 @@ func (s *memoryServer) commit(u *memoryUpload, file NewVersion) Outcome {
 			return Outcome{Result: nameTaken}
 		}
 		if old.deleted = false; same {
+			s.changed(old)
 			return old.outcome(id)
 		}
 	}
 	old.history = append(old.history, next)
+	s.changed(old)
 	s.versions++
 	return old.outcome(id)
 }
@@ -317,7 +344,10 @@ func (s *memoryServer) SendChanges(ctx context.Context, library string, changes 
 				outcomes[i].Result = outdated
 				continue
 			case change.Deleted:
-				file.deleted = true
+				if !file.deleted {
+					file.deleted = true
+					s.changed(file)
+				}
 			case file.path != change.Path:
 				moving[i] = true
 			}
@@ -340,12 +370,118 @@ func (s *memoryServer) SendChanges(ctx context.Context, library string, changes 
 				}
 			}
 		}
-		for i := range moving {
-			s.files[changes[i].FileID].path = changes[i].Path
+		for _, i := range slices.Sorted(maps.Keys(moving)) {
+			file := s.files[changes[i].FileID]
+			file.path = changes[i].Path
+			s.changed(file)
+			outcomes[i] = file.outcome(changes[i].FileID)
 		}
 		s.count(outcomes)
 		return nil
 	})
+}
+
+func (s *memoryServer) ChangesAfter(ctx context.Context, library string, change int64) (list []Remote, err error) {
+	return list, s.call(ctx, "list", func() error {
+		if library != testLibrary || change < 0 {
+			return ErrInvalid
+		}
+		for id, f := range s.files {
+			if f.change > change {
+				newest := f.newest()
+				list = append(list, Remote{Change: f.change, FileID: id, VersionID: newest.id, Path: f.path, Size: int64(len(newest.content)),
+					ModifiedNS: newest.modified, ContentID: testKeys(s.t).Name(newest.content), Executable: newest.executable, Deleted: f.deleted})
+			}
+		}
+		slices.SortFunc(list, func(a, b Remote) int { return cmp.Compare(a.Change, b.Change) })
+		list = list[:min(len(list), maxListed)]
+		return nil
+	})
+}
+
+func (s *memoryServer) Versions(ctx context.Context, library string, versions []string) (lists [][]chunks.Chunk, err error) {
+	return lists, s.call(ctx, "versions", func() error {
+		if library != testLibrary || len(versions) == 0 || len(versions) > 100 {
+			return ErrInvalid
+		}
+		known := map[string][]chunks.Chunk{}
+		for _, f := range s.files {
+			for _, version := range f.history {
+				known[version.id] = append([]chunks.Chunk{}, version.chunks...)
+			}
+		}
+		for _, id := range versions {
+			if known[id] == nil {
+				return ErrNotThere
+			}
+			lists = append(lists, known[id])
+		}
+		return nil
+	})
+}
+
+func (s *memoryServer) Downloads(ctx context.Context, library string, names []chunks.Name) (links []Link, err error) {
+	return links, s.call(ctx, "downloads", func() error {
+		if library != testLibrary || len(names) == 0 || len(names) > 100 {
+			return ErrInvalid
+		}
+		for _, name := range names {
+			if s.bucket[name] == nil {
+				return ErrNotThere
+			}
+			links = append(links, Link{URL: fmt.Sprintf("get %x", name)})
+		}
+		return nil
+	})
+}
+
+func (s *memoryServer) Fetch(ctx context.Context, link Link, most int) (sealed []byte, err error) {
+	return sealed, s.call(ctx, "fetch", func() error {
+		var id []byte
+		if _, err := fmt.Sscanf(link.URL, "get %x", &id); err != nil {
+			s.t.Error(err)
+		}
+		name := chunks.Name(id)
+		sealed = append([]byte{}, s.bucket[name]...)
+		if len(sealed) == 0 || len(sealed) > most {
+			return ErrRefused
+		}
+		s.fetched[name]++
+		s.bytesOut += int64(len(sealed))
+		if s.damaged[name] {
+			sealed[len(sealed)-1]++
+		}
+		return nil
+	})
+}
+
+func (s *memoryServer) Listen(ctx context.Context, libraries []string, news func(library string, change int64)) error {
+	wake := make(chan struct{}, 1)
+	wake <- struct{}{}
+	if err := s.call(ctx, "listen", func() error { s.news[wake] = true; return nil }); err != nil {
+		return err
+	}
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.news, wake)
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-wake:
+		}
+		if err := s.before("news"); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		change := s.change
+		s.mu.Unlock()
+		if slices.Contains(libraries, testLibrary) {
+			news(testLibrary, change)
+		}
+	}
 }
 
 // contents returns what's there now, by path.
@@ -411,4 +547,74 @@ func (s *memoryServer) expectValid(t *testing.T) {
 	if s.invalid > 0 {
 		t.Errorf("%d requests were invalid", s.invalid)
 	}
+}
+
+// The server in memory is what most tests rely on, so it's tested as well.
+func TestMemoryServer(t *testing.T) {
+	s, ctx := newMemoryServer(t), t.Context()
+	keys := testKeys(t)
+	sealer, err := chunks.NewSealer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(file NewVersion, content string) Outcome {
+		t.Helper()
+		name := keys.Name([]byte(content))
+		s.bucket[name] = sealer.Seal(keys, uuid.MustParse(testLibrary), name, []byte(content))
+		file.Size, file.ContentID, file.Chunks = int64(len(content)), name, []int{0}
+		id := uuid.New().String()
+		if _, err := s.StartUpload(ctx, testLibrary, Upload{ID: id, Chunks: []chunks.Chunk{{Name: name, Size: len(content)}}, Files: []NewVersion{file}}); err != nil {
+			t.Fatal(err)
+		}
+		files, _, err := s.FinishUpload(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files[0]
+	}
+	var heard []int64
+	listening, stop := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	news := make(chan int64)
+	go func() {
+		defer close(ended)
+		s.Listen(listening, []string{testLibrary}, func(_ string, change int64) { news <- change })
+	}()
+	heard = append(heard, <-news)
+	a := add(NewVersion{Path: "a", ModifiedNS: 5}, "one")
+	heard = append(heard, <-news)
+	b := add(NewVersion{Path: "b"}, "two")
+	heard = append(heard, <-news)
+	if fmt.Sprint(heard) != "[0 1 2]" {
+		t.Errorf("heard %v", heard)
+	}
+	stop()
+	<-ended
+	outcomes, err := s.SendChanges(ctx, testLibrary, []FileChange{{FileID: a.FileID, BasedOn: a.VersionID, Path: "c"}, {FileID: b.FileID, BasedOn: b.VersionID, Deleted: true}})
+	if err != nil || outcomes[0].Change != 4 || outcomes[1].Change != 3 {
+		t.Errorf("got %+v, %v", outcomes, err)
+	}
+	list, err := s.ChangesAfter(ctx, testLibrary, 2)
+	if err != nil || len(list) != 2 || !list[0].Deleted || list[1].Path != "c" || list[1].ModifiedNS != 5 || list[1].Change != 4 {
+		t.Errorf("got %+v, %v", list, err)
+	}
+	lists, err := s.Versions(ctx, testLibrary, []string{a.VersionID})
+	if err != nil || len(lists[0]) != 1 {
+		t.Fatalf("got %v, %v", lists, err)
+	}
+	links, err := s.Downloads(ctx, testLibrary, []chunks.Name{lists[0][0].Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, damage := range []bool{false, true} {
+		s.damaged[lists[0][0].Name] = damage
+		sealed, err := s.Fetch(ctx, links[0], 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := sealer.Open(keys, uuid.MustParse(testLibrary), lists[0][0].Name, sealed); (err != nil) != damage || !damage && string(got) != "one" {
+			t.Errorf("got %q, %v", got, err)
+		}
+	}
+	s.expectValid(t)
 }
