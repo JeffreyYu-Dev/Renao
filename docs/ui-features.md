@@ -61,7 +61,7 @@ one changes what gets built.
 | - | -------- | -------------- |
 | 1 | What does somebody who's signed in see in the parts that aren't built? | Today they see the sample team, its libraries and its files, with their own name on them. Before anyone else uses the app, each part has to be real, empty or hidden. Empty and hidden states need a design |
 | 2 | Is a library a folder you chose, or something you make? | [Piece 2](superpowers/specs/2026-12-30-file-sync/2-libraries-and-keys.md) says each chosen folder is a library. The New library dialog asks for a name and people, and never for a folder |
-| 3 | Do two edits become two files, or get merged? | [Piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md) keeps a copy beside the file. The app shows one file, and a dialog that merges both edits |
+| 3 | Do two edits become two files, or get merged? | **Decided and built, but not in the app.** They stay one file with a side branch, as the app shows it, until somebody keeps one or makes two files. Merging the contents by itself comes later. See [piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md) |
 | 4 | Files that are only in the cloud: now or later? | The specs leave them for later. The app has them everywhere: Status, Keep on this computer, Cloud only, the space limit, and which libraries a device keeps |
 | 5 | Do empty folders sync? | The specs say no. The app has New folder in many places, and a new folder starts empty |
 | 6 | How does a device get connected? | Signing in already adds one. The app also has a code to type and devices waiting nearby, but the sign-in screen has nowhere to enter a code |

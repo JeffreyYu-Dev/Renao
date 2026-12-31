@@ -4,35 +4,8 @@ For a new chat. Everything it needs is in the repo and here.
 
 ## Where it stands
 
-Steps 1 to 3 below are done, and step 4 is under way. Don't ask the open questions again.
-
-- **The plan** is [2026-12-31-conflicts.md](../plans/2026-12-31-conflicts.md). Jeffrey said yes to it, and its ticked boxes are
-  what's done. It also has Jeffrey's answers.
-- **The branch** is `conflicts`, from `dd516e9`. Nothing is pushed.
-- **Tasks 1 to 3 are done and committed:** clutter stays out, the server keeps side branches, and it settles them. The server
-  is complete for this piece, but for its docs in task 9.
-- **Task 4 is next,** and nothing of it is written. It begins at `f4c0803`. Tasks 5 to 9 follow, then one review of the whole
-  branch by a fresh reviewer, one round of fixes, and the question to Jeffrey before pushing.
-- **The ledger** is `.superpowers/sdd/2026-12-31-conflicts/progress.md`, which git ignores. It has every decision that the plan didn't
-  make. The final message has to list them, with what each costs if it's wrong.
-
-**Known for task 4:**
-
-- The server writes "none" as `00000000-0000-0000-0000-000000000000`, also in the `file_id` of a refusal. The daemon has to read that as
-  empty, or `name_taken` seems to come with a file. An empty text isn't an id for the server, so leave `branch` and `based_on` out
-  instead.
-- `memoryServer` stands for all computers at once, and side branches need the name of each. It could have a small wrapper for each device.
-- The server's tests in `branches_test.go` and `settle_test.go` write a file's versions as one line of text. The same lines in
-  `TestMemoryServer` show that both servers answer alike.
-
-**While working:**
-
-- Run the ledger's scripts from the root of the repo, and always write its path as `/Users/yakult/Documents/...`. With `documents` or from
-  `daemon/`, they begin a second ledger.
-- Without `TEST_DATABASE_URL` and `TEST_BUCKET_URL`, the server's tests are skipped and still say `ok`.
-- The tests of `syncengine` take over two minutes. Run `TestRandomComputers` beside the others.
-- Not run yet on this branch: the daemon's tests with `-race`, 5,000 seeds, `cargo test`, and Linux.
-- `/tmp/renao-check` has copies of the server from checking the tests. Nobody needs them, and Jeffrey can delete them.
+Done on 2026-12-31. The plan is [2026-12-31-conflicts.md](../plans/2026-12-31-conflicts.md), and what comes next is in
+[the handoff for piece 6](2026-12-31-cleanup.md). The rest of this one is as it was before piece 5.
 
 ## What to do
 

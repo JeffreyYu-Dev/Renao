@@ -438,16 +438,16 @@ Without anything to settle: `Nothing to settle`. The command makes the path a fu
 
 **Files:** both READMEs, the overview, `4-download.md`, `5-conflicts.md`, `6-cleanup.md`, `docs/ui-features.md`, and a handoff for piece 6.
 
-- [ ] **The whole way,** with the real server, Postgres and SeaweedFS, and two daemons. Use a new database and bucket, removed afterwards, another
+- [x] **The whole way,** with the real server, Postgres and SeaweedFS, and two daemons. Use a new database and bucket, removed afterwards, another
   port, and daemons with their own socket, database and token store. Jeffrey's server, daemon, keychain and `.env` stay as they are.
   1. Stop one daemon, edit the same file on both, start it: write down how long until both list it. Settle it each way.
   2. Join a folder with 1,000 files the same, 200 different and 100 older ones. Only the 200 are listed, and one command settles them.
   3. `kill -9` both daemons 20 times at random while files are edited on both and settled. Every content is in the history.
   4. Delete one daemon's database while it's behind and has a side branch. No false questions.
   5. Search the logs for links, tokens, keys and a sentence from a file: nothing.
-- [ ] **On Linux** in Docker: `go test ./...` for the daemon.
-- [ ] **Measure** idle with an empty folder, and the peak while joining 10,000 different files. Under 15 MB and 75 MB. If not, stop and say so.
-- [ ] **Update the docs.** Server: the route, the answers and side branches. Daemon: `renao settle`, clutter, what waits, and the numbers. Specs: the status, each
+- [x] **On Linux** in Docker: `go test ./...` for the daemon.
+- [x] **Measure** idle with an empty folder, and the peak while joining 10,000 different files. Under 15 MB and 75 MB. If not, stop and say so.
+- [x] **Update the docs.** Server: the route, the answers and side branches. Daemon: `renao settle`, clutter, what waits, and the numbers. Specs: the status, each
   of [Decisions to check](#decisions-to-check), and in piece 6 that side branches are kept until they're settled. `ui-features.md`: question 3 is answered.
-- [ ] **Commit:** `Document two edits`
+- [x] **Commit:** `Document two edits`
 - [ ] **One review of the whole branch,** and fix what it finds. Then ask Jeffrey before pushing.

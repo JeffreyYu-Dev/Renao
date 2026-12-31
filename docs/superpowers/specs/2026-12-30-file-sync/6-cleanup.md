@@ -21,7 +21,8 @@ daemon: `renao history <file>`, `renao deleted` and `renao restore`.
 
 | | |
 | --- | --- |
-| The newest version, and unsettled side branches | Always |
+| The newest version | Always |
+| The newest version of each side branch | Until it's settled, however long that takes. After that it's an older version. `side_branches` refers to it, so Postgres refuses to remove it before |
 | Versions with a title or a tag | As long as the file |
 | Older versions | All of them for 30 days, then the last one of each day |
 | Deleted files, with their history | 30 days |

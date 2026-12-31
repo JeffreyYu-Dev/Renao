@@ -101,7 +101,7 @@ In one Postgres transaction:
 
 1. Lock the library's row.
 2. Is the file still at the version this edit was based on? If not, answer "outdated" and
-   change nothing. The daemon keeps it waiting. From piece 5 on, it saves it as a side branch.
+   change nothing. The daemon keeps it waiting. Since piece 5, it sends it again as a side branch.
 3. Is the name free? If not, answer "name taken". It waits too. But if the file there has the same
    path and the same contents, apart from how accents are written, they simply agree. Linux can have two
    such names in one folder. The daemon then lets the second one wait, or deleting one would delete the

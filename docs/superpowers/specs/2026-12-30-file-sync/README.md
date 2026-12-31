@@ -12,7 +12,7 @@ merged before the next one starts.
 | [2. Libraries and keys](2-libraries-and-keys.md) | A folder belongs to a library and an account | Built 2026-12-30 |
 | [3. Upload](3-upload.md) | Files reach the bucket encrypted, and uploads resume | Built 2026-12-30. Before production: [test R2](3-upload.md#the-bucket) |
 | [4. Download](4-download.md) | A second computer gets the files, and downloads resume | Built 2026-12-31. Before production: [test R2](3-upload.md#the-bucket) |
-| [5. Conflicts and clashes](5-conflicts.md) | Two edits to one file never lose either | Changed: check |
+| [5. Conflicts and clashes](5-conflicts.md) | Two edits to one file never lose either | Built 2026-12-31. Before production: [test R2](3-upload.md#the-bucket) |
 | [6. History and cleanup](6-cleanup.md) | Deleted files can be restored for 30 days, then the space is freed | Changed: check |
 | [7. Show it in the app](7-app.md) | The app shows real syncing. Needs Figma designs first | A list, no design yet |
 
@@ -112,7 +112,7 @@ contents never pass through our server, so it stays small.
 | How is an unplugged drive told apart from deleting everything? | A small hidden marker in the folder | 1 |
 | What can't sync? | Links and other things that aren't files. `renao status` counts them, so it's never silent | 1 |
 | Names that can't exist together? | The second one isn't uploaded, and the person is asked to rename it | 5 |
-| Two edits of one file? | The second becomes a side branch of the same file, until somebody merges or chooses | 5 |
+| Two edits of one file? | The second becomes a side branch of the same file, until somebody chooses | 5 |
 | A hacked server? | Layers that limit it. It can't be ruled out while the server holds keys | 2 |
 | How long is everything kept? | Deleted files 30 days. Old versions as long as the file, but only one a day after 30 days. Named ones always | 6 |
 | Which bucket? | Cloudflare R2, through the common S3 interface, so it can be replaced | 3 |

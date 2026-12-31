@@ -38,12 +38,12 @@ The daemon keeps news in a table, `incoming`, until it's done. What it does depe
 | Isn't here | It's downloaded |
 | Is still the agreed version | It's replaced, moved or deleted |
 | Was changed to the same contents | They agree, and nothing is sent |
-| Was changed to something else | Neither side is touched. It waits as `outdated`, until piece 5 |
+| Was changed to something else | Neither side is touched. The edit goes up as a side branch, see [piece 5](5-conflicts.md) |
 | Was deleted, and edited elsewhere | The edit wins, and the file comes back |
 | Was edited, and deleted elsewhere | The edit wins. It's uploaded, and the file comes back there |
 | Was moved, and deleted elsewhere | It stays, as a new file. If the server hears of the move first, it's deleted |
 | Was moved on both sides | The move that reaches the server last wins |
-| Is another file at the same path | Nothing is written. It waits as `name_taken`, until one is renamed |
+| Is another file at the same path | Nothing is written. Since piece 5 they're two edits of one file. If only capitals or accents differ, it waits as `name_taken`, until one is renamed |
 | Is on its way up, or has a move or delete on its way | It waits for the answer |
 
 A folder keeps its capitals on a Mac: `photos` stays `photos`, although the server says `Photos`. A

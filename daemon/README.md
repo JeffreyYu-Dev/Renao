@@ -12,8 +12,15 @@ It runs on macOS and Linux.
     go run ./cmd/renao login    # in another terminal. help lists the others
 
 `renao status` shows how each folder is doing. `renao changes` lists what was added, edited,
-moved and deleted and isn't uploaded yet, and what can't be downloaded. Both ways go by
-themselves: a change is on another computer about 2 seconds after the file is quiet.
+moved and deleted and isn't uploaded yet, what was changed on two computers, and what can't be
+downloaded. Both ways go by themselves: a change is on another computer about 2 seconds after the
+file is quiet.
+
+If a file was changed on two computers, each keeps its own until somebody chooses:
+
+    go run ./cmd/renao settle <file> mine      # or theirs, or both as separate files
+
+With a folder, that's for all such files in it. See [Two edits](#two-edits).
 
 To sync a folder with one on another computer:
 
@@ -38,8 +45,8 @@ stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
 
     go vet ./... && go test -race ./...
 
-`TestRandomComputers` has two computers change the same files at random, with crashes. After
-changing how files are put in place, run it with more seeds, about half a second each:
+`TestRandomComputers` has two or three computers change the same files at random and settle them, with
+crashes. After changing how files are put in place, run it with more seeds, about half a second each:
 
     SEEDS=1000 go test -run TestRandomComputers -timeout 60m ./internal/syncengine
 
@@ -59,7 +66,7 @@ changing how files are put in place, run it with more seeds, about half a second
 | `../api`                 | The contract between the daemon and everyone else       |
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
-| `internal/syncengine`    | Notices what changes in the folders, uploads it, and downloads what changes elsewhere. See [Noticing changes](#noticing-changes), [Uploading](#uploading) and [Downloading](#downloading) |
+| `internal/syncengine`    | Notices what changes in the folders, uploads it, and downloads what changes elsewhere. See [Noticing changes](#noticing-changes), [Uploading](#uploading), [Downloading](#downloading) and [Two edits](#two-edits) |
 | `internal/folders`       | Which folders sync on this computer, for each person, and their libraries |
 | `internal/cloud`         | Calls to the server for syncing, and sending to and fetching from signed links. Makes libraries, and keeps their keys in memory |
 | `internal/chunks`        | Splits files into chunks, names, compresses and encrypts them, and back. No disk or network |
@@ -128,6 +135,7 @@ the daemon is off, so it also looks at everything when it starts and every 6 hou
 | `watch_*.go`, `events_darwin.go`   | Puts events in the queue                        |
 | `queue.go`                         | Where to look, and when: once it's quiet        |
 | `look.go`                          | Lists folders, one after another                |
+| `clutter.go`                       | Which names are left out                        |
 | `compare.go`                       | The rules for one folder. No disk, no database  |
 | `comparison.go`                    | Goes through a whole look, and finds the moves  |
 | `index.go`                         | The `files` table                               |
@@ -147,6 +155,9 @@ the daemon is off, so it also looks at everything when it starts and every 6 hou
 - **What isn't synced:** links, sockets and devices, names that aren't valid text, and
   other drives inside the folder. `renao status` counts them. `.renao` and what macOS
   keeps at the top of a drive (`.Trashes` and such) are left out without counting.
+- **Clutter** isn't synced or counted either: `.DS_Store`, `desktop.ini`, `Thumbs.db` and names that
+  start with `._`. Systems make those by themselves, so each computer keeps its own. If a sync empties
+  a folder but for its `.DS_Store`, that goes with the folder.
 - **Memory.** Never hold all files at once. Each folder that's listed is compared, saved
   and forgotten before the next one.
 
@@ -181,8 +192,7 @@ After each look, `sender.go` sends what the `files` table says has changed.
 
 | Reason                | Tried again, besides when it changes here            |
 | --------------------- | ---------------------------------------------------- |
-| Changed elsewhere too | No. [Piece 5](../docs/superpowers/specs/2026-12-30-file-sync/5-conflicts.md) settles these |
-| The name is taken     | Each hour, and when a move or delete frees a name    |
+| The name is taken     | Each hour, and when a move or delete frees a name. Another file has it, apart from capitals and accents |
 | Can't be read         | Each hour                                            |
 | Too large, over 100 GB | No                                                  |
 | Sending fails         | Each hour, after 5 tries in a row                    |
@@ -238,17 +248,48 @@ exFAT and HFS+ drives, such as USB sticks, have known problems:
 - exFAT and HFS+ write accents in their own way. If a file with an accent is deleted here, and a new one with
   its name arrives before the next look, the folder stops syncing.
 - On exFAT every file looks like one that can be run. So if a copy of the library is already there when
-  it's connected, files with the same contents wait as a taken name.
+  it's connected, files with the same contents count as changed on two computers.
 
 What can't be downloaded waits, and the file here stays as it is:
 
 | Reason                | Tried again, besides when it changes there or here   |
 | --------------------- | ---------------------------------------------------- |
-| Changed here too      | No. It counts as a change here. [Piece 5](../docs/superpowers/specs/2026-12-30-file-sync/5-conflicts.md) settles these |
 | The name is taken     | Each hour. Another file is here at its path          |
 | No room               | Each hour                                            |
 | Can't be saved here   | Each hour. A folder may be read-only, or the path is refused |
 | Downloading fails     | Each hour. A chunk is damaged or missing             |
+
+## Two edits
+
+If a file is changed on two computers before it synced, the edit that reaches the server second becomes
+a side branch of the same file, by itself. So the server has both, and nothing can get lost.
+
+| File in `syncengine` | What it does                                                    |
+| -------------------- | --------------------------------------------------------------- |
+| `edits.go`           | The `edits` table: which versions of a file there are to choose from |
+| `settle.go`          | What mine, theirs and both mean for each file, and asking the server |
+
+- **Each computer keeps the file it has** until somebody settles it. The one that was second goes on
+  with its side branch, and its next edits go there. All others follow the main line.
+- **Two files at one path,** such as when a folder with files is connected, are two edits of one file as
+  well. If the file here is only an older version, it's updated without a question.
+- **`renao settle`** changes nothing on this computer. It tells the server which version wins, and that
+  comes back as news, like any other change. It can be done on any computer.
+
+| Choice   | What every computer gets                                                |
+| -------- | ----------------------------------------------------------------------- |
+| `mine`   | The version on this computer                                            |
+| `theirs` | The other one. If there are several, say which: `theirs "MacBook Pro"`  |
+| `both`   | The main line's, and the others beside it, as `Report (MacBook Pro).docx` |
+
+- **To merge them,** put the merged contents in the file, wait until it's uploaded, and say `mine`.
+- **It's refused** if somebody changed the file since, or if the latest edit here isn't on the server yet.
+  Or a version would win over one that nobody has seen.
+- **All versions stay** in the file's history, whatever was chosen.
+- **Deleting such a file:** where the side branch is, that gives up its edit, and the main line's version comes
+  back. Elsewhere the side branch becomes the main line, because an edit beats a delete.
+- **If the daemon's database is lost,** files that were edited since they last synced count as changed on two
+  computers after the folder is connected again. There's no telling what they were based on.
 
 ## Add something to the API
 
@@ -278,6 +319,7 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | Daemon, signed in, with a library | 7.1 MB | none                |
 | Daemon with uploading added  | 7.4 MB  | none                  |
 | Daemon with downloading added, on 2026-12-31 | 8.7 MB | none     |
+| Daemon with two edits added, on 2026-12-31 | 8.4 to 9.8 MB | none |
 
 With files, on the same day. "At the start" is the first look at a folder,
 and the peak is at most 1 MB more:
@@ -313,6 +355,10 @@ While downloading the same, on 2026-12-31:
 
 Killing it 20 times while it downloaded a 2 GB file cost 16 chunks in all, fetched again. The most it can
 cost is 4 chunks each time.
+
+Connecting a folder with 10,000 small files that are all different from the library's, on the same day: 31 MB at its peak, and
+28 MB a minute after they were settled. Taking the other version of all of them peaked at 30 to 36 MB. Settling takes about
+2 ms for each file, on the server.
 
 Keep it under 15 MB with an empty folder. It may take more with many files, up to about
 75 MB, if it goes down again. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a

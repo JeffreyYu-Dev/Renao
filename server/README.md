@@ -66,6 +66,7 @@ skipped, and without `TEST_BUCKET_URL` those that need a bucket.
 | `POST /uploads/:id/stored`     | yes       | These were sent. The server looks for them in the bucket |
 | `POST /uploads/:id/finish`     | yes       | Makes the new versions, and answers for each file |
 | `POST /libraries/:id/changes`  | yes       | Moves and deletes, up to 1,000 at once          |
+| `POST /libraries/:id/settle`   | yes       | Which version of up to 1,000 files wins. See [Two edits](#two-edits) |
 | `GET /libraries/:id/changes?after=41` | yes | Files that changed since then, oldest first, 1,000 at a time |
 | `POST /libraries/:id/versions` | yes       | The chunk lists of up to 100 versions           |
 | `POST /libraries/:id/links`    | yes       | Signed links to get up to 100 chunks. Never log them |
@@ -82,7 +83,7 @@ library. It also sends the id of the user it's for, and gets a 409 if somebody e
 signed in since. Somebody else's library is a 404 everywhere. Who may use one is decided in
 one place, `MayUse` in `internal/libraries`.
 
-Those about uploads, changes, versions and links may have a body of 8 MB and take 2 minutes.
+Those about uploads, changes, settling, versions and links may have a body of 8 MB and take 2 minutes.
 `/events` has no limit, but each line has to arrive within 30 seconds. Others get 16 KB and 15
 seconds.
 
@@ -107,11 +108,33 @@ Each file gets its own answer, in `finish` and in `changes`:
 | ------------ | -------------------------------------------------------------------- |
 | `committed`  | The server has it. If it had exactly this before, there's no new version |
 | `outdated`   | Somebody changed it since the version it's based on. Nothing changed |
+| `branched`   | The same, but it was sent with `side`, so it's on a side branch now. `branch` says which |
 | `name_taken` | Another file has that name, apart from capitals and accents. Nothing changed |
 
 An upload that isn't finished runs out 30 days after its last chunk. Nothing removes it yet,
 nor chunks that no version uses. That's
 [piece 6](../docs/superpowers/specs/2026-12-30-file-sync/6-cleanup.md).
+
+## Two edits
+
+An edit that was made without knowing about a newer one is `outdated`. If the daemon sends it with `"side": true`,
+the server keeps it as a side branch of the same file, in `side_branches`. A new file whose path is taken by another
+one with exactly that path becomes a side branch of that one. If only capitals or accents differ, it's `name_taken`.
+
+- **The main line doesn't change** by that. The next edits from the same computer go on the same side branch.
+- **The same contents** as the newest version aren't a side branch. Neither are those of any earlier version, if the
+  edit isn't based on one: that's a computer that joined with an old copy, and it gets the newest one.
+- **`changes` lists the file again** whenever its side branches change, with all of them in `branches`.
+- **Deleting** a file that has side branches ends one. On its own side branch, that gives it up. Otherwise the side
+  branch becomes the main line.
+
+`settle` ends all side branches of a file at once:
+
+    {"files": [{"file_id": "…", "keep": "…", "separate": false, "seen": ["…", "…"]}]}
+
+`keep` is the version that wins. With `separate` there's none, and each side branch becomes a file beside it. `seen` is
+what somebody chose from: the newest version of the main line and of each side branch. If there's anything newer by
+now, the answer is `outdated`, and nothing changes. All versions stay in the history, whatever was chosen.
 
 ## Downloads
 
