@@ -54,7 +54,7 @@ file's own name does change.
 What's about to be done on the disk is noted in `incoming` first. After a crash it's finished or undone
 before anything else, or half a move would look like somebody's edit.
 
-1. Is there room on the disk, with 100 MB left? If not, the file needs attention, and others go on.
+1. Is there room on the disk for all of it, with 100 MB left? If not, the file needs attention, and others go on.
 2. Make `.renao/incoming/<version>`.
 3. For each chunk: copy it from the old file if that has it, otherwise download it. Open it,
    check that its hash is its name, and write it in its place.
@@ -68,8 +68,10 @@ before anything else, or half a move would look like somebody's edit.
    `name (kept 2026-12-31 10.04).txt`. Otherwise the old one is removed.
 7. Note the new state in the table.
 
-Some drives can't swap, such as USB sticks with exFAT. There the old one is moved to `.renao` and
-checked, and then the new one takes its place. For an instant, there's no file.
+Some drives can't swap, such as USB sticks with exFAT. There the old one has to be moved to `.renao` and
+checked, and then the new one takes its place. For an instant, there's no file. *Not built yet: for now
+the new one is renamed over the old one, so an edit in that instant is lost. See the known problems in
+`daemon/README.md`.*
 
 So a program never sees half a file, and a crash never leaves one in the folder.
 

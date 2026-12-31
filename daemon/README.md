@@ -223,11 +223,22 @@ What it said is in [the spec](../docs/superpowers/specs/2026-12-30-file-sync/3-u
 - **Paths from the server** are refused if they're absolute, have `..`, start with `.renao` or go
   through a link.
 - **Never change a row that's `sending` or `asked`.** An answer is on its way. News about that file
-  waits as `queued`.
+  waits as `queued`. While the server may have finished an upload of new files without its answer being
+  here (`uploads.asked`), news about any unknown file waits too, because it could be about one of those.
 - **Lanes of their own.** Large files and small ones go side by side, as with uploads.
-- **100 MB always stays free** on the disk.
-- **Drives that can't swap files,** such as exFAT, get plain renames. There's an instant without the
-  file there, but still no loss.
+- **Finished is finished.** A version that's complete is put in place although there's newer news by
+  then. Or a file that's edited often would never arrive.
+- **100 MB always stays free** on the disk. That's asked for the whole file before any of it is written,
+  and what other folders' downloads still need counts as used.
+
+exFAT and HFS+ drives, such as USB sticks, have known problems:
+
+- Drives that can't swap files, such as exFAT, get a plain rename over the old file. An edit that's saved in
+  that very instant, or by a program that has the old file open, is lost.
+- exFAT and HFS+ write accents in their own way. If a file with an accent is deleted here, and a new one with
+  its name arrives before the next look, the folder stops syncing.
+- On exFAT every file looks like one that can be run. So if a copy of the library is already there when
+  it's connected, files with the same contents wait as a taken name.
 
 What can't be downloaded waits, and the file here stays as it is:
 

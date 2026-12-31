@@ -55,6 +55,20 @@ one list. Showing it in the app is piece 7, and needs Figma first.
 - Run the bucket tests on R2. See [The bucket](../../../server/README.md#the-bucket). It needs a bucket and keys
   from Jeffrey.
 
+## Known problems on exFAT and HFS+
+
+The review of piece 4 found these. Jeffrey decided to fix them later, on their own. APFS and Linux's usual drives
+don't have them.
+
+1. **An edit can be lost without swaps.** `exchange` in `place.go` renames the new file over the old one, so an edit
+   from that instant, or of a program that still has the old one open, is gone. Move the old one to `<version>.old`,
+   rename the new one without replacing, and check the old one as with swaps. `recoverPut` has to know the states
+   between. Run `TestSavedMeanwhile` and `TestSavedWhileRemoving` without swaps too.
+2. **Accents can stop a folder.** Rows have the drive's spelling, and `isFree` and `holder` look for the server's. Then
+   `savePut` fails because there's a row with that path, and `recover` fails the same way each time.
+3. **exFAT says that every file can be run.** So the same contents don't agree when a folder is connected, and new files
+   go up as ones that can be run. Find out once whether a drive keeps that, as with swaps, and otherwise go by the table.
+
 ## Small things left
 
 None of these blocks piece 5.
@@ -65,6 +79,13 @@ None of these blocks piece 5.
 - `._` files, which macOS makes on exFAT drives, sync like any others. Downloads make some too.
 - A file in `.renao/incoming` that ends in `.old` and that the table doesn't know stays there for good, because it
   could be somebody's only copy.
+- After a drive goes away in the middle of a download and comes back, `renao status` can say too little is left, until
+  the daemon starts again.
+- If another account signs in at just the wrong moment, up to 100 files of the first one wait an hour as failing.
+- Two files that swap names and differ in capitals, such as `a.jpg` to `B.jpg` and `b.jpg` to `A.jpg`, never settle.
+- If a power cut takes a file that was just being put in place, on a drive without a journal, that counts as a delete.
+- New files in more than 200 folders at once can wait 10 seconds longer.
+- If a proxy holds back `/events`, nothing else tells the daemon that there's news.
 - Everything under "Small things left" in [the last handoff](2026-12-30-download.md#small-things-left).
 
 ## Tests
