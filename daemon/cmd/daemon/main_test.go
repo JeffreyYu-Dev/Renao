@@ -2,16 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,32 +73,6 @@ func (s *tokenStore) Save(token string) error {
 
 func (s *tokenStore) Delete() error { return s.Save("") }
 
-// newServer returns a server where a token's text is also the user's id.
-func newServer(t *testing.T) *url.URL {
-	t.Helper()
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /auth/refresh", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Token string `json:"refresh_token"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
-		json.NewEncoder(w).Encode(map[string]any{"access_token": body.Token, "refresh_token": body.Token, "expires_in": 900})
-	})
-	mux.HandleFunc("GET /me", func(w http.ResponseWriter, r *http.Request) {
-		id := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		json.NewEncoder(w).Encode(session.User{ID: id, Name: id, Email: id + "@example.com"})
-	})
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	address, err := url.Parse(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return address
-}
-
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
@@ -161,8 +131,8 @@ func TestRemembersChosenFolders(t *testing.T) {
 	}
 	defer conn.Close()
 	client := daemonv1.NewFolderServiceClient(conn)
-	cfg, store := testConfig(dir), &tokenStore{token: "ada"}
-	cfg.ServerURL = newServer(t)
+	cfg, store := testConfig(dir), &tokenStore{token: tokenOf("ada")}
+	cfg.ServerURL = newServer(t).url
 
 	for _, starts := range []string{"first", "second"} {
 		ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)

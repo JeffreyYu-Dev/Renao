@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	"daemon/internal/api"
+	"daemon/internal/cloud"
 	"daemon/internal/config"
 	"daemon/internal/database"
 	"daemon/internal/folders"
@@ -88,6 +89,8 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
 	syncing.Go(func() { follow(account.Watch(ctx), chosen.SetUser) })
+	keeper := cloud.NewKeeper(cloud.New(cfg.ServerURL, account))
+	syncing.Go(func() { keeper.Run(ctx, wanted(chosen.Watch(ctx)), chosen.MadeLibrary) })
 	srv := api.NewServer(account, chosen, group)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
@@ -119,14 +122,35 @@ func follow(statuses <-chan session.Status, setUser func(id string) error) {
 
 // roots tells the sync engine which folders to sync, until chosen closes.
 func roots(chosen <-chan folders.Status) <-chan []syncengine.Folder {
-	out := make(chan []syncengine.Folder)
+	return lists(chosen, func(_ string, folder folders.Folder) (syncengine.Folder, bool) {
+		// Without the library, or it would start again once the server has that.
+		return syncengine.Folder{ID: folder.ID, Path: folder.Path, Marker: folder.Marker}, true
+	})
+}
+
+// wanted tells the keeper which libraries sync here, until chosen closes.
+func wanted(chosen <-chan folders.Status) <-chan []cloud.Wanted {
+	return lists(chosen, func(user string, folder folders.Folder) (cloud.Wanted, bool) {
+		return cloud.Wanted{
+			User:     user,
+			Library:  cloud.Library{ID: folder.Library, Name: folder.Name()},
+			OnServer: folder.OnServer,
+		}, folder.Library != ""
+	})
+}
+
+// lists sends something about each folder that isn't inside another, whenever the
+// folders change.
+func lists[T any](chosen <-chan folders.Status, about func(user string, folder folders.Folder) (T, bool)) <-chan []T {
+	out := make(chan []T)
 	go func() {
 		defer close(out)
 		for status := range chosen {
-			var list []syncengine.Folder
+			var list []T
 			for _, folder := range status.Roots() {
-				// Without the library, or it would start again once the server has that.
-				list = append(list, syncengine.Folder{ID: folder.ID, Path: folder.Path, Marker: folder.Marker})
+				if one, ok := about(status.User, folder); ok {
+					list = append(list, one)
+				}
 			}
 			out <- list
 		}
