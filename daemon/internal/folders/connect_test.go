@@ -184,3 +184,128 @@ func TestConnectSameFolderUnderAnotherName(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, before)
 	}
 }
+
+// Without a folder being named, a library never gets files that are there already.
+// They could be another library's, or somebody else's.
+func TestConnectLeavesFilesAlone(t *testing.T) {
+	db := newDatabase(t)
+	f := open(t, db)
+	path := connect(t, f, "ada-docs", "Documents", "")
+	if err := os.WriteFile(filepath.Join(path, "diary.txt"), []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string) {
+		t.Helper()
+		before := current(f)
+		if got, err := f.Connect("other-docs", "Documents", ""); !errors.Is(err, ErrNeedsFolder) {
+			t.Errorf("%s: got %q, %v", what, got, err)
+		}
+		if got := current(f); !reflect.DeepEqual(got, before) {
+			t.Errorf("%s: the list changed to %+v", what, got)
+		}
+	}
+	setUser(t, f, "bo")
+	refused("somebody else's")
+	setUser(t, f, "ada")
+	set(t, f)
+	refused("one that stopped syncing")
+
+	// Nor if there's nothing in it yet but what says that it syncs.
+	if err := os.Remove(filepath.Join(path, "diary.txt")); err != nil {
+		t.Fatal(err)
+	}
+	refused("an empty one that synced")
+
+	// Naming it is a clear choice. An empty folder has nothing to mix.
+	connect(t, f, "other-docs", "Documents", path)
+	empty := filepath.Join(f.base, "Empty")
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := connect(t, f, "lib-empty", "Empty", ""); got != empty {
+		t.Errorf("got %s", got)
+	}
+}
+
+// Links and, on a Mac, capitals can hide that one folder is inside another.
+func TestConnectOverlapUnderAnotherName(t *testing.T) {
+	top := t.TempDir()
+	documents, links := filepath.Join(top, "Documents"), filepath.Join(top, "links")
+	work := filepath.Join(documents, "Work")
+	deeper := filepath.Join(work, "deeper")
+	for _, path := range []string{deeper, links} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(name, to string) string {
+		t.Helper()
+		path := filepath.Join(links, name)
+		if err := os.Symlink(to, path); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	toDocuments, toWork, toDeeper := link("documents", documents), link("work", work), link("deeper", deeper)
+	lower := filepath.Join(top, "documents")
+	_, err := os.Stat(lower)
+	ignoresCapitals := err == nil
+
+	for _, c := range []struct {
+		chosen string
+		paths  []string
+		lower  []string // only where capitals don't matter
+	}{
+		{documents, []string{filepath.Join(toDocuments, "Work"), toWork, toDeeper}, []string{filepath.Join(lower, "work")}},
+		{work, []string{toDocuments, toDeeper, filepath.Join(toDocuments, "Work", "deeper")}, []string{lower, filepath.Join(lower, "work", "deeper")}},
+		{toWork, []string{documents, deeper}, []string{lower}},
+	} {
+		f := open(t, newDatabase(t))
+		set(t, f, c.chosen)
+		before := current(f)
+		if ignoresCapitals {
+			c.paths = append(c.paths, c.lower...)
+		}
+		for _, path := range c.paths {
+			var overlap *OverlapError
+			if got, err := f.Connect("new", "New", path); !errors.As(err, &overlap) || overlap.Other != c.chosen || overlap.Path != path {
+				t.Errorf("%s with %s chosen: got %q, %v", path, c.chosen, got, err)
+			}
+			if got := current(f); !reflect.DeepEqual(got, before) {
+				t.Errorf("%s changed the list to %+v", path, got)
+				set(t, f, c.chosen)
+				before = current(f)
+			}
+		}
+	}
+
+	// Folders beside each other are fine, also through a link.
+	f := open(t, newDatabase(t))
+	set(t, f, work)
+	sibling := filepath.Join(documents, "Workshop")
+	if err := os.Mkdir(sibling, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	connect(t, f, "new", "New", filepath.Join(toDocuments, "Workshop"))
+}
+
+// The base can be a link into a folder that syncs. Nothing is made in there.
+func TestConnectBaseIsALink(t *testing.T) {
+	f := open(t, newDatabase(t))
+	documents := t.TempDir()
+	inner := filepath.Join(documents, "Renao")
+	if err := os.Mkdir(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inner, f.base); err != nil {
+		t.Fatal(err)
+	}
+	set(t, f, documents)
+	var overlap *OverlapError
+	if got, err := f.Connect("new", "New", ""); !errors.As(err, &overlap) || overlap.Other != documents {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(inner, "New")); err == nil {
+		t.Error("the folder was made")
+	}
+}

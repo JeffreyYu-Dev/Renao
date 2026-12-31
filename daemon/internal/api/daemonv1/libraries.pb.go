@@ -37,8 +37,8 @@ const (
 	ConnectProblem_CONNECT_PROBLEM_OVERLAPS ConnectProblem = 3
 	// Another folder on this computer has this library.
 	ConnectProblem_CONNECT_PROBLEM_ALREADY_HERE ConnectProblem = 4
-	// There's no folder to make, because of the library's name or because another
-	// library has that folder. One has to be given.
+	// There's no folder to make, because of the library's name or because there's
+	// already something in that folder. One has to be given.
 	ConnectProblem_CONNECT_PROBLEM_NEEDS_FOLDER ConnectProblem = 5
 )
 

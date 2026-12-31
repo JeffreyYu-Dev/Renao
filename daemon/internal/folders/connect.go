@@ -3,6 +3,7 @@ package folders
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,12 +27,13 @@ type AlreadyHereError struct{ Folder string }
 func (e *AlreadyHereError) Error() string { return "the library already syncs with " + e.Folder }
 
 // ErrNeedsFolder means there's no folder to make for a library, because of its name or
-// because another library has that one.
+// because there's already something in that one. It has to be named.
 var ErrNeedsFolder = errors.New("no folder can be made for the library")
 
 // Connect syncs the folder at path with a library that the server has, and returns the
 // folder. An empty path makes one with the library's name, beside the others that were
-// made like that. If it fails, the list stays as it was.
+// made like that. It never takes one with something in it, which could be another
+// library's or somebody else's. If it fails, the list stays as it was.
 //
 // A folder that's in the list leaves the library it had. What's known about its files
 // was about that one, so it's forgotten. The files aren't touched.
@@ -60,9 +62,16 @@ func (f *Folders) Connect(library, name, path string) (string, error) {
 		if path = filepath.Join(f.base, name); !ok || slices.Contains(next.Paths(), path) {
 			return "", ErrNeedsFolder
 		}
+		there, err := os.ReadDir(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", &CantOpenError{Path: path, Err: err}
+		}
+		if len(there) > 0 {
+			return "", ErrNeedsFolder
+		}
 	}
 	for _, folder := range next.Folders {
-		if inside(folder.Path, path) || inside(path, folder.Path) {
+		if folder.Path != path && overlap(folder.Path, path) {
 			return "", &OverlapError{Path: path, Other: folder.Path}
 		}
 	}
@@ -75,12 +84,6 @@ func (f *Folders) Connect(library, name, path string) (string, error) {
 	}
 	if err := f.Check(path); err != nil {
 		return "", err
-	}
-	if other, ok := sameFolder(next.Folders, path); ok {
-		if isNew {
-			return "", ErrNeedsFolder
-		}
-		return "", &OverlapError{Path: path, Other: other}
 	}
 	marker, err := syncengine.MakeMarker(path)
 	if err != nil {
@@ -101,22 +104,42 @@ func (f *Folders) Connect(library, name, path string) (string, error) {
 	return path, nil
 }
 
-// sameFolder returns the folder that's the same one as path under another name, such as
-// one with other capitals on a Mac. Two libraries in it would mix their files.
-func sameFolder(folders []Folder, path string) (string, bool) {
-	info, err := os.Stat(path)
+// overlap returns whether a and b are the same folder, or one is inside the other.
+// Two libraries would mix their files there. Links can hide it, and so can capitals on
+// a Mac, so it compares the folders themselves and not only their names.
+func overlap(a, b string) bool {
+	a, b = withoutLinks(a), withoutLinks(b)
+	return a == b || inside(a, b) || inside(b, a) || leadsTo(a, b) || leadsTo(b, a)
+}
+
+// leadsTo returns whether path, or a folder that it's in, is the same as outer.
+func leadsTo(outer, path string) bool {
+	want, err := os.Stat(outer)
 	if err != nil {
-		return "", false
+		return false
 	}
-	for _, folder := range folders {
-		if folder.Path == path {
-			continue
+	for {
+		if info, err := os.Stat(path); err == nil && os.SameFile(want, info) {
+			return true
 		}
-		if other, err := os.Stat(folder.Path); err == nil && os.SameFile(info, other) {
-			return folder.Path, true
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
 		}
+		path = parent
 	}
-	return "", false
+}
+
+// withoutLinks returns path without links. What isn't there stays as it is.
+func withoutLinks(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(withoutLinks(parent), filepath.Base(path))
 }
 
 // folderName turns a library's name into one that a folder can have. The name comes

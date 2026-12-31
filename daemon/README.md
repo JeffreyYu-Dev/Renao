@@ -99,7 +99,8 @@ Tokens stay in the keychain, not here.
   The daemon picks the id and saves it first, so that trying again can't make two.
 - **`renao connect`** gives a folder the library of another computer. A folder that's chosen
   already leaves the library it had, which stays on the server. It refuses a folder inside or
-  around another chosen one.
+  around another chosen one. Without a folder it makes `~/Renao/<name>`, but never uses one
+  with something in it, which could be somebody else's.
 - **Keys.** `cloud.Keeper` gets each library's key when the daemon starts, and makes two
   others from it. If the server is away it tries again, at least every 5 minutes. The
   texts in `chunks/keys.go` can never change, or nobody can read their files.

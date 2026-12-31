@@ -47,7 +47,8 @@ If the folder already has files, piece 5 says how the two are joined.
 
 `connect` can also take a folder that's already chosen. It then leaves the library it had, and its list
 of files starts anew. It refuses a folder inside or around another chosen one, and one that another
-library has.
+library has. If `~/Renao/<name>` has something in it already, the folder must be given: the files
+could be another library's, or somebody else's.
 
 A folder inside another chosen folder isn't a library. It syncs as part of the outer one,
 as it does now.
