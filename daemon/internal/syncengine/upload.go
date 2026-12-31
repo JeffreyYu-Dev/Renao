@@ -517,19 +517,29 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 			var reason Reason
 			if outcomes == nil {
 				reason = why(i)
-			} else if outcomes[i].Result != committed {
-				reason = refusal(outcomes[i].Result)
-			} else if twice, err := u.index.isKnownAs(ctx, tx, outcomes[i].FileID, now.ID); err != nil {
-				return err
-			} else if twice {
-				// Two names here that only differ in how an accent is written are one for the
-				// server. If both had the same file there, deleting one would delete the other.
-				reason = NameTaken
+			} else {
+				reason = refusal(answer.Result)
+			}
+			// The server has a file at this path already, so it's another edit of that one.
+			taken := answer.Result == nameTaken && answer.FileID != "" && file.serverFile == ""
+			if taken || outcomes != nil && reason == "" {
+				twice, err := u.index.isKnownAs(ctx, tx, answer.FileID, now.ID)
+				if err != nil {
+					return err
+				}
+				if twice {
+					// Two names here that only differ in how an accent is written are one for the
+					// server. If both had the same file there, deleting one would delete the other.
+					reason, taken = NameTaken, false
+				}
 			}
 			var next row
-			if outcomes != nil && reason == "" {
-				next = accepted(file.sentFile, outcomes[i], now)
-			} else {
+			switch {
+			case taken:
+				next = pathTaken(file.File, answer.FileID, now)
+			case outcomes != nil && reason == "":
+				next = accepted(file.sentFile, answer, now)
+			default:
 				next = notSent(file.File, reason, retryAt(reason, time.Now()), now)
 			}
 			if next.ID == 0 {
@@ -554,9 +564,11 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 	return u.tell(ctx, false)
 }
 
-// refusal returns why a file waits after the server's answer.
+// refusal returns why a file waits after the server's answer, or nothing if it took that.
 func refusal(result string) Reason {
 	switch result {
+	case committed, branched:
+		return ""
 	case outdated:
 		return Outdated
 	case nameTaken:
@@ -586,6 +598,8 @@ func newParcel(u openUpload) *parcel {
 			ModifiedNS: file.File.Stat.ModifiedNS, Executable: file.File.Stat.Executable}
 		if next.FileID == "" {
 			next.Path = file.File.Path
+		} else {
+			next.Side = true // if somebody else was first, the server has both, and nobody has to wait
 		}
 		var offset int64
 		for _, chunk := range file.chunks {

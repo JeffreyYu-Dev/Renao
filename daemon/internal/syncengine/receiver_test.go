@@ -26,6 +26,7 @@ type computer struct {
 	db     *sql.DB
 	folder Folder
 	server *memoryServer
+	device string // A for the first one, and so on
 	group  *Group
 	stop   func()
 }
@@ -33,12 +34,13 @@ type computer struct {
 func newComputer(t *testing.T, server *memoryServer) *computer {
 	t.Helper()
 	db := newDatabase(t)
-	return &computer{t: t, db: db, folder: newFolder(t, db), server: server}
+	server.computers++
+	return &computer{t: t, db: db, folder: newFolder(t, db), server: server, device: string(rune('A' + server.computers - 1))}
 }
 
 func (c *computer) start() *computer {
 	c.t.Helper()
-	c.group, c.stop = startGroup(c.t, c.db, c.server, &c.folder)
+	c.group, c.stop = startGroup(c.t, c.db, c.server.from(c.device), &c.folder)
 	return c
 }
 
@@ -251,98 +253,6 @@ func TestFolderCapitals(t *testing.T) {
 		if !strings.HasPrefix(name, "photos/") {
 			t.Errorf("b has %s", name)
 		}
-	}
-}
-
-func TestBothChanged(t *testing.T) {
-	t.Parallel()
-	server, a, b := twoComputers(t, map[string]string{"file": "both", "other": "same"})
-	stopBoth := func() { a.stop(); b.stop() }
-
-	stopBoth()
-	a.write("file", "edited on a")
-	b.write("file", "and on b as well")
-	a.start()
-	arrives(t, server, a.db, a.folder)
-	b.start()
-	waits := func() {
-		t.Helper()
-		eventually(t, "it waits", func() bool { s := b.state(); return s.Phase == Watching && s.Outdated == 1 && s.ToDownload == 0 })
-	}
-	waits()
-	time.Sleep(2 * fast.quiet)
-	waits()
-	if got, want := b.disk()["file"], "and on b as well"; got != want {
-		t.Errorf("b has %q, want %q", got, want)
-	}
-	if got := server.contents()["file"]; got != "edited on a" {
-		t.Errorf("the server has %q", got)
-	}
-	if s := b.state(); s.NotDownloaded != 0 || s.Changes != 1 {
-		t.Errorf("the state is %+v", s) // it's counted once
-	}
-
-	b.rename("file", "mine")
-	b.write("mine 2", "copy")
-	b.remove("mine")
-	expectAgreed(t, server, map[string]string{"file": "edited on a", "other": "same", "mine 2": "copy"}, a, b)
-
-	stopBoth()
-	versions := server.versionCount()
-	a.write("file", "the same edit")
-	b.write("file", "the same edit")
-	a.start()
-	b.start()
-	expectAgreed(t, server, map[string]string{"file": "the same edit", "other": "same", "mine 2": "copy"}, a, b)
-	if n := server.versionCount() - versions; n != 1 {
-		t.Errorf("there are %d new versions, want 1", n)
-	}
-}
-
-func TestConnectFull(t *testing.T) {
-	for what, rename := range map[string]func(a, b *computer) map[string]string{
-		"renamed here": func(a, b *computer) map[string]string {
-			b.rename("different", "renamed")
-			return map[string]string{"different": "a", "renamed": "b"}
-		},
-		"renamed there": func(a, b *computer) map[string]string {
-			a.rename("different", "renamed")
-			return map[string]string{"different": "b", "renamed": "a"}
-		},
-		"deleted there": func(a, b *computer) map[string]string {
-			a.remove("different")
-			return map[string]string{"different": "b"}
-		},
-	} {
-		t.Run(what, func(t *testing.T) {
-			t.Parallel()
-			server := newMemoryServer(t)
-			a, b := newComputer(t, server), newComputer(t, server)
-			a.write("same", "the same")
-			b.write("same", "the same")
-			a.write("different", "a")
-			b.write("different", "b")
-			a.write("only on a", "1")
-			b.write("only on b", "2")
-			a.start()
-			arrives(t, server, a.db, a.folder)
-			b.start()
-			eventually(t, "the others arrive", func() bool {
-				_, onA := a.disk()["only on b"]
-				_, onB := b.disk()["only on a"]
-				s := b.state()
-				return onA && onB && s.NameTaken == 1 && s.NotDownloaded == 1 && s.ToDownload == 0 && s.Changes == 1
-			})
-			if a.disk()["different"] != "a" || b.disk()["different"] != "b" {
-				t.Error("one that differs was replaced")
-			}
-			if all, _ := server.fetches(); all != 2 {
-				t.Errorf("%d chunks were fetched, want 2", all)
-			}
-			want := rename(a, b)
-			maps.Copy(want, map[string]string{"same": "the same", "only on a": "1", "only on b": "2"})
-			expectAgreed(t, server, want, a, b)
-		})
 	}
 }
 

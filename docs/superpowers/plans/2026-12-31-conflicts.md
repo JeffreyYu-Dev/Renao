@@ -330,7 +330,7 @@ before there's a side branch, and two rows can never have the same one. When the
 
 - `newParcel` sets `Side` for each file with a `FileID`. `settle` handles `branched` and the taken path of task 5. `change` sends `Branch` with a delete.
 
-- [ ] **Write the tests,** with two or three groups on one `memoryServer`:
+- [x] **Write the tests,** with two or three groups on one `memoryServer`:
   - `TestBothChanged`: both edits are on the server within a round, and each disk keeps its own. More edits on both sides stay on their
     own lines. The same edit on both: no side branch.
   - `TestOutdatedBefore`: an edit that waited since piece 4, with its chunks gone from the bucket: it's sent again.
@@ -343,8 +343,8 @@ before there's a side branch, and two rows can never have the same one. When the
   - `TestMoveOnSideBranch`: from each side: the file moves on both, and keeps its contents.
   - `TestClashes`: `Photo.jpg` and `photo.jpg`, é in two ways, and `Photo` with `photo/x.jpg`, from a server that has both, to a disk that can't:
     nothing is lost, it's in `Changes`, and a rename solves it.
-- [ ] **Run them.** They fail. **Write the code.** They pass, 20 times in a row with `-race`.
-- [ ] **Commit:** `Send edits that came second by themselves`
+- [x] **Run them.** They fail. **Write the code.** They pass, 20 times in a row with `-race`.
+- [x] **Commit:** `Send edits that came second by themselves`
 
 ### Task 7: Settle and show it
 

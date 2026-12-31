@@ -315,7 +315,7 @@ func TestTriesAgainByItself(t *testing.T) {
 	t.Parallel()
 	db, server := newDatabase(t), newMemoryServer(t)
 	folder := newFolder(t, db)
-	server.files["other"] = &memoryFile{path: "file", history: []memoryVersion{{id: "v", content: []byte("other")}}}
+	server.files["other"] = &memoryFile{path: "File", history: []memoryVersion{{id: "v", content: []byte("other")}}}
 	writeBytes(t, folder, "file", []byte("contents"))
 	g, _ := startGroup(t, db, server, &folder)
 	eventually(t, "there's no room", func() bool { return state(g, folder).NameTaken == 1 })
@@ -341,7 +341,7 @@ func TestWaits(t *testing.T) {
 	server.mu.Lock()
 	_, shared := server.at("shared")
 	server.advance(shared, memoryVersion{id: "elsewhere", content: []byte("from another computer")})
-	server.files["other"] = &memoryFile{path: "taken", history: []memoryVersion{{id: "v", content: []byte("other")}}}
+	server.files["other"] = &memoryFile{path: "Taken", history: []memoryVersion{{id: "v", content: []byte("other")}}}
 	server.mu.Unlock()
 	writeBytes(t, folder, "shared", []byte("edited here"))
 	writeBytes(t, folder, "taken", []byte("mine"))
@@ -367,8 +367,8 @@ func TestWaits(t *testing.T) {
 		}
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	counted(State{Changes: 2 + unreadables, Outdated: 1, NameTaken: 1, Failing: unreadables})
-	if got := server.contents(); got["fine"] != "fine" || got["shared"] != "from another computer" || got["taken"] != "other" {
+	counted(State{Changes: 1 + unreadables, NameTaken: 1, Failing: unreadables})
+	if got := server.contents(); got["fine"] != "fine" || got["shared"] != "from another computer" || got["Taken"] != "other" {
 		t.Errorf("the server has %q", got)
 	}
 	for name, want := range map[string]string{"shared": "edited here", "taken": "mine"} {
@@ -376,25 +376,25 @@ func TestWaits(t *testing.T) {
 			t.Errorf("%s is %q now, %v", name, got, err)
 		}
 	}
-	if in := time.Until(time.Unix(rowAt(t, x, "shared").RetryAt, 0)); in < tryAgain-time.Minute || in > tryAgain {
-		t.Errorf("an outdated edit is tried again in %v", in)
+	if in := time.Until(time.Unix(rowAt(t, x, "taken").RetryAt, 0)); in < tryAgain-time.Minute || in > tryAgain {
+		t.Errorf("a name that's taken is tried again in %v", in)
 	}
 
-	// Another name is free, and an edit is another try.
+	// An edit is another try, and another name is free.
 	server.answered()
-	rename(t, folder.Path, "taken", "free")
-	eventually(t, "it arrives", func() bool { return server.contents()["free"] == "mine" })
-	writeBytes(t, folder, "shared", []byte("edited again"))
+	writeBytes(t, folder, "taken", []byte("mine again"))
 	eventually(t, "it's tried again", func() bool {
 		server.mu.Lock()
 		defer server.mu.Unlock()
 		return server.refused == 1
 	})
+	rename(t, folder.Path, "taken", "free")
+	eventually(t, "it arrives", func() bool { return server.contents()["free"] == "mine again" })
 	if err := os.Chmod(closed, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	writeBytes(t, folder, "closed", []byte("open"))
-	counted(State{Changes: 1, Outdated: 1})
+	counted(State{})
 }
 
 // A name that was taken is tried again once something here made room.
@@ -403,7 +403,7 @@ func TestRoomAgain(t *testing.T) {
 	db, server := newDatabase(t), newMemoryServer(t)
 	folder := newFolder(t, db)
 	writeBytes(t, folder, "Photo", []byte("one"))
-	server.files["other"] = &memoryFile{path: "taken", history: []memoryVersion{{id: "v", content: []byte("other")}}}
+	server.files["other"] = &memoryFile{path: "Taken", history: []memoryVersion{{id: "v", content: []byte("other")}}}
 	g, _ := startGroup(t, db, server, &folder)
 	eventually(t, "it arrives", func() bool { return server.contents()["Photo"] == "one" })
 	writeBytes(t, folder, "taken", []byte("mine"))

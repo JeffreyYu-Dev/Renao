@@ -223,7 +223,9 @@ func (s *sender) change(ctx context.Context) (did bool, err error) {
 	changes := make([]FileChange, len(rows))
 	for i, r := range rows {
 		changes[i] = FileChange{FileID: r.ServerFile, BasedOn: r.ServerVersion}
-		if changes[i].Deleted = r.Change == Deleted; !changes[i].Deleted {
+		if changes[i].Deleted = r.Change == Deleted; changes[i].Deleted {
+			changes[i].Branch = r.Branch
+		} else {
 			changes[i].Path = r.Path
 		}
 	}

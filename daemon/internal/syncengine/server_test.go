@@ -14,6 +14,8 @@ import (
 	"testing"
 	"uuid"
 
+	"golang.org/x/text/unicode/norm"
+
 	"daemon/internal/chunks"
 )
 
@@ -50,6 +52,8 @@ type memoryServer struct {
 	damaged  map[chunks.Name]bool   // comes back with a byte changed
 	bytesOut int64                  // of all chunks that were fetched
 	all      int                    // calls of any kind
+
+	computers int // that tests have made for it
 
 	// before is called before each call, with its name. An error is the answer. after is
 	// the same, once it's done, so the answer gets lost. Setting them needs mu if there are calls.
@@ -230,6 +234,7 @@ func (s *memoryServer) Stored(ctx context.Context, upload string, positions []in
 
 // spell returns a path with its accents written in one way.
 func (s *memoryServer) spell(path string) string {
+	path = norm.NFC.String(path)
 	if s.accents {
 		return strings.ReplaceAll(path, "e'", "e")
 	}

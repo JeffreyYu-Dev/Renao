@@ -384,7 +384,52 @@ func (c *randomComputer) settleOne(nth int) bool {
 			return true
 		}
 	}
-	return false
+	return c.choose()
+}
+
+// choose settles the first file with two edits: one of them wins, or all become files of their own.
+func (c *randomComputer) choose() bool {
+	c.t.Helper()
+	files, err := readEdits(c.t.Context(), c.x)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if len(files) == 0 {
+		return false
+	}
+	one := files[0]
+	c.mu.Lock()
+	if keep := c.r.IntN(len(one.Seen) + 1); keep < len(one.Seen) {
+		one.Keep = one.Seen[keep]
+	} else {
+		one.Separate = true
+	}
+	c.mu.Unlock()
+	if got, err := c.server.settleFrom(c.t.Context(), c.name, testLibrary, []Settling{one}); err != nil || got[0].Result != committed {
+		c.t.Fatalf("%s: %+v can't be settled: %+v, %v", c.name, one, got, err)
+	}
+	return true
+}
+
+// readEdits returns the files with two edits, and what there is to choose from.
+func readEdits(ctx context.Context, x index) (files []Settling, err error) {
+	rows, err := x.db.QueryContext(ctx, `SELECT server_file, version FROM edits WHERE folder_id = ? ORDER BY server_file, branch`, x.folder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var file, version string
+		if err := rows.Scan(&file, &version); err != nil {
+			return nil, err
+		}
+		if len(files) == 0 || files[len(files)-1].FileID != file {
+			files = append(files, Settling{FileID: file})
+		}
+		last := &files[len(files)-1]
+		last.Seen = append(last.Seen, version)
+	}
+	return files, rows.Err()
 }
 
 func (w *world) isDone() bool {
@@ -392,7 +437,7 @@ func (w *world) isDone() bool {
 		if heard, err := c.x.heard(w.t.Context()); err != nil || heard != w.server.change {
 			return false
 		}
-		if len(changes(w.t, c.x)) > 0 || len(arrivals(w.t, c.x)) > 0 {
+		if len(changes(w.t, c.x)) > 0 || len(arrivals(w.t, c.x)) > 0 || edits(w.t, c.x) != "" {
 			return false
 		}
 	}
