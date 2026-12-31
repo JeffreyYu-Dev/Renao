@@ -19,9 +19,10 @@ const (
 	Outdated  Result = "outdated"   // the file was changed by somebody else first
 	NameTaken Result = "name_taken" // another file has that name
 	Branched  Result = "branched"   // the file was changed by somebody else first, so it's on a side branch
+	Gone      Result = "gone"       // the file was deleted so long ago that only its id is left
 )
 
-// Outcome is the answer to a change. If it's Outdated or NameTaken, nothing changed. Then it has no ids, but
+// Outcome is the answer to a change. If it's Outdated, NameTaken or Gone, nothing changed. Then it has no ids, but
 // for a new file whose exact path is taken: FileID and Change say by which one.
 type Outcome struct {
 	Result    Result    `json:"result"`
@@ -45,7 +46,7 @@ type Finished struct {
 	Files   []Outcome `json:"files"`
 }
 
-// fileRow is a file with its newest version.
+// fileRow is a file with its newest version. If it's gone for good, there's no such version anymore.
 type fileRow struct {
 	id, version uuid.UUID
 	number      int
@@ -57,12 +58,16 @@ type fileRow struct {
 }
 
 const selectFile = `
-	SELECT files.id, version_id, number, last_change, coalesce(path, ''), path_key, content_id, executable, deleted_at IS NOT NULL
-	FROM files JOIN versions ON versions.id = version_id `
+	SELECT files.id, version_id, coalesce(number, 0), last_change, coalesce(path, ''), path_key, content_id, coalesce(executable, false),
+		deleted_at IS NOT NULL
+	FROM files LEFT JOIN versions ON versions.id = version_id `
 
 func (f *fileRow) fields() []any {
 	return []any{&f.id, &f.version, &f.number, &f.change, &f.path, &f.key, &f.contents.id, &f.executable, &f.deleted}
 }
+
+// gone says whether a file was deleted so long ago that only its id is left.
+func (f *fileRow) gone() bool { return f.path == "" }
 
 func (f *fileRow) outcome() Outcome {
 	return Outcome{Result: Committed, FileID: f.id, VersionID: f.version, Number: f.number, Change: f.change}
@@ -81,8 +86,9 @@ func (s *Service) Finish(ctx context.Context, by Author, upload uuid.UUID) (Fini
 			return err
 		}
 		var request, result []byte
+		// It may have run out while this waited for the lock.
 		if err := tx.QueryRow(ctx, `SELECT request, result FROM uploads WHERE id = $1`, upload).Scan(&request, &result); err != nil {
-			return err
+			return orNotFound(err)
 		}
 		if result != nil {
 			return json.Unmarshal(result, &finished)
@@ -136,12 +142,14 @@ func commit(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID
 		return Outcome{}, err
 	case found && isNew:
 		return joins(ctx, tx, &old, file)
+	case found && old.gone():
+		return Outcome{Result: Gone}, nil
 	case found && old.deleted:
 		return bringBack(ctx, tx, by, library, upload, &old, file)
 	case found:
 		return edit(ctx, tx, by, library, upload, &old, file)
 	case !isNew:
-		return Outcome{Result: Outdated}, nil // it was deleted so long ago that it's gone
+		return Outcome{Result: Outdated}, nil // it was never in this library
 	}
 	next := fileRow{id: uuid.New()}
 	if _, err := tx.Exec(ctx, `INSERT INTO files (id, library_id, path, path_key, last_change) VALUES ($1, $2, $3, $4, 0)`,
@@ -185,23 +193,26 @@ func bringBack(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.U
 	if !same && old.version != file.BasedOn {
 		return Outcome{Result: Outdated}, nil
 	}
-	var taken bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM files WHERE library_id = $1 AND path_key = $2 AND deleted_at IS NULL)`,
-		library, old.key).Scan(&taken); err != nil {
-		return Outcome{}, err
-	}
-	if taken {
-		return Outcome{Result: NameTaken}, nil
-	}
-	if _, err := tx.Exec(ctx, `UPDATE files SET deleted_at = NULL WHERE id = $1`, old.id); err != nil {
-		return Outcome{}, err
+	if ok, err := old.undelete(ctx, tx, library); err != nil || !ok {
+		return Outcome{Result: NameTaken}, err
 	}
 	if same {
 		err := old.touch(ctx, tx, library)
 		return old.outcome(), err
 	}
 	return old.advance(ctx, tx, by, library, upload, file)
+}
+
+// undelete brings a deleted file back, unless another one has its name by now.
+func (f *fileRow) undelete(ctx context.Context, tx pgx.Tx, library uuid.UUID) (ok bool, err error) {
+	done, err := tx.Exec(ctx, `
+		UPDATE files SET deleted_at = NULL WHERE id = $1
+			AND NOT EXISTS (SELECT 1 FROM files WHERE library_id = $2 AND path_key = $3 AND deleted_at IS NULL)`, f.id, library, f.key)
+	if err != nil || done.RowsAffected() == 0 {
+		return false, err
+	}
+	f.deleted = false
+	return true, nil
 }
 
 // edit is for a file that's there.
@@ -282,15 +293,20 @@ func (f *fileRow) advance(ctx context.Context, tx pgx.Tx, by Author, library, up
 	if err != nil {
 		return Outcome{}, err
 	}
+	err = f.follow(ctx, tx, library, next, number)
+	return f.outcome(), err
+}
+
+// follow puts a new version at the end of the main line.
+func (f *fileRow) follow(ctx context.Context, tx pgx.Tx, library, next uuid.UUID, number int) error {
 	if err := replaced(ctx, tx, f.version); err != nil {
-		return Outcome{}, err
+		return err
 	}
 	f.version, f.number = next, number
 	if _, err := tx.Exec(ctx, `UPDATE files SET version_id = $2 WHERE id = $1`, f.id, next); err != nil {
-		return Outcome{}, err
+		return err
 	}
-	err = f.touch(ctx, tx, library)
-	return f.outcome(), err
+	return f.touch(ctx, tx, library)
 }
 
 // count takes the library's next n change numbers, and returns the last of them. Whoever

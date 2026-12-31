@@ -84,6 +84,11 @@ func New(opts Options) (http.Handler, error) {
 	protected.PATCH("/libraries/:id", a.renameLibrary)
 	protected.GET("/libraries/:id/key", a.libraryKey)
 
+	protected.GET("/files/:id/versions", a.fileHistory)
+	protected.GET("/libraries/:id/deleted", a.deletedFiles)
+	protected.POST("/files/:id/restore", a.restoreFile)
+	protected.PATCH("/versions/:id", a.labelVersion)
+
 	protected.GET("/events", a.events)
 
 	// These may be large and slow. A new one has to be in fileRoutes too.

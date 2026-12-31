@@ -30,7 +30,8 @@ type File struct {
 }
 
 // Changes returns the files that changed after a number, the oldest change first. Each is
-// there once, as it is now. If there are 1,000, there may be more after the last one.
+// there once, as it is now. One that's gone for good still has its id and a content id of zeros, because
+// daemons refuse a list with less. If there are 1,000, there may be more after the last one.
 func (s *Service) Changes(ctx context.Context, user, library uuid.UUID, after int64) ([]File, error) {
 	if after < 0 {
 		return nil, ErrInvalid
@@ -39,10 +40,11 @@ func (s *Service) Changes(ctx context.Context, user, library uuid.UUID, after in
 		return nil, wrap("list changes", err)
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT files.id, version_id, coalesce(path, ''), size, content_id, modified_at, executable, deleted_at IS NOT NULL, last_change, device_name,
+		SELECT files.id, version_id, coalesce(path, ''), coalesce(size, 0), coalesce(content_id, decode(repeat('00', 32), 'hex')),
+			coalesce(modified_at, 'epoch'), coalesce(executable, false), deleted_at IS NOT NULL, last_change, coalesce(versions.device_name, ''),
 			(SELECT coalesce(json_agg(json_build_object('id', b.id, 'version_id', b.version_id, 'device', b.device_name) ORDER BY b.created_at, b.id), '[]')
 				FROM side_branches b WHERE b.file_id = files.id)
-		FROM files JOIN versions ON versions.id = version_id
+		FROM files LEFT JOIN versions ON versions.id = version_id
 		WHERE library_id = $1 AND last_change > $2 ORDER BY last_change LIMIT $3`, library, after, maxListed)
 	if err != nil {
 		return nil, wrap("list changes", err)
