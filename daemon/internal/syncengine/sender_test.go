@@ -340,7 +340,7 @@ func TestWaits(t *testing.T) {
 
 	server.mu.Lock()
 	_, shared := server.at("shared")
-	shared.history = append(shared.history, memoryVersion{id: "elsewhere", content: []byte("from another computer")})
+	server.advance(shared, memoryVersion{id: "elsewhere", content: []byte("from another computer")})
 	server.files["other"] = &memoryFile{path: "taken", history: []memoryVersion{{id: "v", content: []byte("other")}}}
 	server.mu.Unlock()
 	writeBytes(t, folder, "shared", []byte("edited here"))

@@ -42,10 +42,12 @@ func TestFileCalls(t *testing.T) {
 	missing, err := c.StartUpload(ctx, "7", syncengine.Upload{ID: "u", Chunks: []chunks.Chunk{{Name: name, Size: 5}}, Files: []syncengine.NewVersion{
 		{Path: "a/b", Size: 5, ContentID: name, ModifiedNS: 9, Executable: true, Chunks: []int{0}},
 		{FileID: "f", BasedOn: "v", ContentID: name},
+		{FileID: "g", ContentID: name, Side: true},
 	}})
 	expect("POST /libraries/7/uploads", `{"id":"u","chunks":[{"name":"`+text+`","size":5}],"files":[`+
 		`{"path":"a/b","size":5,"content_id":"`+text+`","modified_ns":9,"executable":true,"chunks":[0]},`+
-		`{"file_id":"f","based_on":"v","size":0,"content_id":"`+text+`","modified_ns":0,"executable":false,"chunks":[]}]}`, missing, []int{1}, err)
+		`{"file_id":"f","based_on":"v","size":0,"content_id":"`+text+`","modified_ns":0,"executable":false,"chunks":[]},`+
+		`{"file_id":"g","size":0,"content_id":"`+text+`","modified_ns":0,"executable":false,"chunks":[],"side":true}]}`, missing, []int{1}, err)
 
 	missing, err = c.Missing(ctx, "u")
 	expect("GET /uploads/u", "", missing, []int{1}, err)
@@ -61,19 +63,46 @@ func TestFileCalls(t *testing.T) {
 		t.Error("one link for two chunks was accepted")
 	}
 
-	outcomes := []syncengine.Outcome{{Result: "committed", FileID: "f", VersionID: "v", Number: 3, Change: 9}}
-	reply = `{"missing": null, "files": [{"result": "committed", "file_id": "f", "version_id": "v", "number": 3, "change": 9}]}`
+	// The server writes no id as zeros.
+	const none = "00000000-0000-0000-0000-000000000000"
+	outcomes := []syncengine.Outcome{
+		{Result: "committed", FileID: "f", VersionID: "v", Number: 3, Change: 9},
+		{Result: "branched", FileID: "g", VersionID: "w", Number: 4, Change: 8, Branch: "b"},
+		{Result: "name_taken", FileID: "h", Change: 7},
+		{Result: "outdated"},
+	}
+	answers := `[{"result": "committed", "file_id": "f", "version_id": "v", "number": 3, "change": 9, "branch": "` + none + `"},
+		{"result": "branched", "file_id": "g", "version_id": "w", "number": 4, "change": 8, "branch": "b"},
+		{"result": "name_taken", "file_id": "h", "version_id": "` + none + `", "change": 7, "branch": "` + none + `"},
+		{"result": "outdated", "file_id": "` + none + `", "version_id": "` + none + `", "number": 0, "change": 0, "branch": "` + none + `"}]`
+	reply = `{"missing": null, "files": ` + answers + `}`
 	files, missing, err := c.FinishUpload(ctx, "u")
 	expect("POST /uploads/u/finish", "", files, outcomes, err)
 	if len(missing) != 0 {
 		t.Errorf("missing %v", missing)
 	}
+	// As a server from before side branches says it.
+	reply = `{"files": [{"result": "committed", "file_id": "f", "version_id": "v", "number": 3, "change": 9}]}`
+	files, _, err = c.FinishUpload(ctx, "u")
+	expect("POST /uploads/u/finish", "", files, outcomes[:1], err)
 
-	reply = `{"results": [{"result": "committed", "file_id": "f", "version_id": "v", "number": 3, "change": 9}]}`
-	results, err := c.SendChanges(ctx, "7", []syncengine.FileChange{{FileID: "f", BasedOn: "v", Path: "x"}})
-	expect("POST /libraries/7/changes", `{"changes":[{"file_id":"f","based_on":"v","path":"x","deleted":false}]}`, results, outcomes, err)
+	reply = `{"results": ` + answers + `}`
+	results, err := c.SendChanges(ctx, "7", []syncengine.FileChange{{FileID: "f", BasedOn: "v", Path: "x"},
+		{FileID: "g", BasedOn: "w", Deleted: true, Branch: "b"}, {FileID: "h", BasedOn: "v", Path: "y"}, {FileID: "i", BasedOn: "v", Deleted: true}})
+	expect("POST /libraries/7/changes", `{"changes":[{"file_id":"f","based_on":"v","path":"x","deleted":false},`+
+		`{"file_id":"g","based_on":"w","path":"","deleted":true,"branch":"b"},{"file_id":"h","based_on":"v","path":"y","deleted":false},`+
+		`{"file_id":"i","based_on":"v","path":"","deleted":true}]}`, results, outcomes, err)
 	if _, err := c.SendChanges(ctx, "7", make([]syncengine.FileChange, 2)); err == nil {
-		t.Error("one answer for two changes was accepted")
+		t.Error("four answers for two changes were accepted")
+	}
+
+	settled, err := c.Settle(ctx, "7", []syncengine.Settling{{FileID: "f", Keep: "v", Seen: []string{"v", "w"}}, {FileID: "g", Separate: true, Seen: []string{"x", "y"}},
+		{FileID: "h", Keep: "z", Seen: []string{"z"}}, {FileID: "i", Keep: "z", Seen: []string{"z"}}})
+	expect("POST /libraries/7/settle", `{"files":[{"file_id":"f","keep":"v","separate":false,"seen":["v","w"]},`+
+		`{"file_id":"g","separate":true,"seen":["x","y"]},{"file_id":"h","keep":"z","separate":false,"seen":["z"]},`+
+		`{"file_id":"i","keep":"z","separate":false,"seen":["z"]}]}`, settled, outcomes, err)
+	if _, err := c.Settle(ctx, "7", make([]syncengine.Settling, 2)); !errors.Is(err, syncengine.ErrInvalid) {
+		t.Errorf("four answers for two files: got %v", err)
 	}
 }
 

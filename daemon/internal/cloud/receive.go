@@ -12,14 +12,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"daemon/internal/chunks"
 	"daemon/internal/syncengine"
 )
 
 const (
-	fetchTimeout = 5 * time.Minute // for one chunk
-	maxFileSize  = 100 << 30
+	fetchTimeout  = 5 * time.Minute // for one chunk
+	maxFileSize   = 100 << 30
+	maxDeviceName = 100 // letters
 
 	// usualSilence is how long GET /events may say nothing. The server shows each minute that
 	// it's there. After the computer slept, a dead connection looks like a quiet one.
@@ -36,6 +39,12 @@ type wireFile struct {
 	Executable bool   `json:"executable"`
 	Deleted    bool   `json:"deleted"`
 	Change     int64  `json:"change"`
+	Device     string `json:"device"`
+	Branches   []struct {
+		ID        string `json:"id"`
+		VersionID string `json:"version_id"`
+		Device    string `json:"device"`
+	} `json:"branches"`
 }
 
 // invalid is the error for a reply that can't be right.
@@ -55,14 +64,27 @@ func (c *Client) ChangesAfter(ctx context.Context, library string, change int64)
 	files := make([]syncengine.Remote, len(reply.Files))
 	last := change
 	for i, f := range reply.Files {
-		if !plainID(f.ID) || !plainID(f.VersionID) || f.Size < 0 || f.Size > maxFileSize || len(f.ContentID) != len(chunks.Name{}) || f.Change <= last {
+		if !plainID(f.ID) || !plainID(f.VersionID) || f.Size < 0 || f.Size > maxFileSize || len(f.ContentID) != len(chunks.Name{}) || f.Change <= last || !plainName(f.Device) {
 			return nil, invalid("GET /"+path, "a file can't be right")
 		}
 		last = f.Change
 		files[i] = syncengine.Remote{Change: f.Change, FileID: f.ID, VersionID: f.VersionID, Path: f.Path, Size: f.Size,
-			ModifiedNS: f.ModifiedNS, ContentID: chunks.Name(f.ContentID), Executable: f.Executable, Deleted: f.Deleted}
+			ModifiedNS: f.ModifiedNS, ContentID: chunks.Name(f.ContentID), Executable: f.Executable, Deleted: f.Deleted, Device: f.Device}
+		known := map[string]bool{}
+		for _, b := range f.Branches {
+			if !plainID(b.ID) || b.ID == noID || known[b.ID] || !plainID(b.VersionID) || !plainName(b.Device) {
+				return nil, invalid("GET /"+path, "a side branch can't be right")
+			}
+			known[b.ID] = true
+			files[i].Branches = append(files[i].Branches, syncengine.Branch{ID: b.ID, Version: b.VersionID, Device: b.Device})
+		}
 	}
 	return files, nil
+}
+
+// plainName says whether a device may have this name. It's shown in a terminal.
+func plainName(name string) bool {
+	return utf8.RuneCountInString(name) <= maxDeviceName && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // plainID says whether an id has only letters, digits and -. A version's id is also the name

@@ -27,13 +27,14 @@ type Upload struct {
 
 // NewVersion is what a file should become.
 type NewVersion struct {
-	FileID, BasedOn string // empty for a new file
+	FileID, BasedOn string // empty for a new file. BasedOn also if no version of the file was ever here
 	Path            string // only for a new file
 	Size            int64
 	ContentID       chunks.Name
 	ModifiedNS      int64
 	Executable      bool
 	Chunks          []int // positions in the upload's chunks
+	Side            bool  // make it a side branch if it's outdated. Only then can an edit do without BasedOn
 }
 
 // Sealed says what an encrypted chunk is like.
@@ -54,6 +55,16 @@ type FileChange struct {
 	FileID, BasedOn string
 	Path            string // where it is now. Empty if it's deleted
 	Deleted         bool
+	Branch          string // the side branch that a deleted file was on, or empty
+}
+
+// Settling says which version of a file wins.
+type Settling struct {
+	FileID   string
+	Keep     string // one of Seen. Empty if they become separate files
+	Separate bool   // each side branch becomes a file beside it
+	// Seen is what there was to choose from: the newest version of the main line and of each side branch.
+	Seen []string
 }
 
 // What the server says about a change.
@@ -61,15 +72,18 @@ const (
 	committed = "committed"
 	outdated  = "outdated"   // the file was changed on another computer first
 	nameTaken = "name_taken" // another file has that name
+	branched  = "branched"   // the file was changed on another computer first, so it's on a side branch
 )
 
-// Outcome is the server's answer to a change.
+// Outcome is the server's answer to a change. A refusal has no ids, but if a new file's exact path is
+// taken, FileID and Change say by which one.
 type Outcome struct {
 	Result            string
-	FileID, VersionID string // the newest version
+	FileID, VersionID string // the newest version, on its side branch if it's branched
 	Number            int
 	// Change is the library's number when the file last changed. 0 if the server doesn't say.
 	Change int64
+	Branch string // the side branch, if it's branched
 }
 
 // Remote is a file as the server has it now.
@@ -79,10 +93,20 @@ type Remote struct {
 	Size, ModifiedNS        int64
 	ContentID               chunks.Name
 	Executable, Deleted     bool
+	Device                  string   // where its newest version was made
+	Branches                []Branch // the oldest first
 }
 
-// maxListed is how many files ChangesAfter returns at once.
-const maxListed = 1000
+// Branch is an edit of a file that came second. It's beside the main line until somebody settles it.
+type Branch struct {
+	ID, Version string // the newest on it
+	Device      string // where it was made
+}
+
+const (
+	maxListed  = 1000 // files that ChangesAfter returns at once
+	maxSettled = 1000 // files that can be settled at once
+)
 
 // Server is what the engine needs from it. cloud.Client is one.
 type Server interface {
@@ -97,6 +121,9 @@ type Server interface {
 	// FinishUpload returns what became of each file, or the chunks that are missing.
 	FinishUpload(ctx context.Context, upload string) (files []Outcome, missing []int, err error)
 	SendChanges(ctx context.Context, library string, changes []FileChange) ([]Outcome, error)
+	// Settle ends all side branches of up to maxSettled files. If there's something newer than what
+	// was seen, a file is outdated, and nothing happens to it.
+	Settle(ctx context.Context, library string, files []Settling) ([]Outcome, error)
 
 	// ChangesAfter returns the files that changed after a number, the oldest change first. If
 	// there are maxListed, there may be more.

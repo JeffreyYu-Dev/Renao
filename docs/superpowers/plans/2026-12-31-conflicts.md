@@ -259,10 +259,10 @@ const maxSettled = 1000
 - A server from before this never says `branches`. That's none.
 - `memoryServer` does all of tasks 2 and 3. `memoryFile` gets `main string` and `branches`, and `history` has all versions, with `parent` and `merged`.
 
-- [ ] **Write the tests:** `TestReceive`, `TestRepliesAreChecked` and the ones for sending, with the new fields and the new call. `TestMemoryServer`:
+- [x] **Write the tests:** `TestReceive`, `TestRepliesAreChecked` and the ones for sending, with the new fields and the new call. `TestMemoryServer`:
   the tables of task 2 again, so that both servers are known to answer alike.
-- [ ] **Run them.** They fail. **Write the code.** They pass.
-- [ ] **Commit:** `Tell the server which edits came second`
+- [x] **Run them.** They fail. **Write the code.** They pass.
+- [x] **Commit:** `Tell the server which edits came second`
 
 ### Task 5: What a side branch means here
 

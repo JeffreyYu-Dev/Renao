@@ -41,11 +41,15 @@ func TestReceive(t *testing.T) {
 	const text = "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI="
 
 	reply = `{"files": [{"id": "f", "version_id": "v", "path": "a/b", "size": 5, "content_id": "` + text + `", "modified_ns": 9, "executable": true,
-		"deleted": false, "change": 42}, {"id": "g", "version_id": "w", "path": "", "size": 0, "content_id": "` + text + `", "deleted": true, "change": 43}]}`
+		"deleted": false, "change": 42, "device": "iMac", "branches": [{"id": "b", "version_id": "x", "device": "MacBook Pro"}, {"id": "c", "version_id": "y", "device": ""}]},
+		{"id": "g", "version_id": "w", "path": "", "size": 0, "content_id": "` + text + `", "deleted": true, "change": 43},
+		{"id": "h", "version_id": "z", "path": "c", "size": 0, "content_id": "` + text + `", "change": 44, "device": "", "branches": []}]}`
 	files, err := c.ChangesAfter(t.Context(), "7", 41)
 	expect("GET /libraries/7/changes?after=41", "", files, []syncengine.Remote{
-		{Change: 42, FileID: "f", VersionID: "v", Path: "a/b", Size: 5, ModifiedNS: 9, ContentID: name, Executable: true},
+		{Change: 42, FileID: "f", VersionID: "v", Path: "a/b", Size: 5, ModifiedNS: 9, ContentID: name, Executable: true, Device: "iMac",
+			Branches: []syncengine.Branch{{ID: "b", Version: "x", Device: "MacBook Pro"}, {ID: "c", Version: "y"}}},
 		{Change: 43, FileID: "g", VersionID: "w", ContentID: name, Deleted: true},
+		{Change: 44, FileID: "h", VersionID: "z", Path: "c", ContentID: name},
 	}, err)
 
 	reply = `{"versions": [[{"name": "` + text + `", "size": 5}], []]}`
@@ -82,6 +86,50 @@ func TestRepliesAreChecked(t *testing.T) {
 		reply = `{"files": [` + list + `]}`
 		if _, err := c.ChangesAfter(t.Context(), "7", 7); (err == nil) != ok || !ok && !errors.Is(err, syncengine.ErrInvalid) {
 			t.Errorf("%s: got %v", list, err)
+		}
+	}
+	from := func(device, branches string) string {
+		return strings.TrimSuffix(file("f", "v", id(32), 1, 8), "}") + fmt.Sprintf(`, "device": "%s", "branches": [%s]}`, device, branches)
+	}
+	for list, ok := range map[string]bool{
+		from("iMac", ""): true,
+		from(strings.Repeat("機", 100), `{"id": "b", "version_id": "w", "device": "`+strings.Repeat("機", 100)+`"}`): true,
+		from(strings.Repeat("a", 101), ""): false,
+		from(`a\u001b[2Jb`, ""):            false,
+		from("", `{"id": "b", "version_id": "w", "device": "`+strings.Repeat("a", 101)+`"}`): false,
+		from("", `{"id": "b", "version_id": "w", "device": "a\u0007"}`):                      false,
+		from("", `{"id": "", "version_id": "w"}`):                                            false,
+		from("", `{"id": "00000000-0000-0000-0000-000000000000", "version_id": "w"}`):        false,
+		from("", `{"id": "b", "version_id": "../w"}`):                                        false,
+		from("", `{"id": "b", "version_id": "w"}, {"id": "b", "version_id": "x"}`):           false,
+		from("", `{"id": "b", "version_id": "w"}, {"id": "c", "version_id": "x"}`):           true,
+	} {
+		reply = `{"files": [` + list + `]}`
+		if _, err := c.ChangesAfter(t.Context(), "7", 7); (err == nil) != ok || !ok && !errors.Is(err, syncengine.ErrInvalid) {
+			t.Errorf("%s: got %v", list, err)
+		}
+	}
+	for answer, ok := range map[string]bool{
+		`{"result": "committed", "file_id": "f", "version_id": "v"}`:                 true,
+		`{"result": "committed", "file_id": "f"}`:                                    false,
+		`{"result": "committed", "version_id": "v"}`:                                 false,
+		`{"result": "committed", "file_id": "../f", "version_id": "v"}`:              false,
+		`{"result": "committed", "file_id": "f", "version_id": "a/v"}`:               false,
+		`{"result": "branched", "file_id": "f", "version_id": "v", "branch": "b"}`:   true,
+		`{"result": "branched", "file_id": "f", "version_id": "v"}`:                  false,
+		`{"result": "branched", "file_id": "f", "version_id": "v", "branch": "b b"}`: false,
+		`{"result": "name_taken"}`:                                                   true,
+		`{"result": "name_taken", "file_id": "../f"}`:                                false,
+		`{"result": "something new"}`:                                                true,
+	} {
+		reply = `{"files": [` + answer + `], "results": [` + answer + `]}`
+		_, _, finish := c.FinishUpload(t.Context(), "u")
+		_, change := c.SendChanges(t.Context(), "7", make([]syncengine.FileChange, 1))
+		_, settle := c.Settle(t.Context(), "7", make([]syncengine.Settling, 1))
+		for _, err := range []error{finish, change, settle} {
+			if (err == nil) != ok || !ok && !errors.Is(err, syncengine.ErrInvalid) {
+				t.Errorf("%s: got %v", answer, err)
+			}
 		}
 	}
 	for list, ok := range map[string]bool{

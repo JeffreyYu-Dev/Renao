@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -44,7 +45,7 @@ func TestHear(t *testing.T) {
 	first := []Remote{remote(3, "f", "v1", "d/a"), remote(4, "g", "w1", "b")}
 	hear(first...)
 	before := arrivals(t, x)
-	if len(before) != 2 || before[0].Remote != first[0] || before[1].Remote != first[1] || heard(t, x) != 4 {
+	if len(before) != 2 || !reflect.DeepEqual(before[0].Remote, first[0]) || !reflect.DeepEqual(before[1].Remote, first[1]) || heard(t, x) != 4 {
 		t.Fatalf("got %+v, heard %d", before, heard(t, x))
 	}
 	if len(arrivals(t, other)) != 0 || heard(t, other) != 0 {
@@ -55,17 +56,17 @@ func TestHear(t *testing.T) {
 	}
 	waiting := arrivals(t, x)
 	hear(first...)
-	if got := arrivals(t, x); !slices.Equal(got, waiting) {
+	if got := arrivals(t, x); !reflect.DeepEqual(got, waiting) {
 		t.Errorf("the same list again changed something: %+v", got)
 	}
 	// What's being done on disk is still about the version before.
 	hear(remote(6, "f", "v2", "e"))
 	want := incoming{ID: before[0].ID, Remote: remote(6, "f", "v2", "e"), Doing: "put", Put: putting{Version: "v0"}}
-	if got := arrivals(t, x); len(got) != 2 || got[0] != want || got[1] != waiting[1] {
+	if got := arrivals(t, x); len(got) != 2 || !reflect.DeepEqual(got[0], want) || !reflect.DeepEqual(got[1], waiting[1]) {
 		t.Errorf("got %+v, want %+v and %+v", got, want, waiting[1])
 	}
 	hear(remote(5, "f", "v1", "old"))
-	if got := arrivals(t, x); got[0] != want || heard(t, x) != 6 {
+	if got := arrivals(t, x); !reflect.DeepEqual(got[0], want) || heard(t, x) != 6 {
 		t.Errorf("older news replaced it: %+v, heard %d", got[0], heard(t, x))
 	}
 }

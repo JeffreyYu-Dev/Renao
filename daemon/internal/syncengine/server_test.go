@@ -64,16 +64,23 @@ type memoryFile struct {
 	path    string
 	deleted bool
 	change  int64 // the library's number when it last changed
-	history []memoryVersion
+	// main is the newest version on the main line. Without one, that's the last in history.
+	main     string
+	branches []memoryBranch  // the oldest first
+	history  []memoryVersion // all there ever were. A version's number is its place here
 }
 
 type memoryVersion struct {
-	id         string
-	content    []byte
-	executable bool
-	modified   int64
-	chunks     []chunks.Chunk
+	id             string
+	parent, merged string // or empty
+	device         string
+	content        []byte
+	executable     bool
+	modified       int64
+	chunks         []chunks.Chunk
 }
+
+type memoryBranch struct{ id, version, device string }
 
 type memoryUpload struct {
 	Upload
@@ -99,7 +106,7 @@ func (s *memoryServer) call(ctx context.Context, name string, do func() error) e
 	}
 	s.mu.Lock()
 	s.all++
-	if slices.Contains([]string{"start", "finish", "changes"}, name) {
+	if slices.Contains([]string{"start", "finish", "changes", "settle"}, name) {
 		s.calls = append(s.calls, name)
 	}
 	err := do()
@@ -138,7 +145,8 @@ func (s *memoryServer) StartUpload(ctx context.Context, library string, u Upload
 			for _, i := range f.Chunks {
 				size += int64(u.Chunks[i].Size)
 			}
-			if size != f.Size || (f.FileID == "") != (f.Path != "") || (f.FileID == "") != (f.BasedOn == "") {
+			isNew := f.FileID == ""
+			if size != f.Size || isNew != (f.Path != "") || isNew && f.BasedOn != "" || !isNew && !f.Side && f.BasedOn == "" {
 				return ErrInvalid
 			}
 		}
@@ -238,10 +246,28 @@ func (s *memoryServer) at(path string) (id string, file *memoryFile) {
 	return "", nil
 }
 
-func (f *memoryFile) newest() memoryVersion { return f.history[len(f.history)-1] }
+func (f *memoryFile) newest() memoryVersion {
+	if f.main == "" {
+		return f.history[len(f.history)-1]
+	}
+	v, _ := f.version(f.main)
+	return v
+}
+
+// version returns the one with this id and its number, or 0 if there's none.
+func (f *memoryFile) version(id string) (v memoryVersion, number int) {
+	for i, v := range f.history {
+		if v.id == id {
+			return v, i + 1
+		}
+	}
+	return memoryVersion{}, 0
+}
 
 func (f *memoryFile) outcome(id string) Outcome {
-	return Outcome{Result: committed, FileID: id, VersionID: f.newest().id, Number: len(f.history), Change: f.change}
+	newest := f.newest()
+	_, number := f.version(newest.id)
+	return Outcome{Result: committed, FileID: id, VersionID: newest.id, Number: number, Change: f.change}
 }
 
 // changed gives a file the library's next number.
@@ -257,13 +283,17 @@ func (s *memoryServer) changed(f *memoryFile) {
 }
 
 func (s *memoryServer) FinishUpload(ctx context.Context, upload string) (files []Outcome, missing []int, err error) {
+	return s.finish(ctx, "here", upload)
+}
+
+func (s *memoryServer) finish(ctx context.Context, device, upload string) (files []Outcome, missing []int, err error) {
 	return files, missing, s.withUpload(ctx, "finish", upload, func(u *memoryUpload) error {
 		if missing = s.missing(u); len(missing) > 0 || u.result != nil {
 			files = u.result
 			return nil
 		}
 		for _, file := range u.Files {
-			u.result = append(u.result, s.commit(u, file))
+			u.result = append(u.result, s.commit(device, u, file))
 		}
 		files = u.result
 		s.count(files)
@@ -273,18 +303,18 @@ func (s *memoryServer) FinishUpload(ctx context.Context, upload string) (files [
 
 func (s *memoryServer) count(outcomes []Outcome) {
 	for _, o := range outcomes {
-		if o.Result != committed {
+		if o.Result != committed && o.Result != branched {
 			s.refused++
 		}
 	}
 }
 
-func (s *memoryServer) commit(u *memoryUpload, file NewVersion) Outcome {
+func (s *memoryServer) commit(device string, u *memoryUpload, file NewVersion) Outcome {
 	sealer, err := chunks.NewSealer()
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	next := memoryVersion{id: uuid.New().String(), content: []byte{}, executable: file.Executable, modified: file.ModifiedNS}
+	next := memoryVersion{id: uuid.New().String(), device: device, content: []byte{}, executable: file.Executable, modified: file.ModifiedNS}
 	for _, i := range file.Chunks {
 		next.chunks = append(next.chunks, u.Chunks[i])
 	}
@@ -305,23 +335,28 @@ func (s *memoryServer) commit(u *memoryUpload, file NewVersion) Outcome {
 	if id == "" {
 		id, old = s.at(file.Path)
 	}
-	same := old != nil && bytes.Equal(old.newest().content, next.content) && old.newest().executable == next.executable
 	switch {
 	case file.FileID == "" && old != nil:
-		if same && s.spell(old.path) == s.spell(file.Path) {
+		if s.spell(old.path) != s.spell(file.Path) {
+			return Outcome{Result: nameTaken}
+		}
+		if old.newest().same(next) {
 			return old.outcome(id)
 		}
-		return Outcome{Result: nameTaken}
+		if o, known := old.has(id, next); known {
+			return o
+		}
+		return Outcome{Result: nameTaken, FileID: id, Change: old.change}
 	case file.FileID == "":
 		id, old = uuid.New().String(), &memoryFile{path: file.Path}
 		s.files[id] = old
 	case old == nil:
 		return Outcome{Result: outdated}
-	case same && !old.deleted:
-		return old.outcome(id)
-	case !same && old.newest().id != file.BasedOn:
-		return Outcome{Result: outdated}
 	case old.deleted:
+		same := old.newest().same(next)
+		if !same && old.newest().id != file.BasedOn {
+			return Outcome{Result: outdated}
+		}
 		if _, other := s.at(old.path); other != nil {
 			return Outcome{Result: nameTaken}
 		}
@@ -329,10 +364,13 @@ func (s *memoryServer) commit(u *memoryUpload, file NewVersion) Outcome {
 			s.changed(old)
 			return old.outcome(id)
 		}
+	default:
+		if o, done := s.beside(device, id, old, file, next); done {
+			return o
+		}
 	}
-	old.history = append(old.history, next)
+	s.advance(old, next)
 	s.changed(old)
-	s.versions++
 	return old.outcome(id)
 }
 
@@ -349,15 +387,15 @@ func (s *memoryServer) SendChanges(ctx context.Context, library string, changes 
 			}
 			file := s.files[change.FileID]
 			switch {
-			case file == nil, change.Deleted && !file.deleted && file.newest().id != change.BasedOn, !change.Deleted && file.deleted:
+			case file == nil, !change.Deleted && file.deleted:
 				outcomes[i].Result = outdated
 				continue
-			case change.Deleted:
-				if !file.deleted {
-					file.deleted = true
-					s.changed(file)
+			case change.Deleted && !file.deleted:
+				if !s.giveUp(file, change) {
+					outcomes[i].Result = outdated
+					continue
 				}
-			case file.path != change.Path:
+			case !change.Deleted && file.path != change.Path:
 				moving[i] = true
 			}
 			outcomes[i] = file.outcome(change.FileID)
@@ -399,7 +437,11 @@ func (s *memoryServer) ChangesAfter(ctx context.Context, library string, change 
 			if f.change > change {
 				newest := f.newest()
 				list = append(list, Remote{Change: f.change, FileID: id, VersionID: newest.id, Path: f.path, Size: int64(len(newest.content)),
-					ModifiedNS: newest.modified, ContentID: testKeys(s.t).Name(newest.content), Executable: newest.executable, Deleted: f.deleted})
+					ModifiedNS: newest.modified, ContentID: testKeys(s.t).Name(newest.content), Executable: newest.executable, Deleted: f.deleted, Device: newest.device})
+				for _, b := range f.branches {
+					last := &list[len(list)-1]
+					last.Branches = append(last.Branches, Branch{ID: b.id, Version: b.version, Device: b.device})
+				}
 			}
 		}
 		slices.SortFunc(list, func(a, b Remote) int { return cmp.Compare(a.Change, b.Change) })
@@ -555,8 +597,7 @@ func (s *memoryServer) write(t testing.TB, f *memoryFile, content string) {
 	}
 	name := testKeys(t).Name([]byte(content))
 	s.bucket[name] = sealer.Seal(testKeys(t), uuid.MustParse(testLibrary), name, []byte(content))
-	s.versions++
-	f.history = append(f.history, memoryVersion{id: fmt.Sprint("elsewhere-", s.versions), content: []byte(content),
+	s.advance(f, memoryVersion{id: fmt.Sprint("elsewhere-", s.versions+1), device: "elsewhere", content: []byte(content),
 		chunks: []chunks.Chunk{{Name: name, Size: len(content)}}})
 	s.changed(f)
 }
