@@ -42,6 +42,12 @@ type row struct {
 	RetryAt                   int64
 }
 
+// isStill says whether nothing happened to a file since it was read from the table: not
+// here, not on the server, and there's no answer on its way that will change it.
+func (r row) isStill(file File, serverFile, serverVersion string) bool {
+	return r.File == file && r.ServerFile == serverFile && r.ServerVersion == serverVersion && r.Asked == ""
+}
+
 // sentFile is a file as it was when it was split.
 type sentFile struct {
 	File      File

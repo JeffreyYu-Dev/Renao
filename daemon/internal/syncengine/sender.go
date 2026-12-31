@@ -46,6 +46,7 @@ func newUploads(server Server, keys Keys, limits Limits) *uploads {
 // a time splits files or sends a batch.
 type lane struct {
 	large   bool
+	limit   int64         // files over this size are large ones
 	turn    chan *tools   // whoever has the tools has the turn
 	most    chan struct{} // has room for the chunks that this lane may send at once
 	sending chan struct{} // the same for all lanes together
@@ -58,7 +59,7 @@ type tools struct {
 }
 
 func newLane(sending chan struct{}) *lane {
-	l := &lane{turn: make(chan *tools, 1), most: make(chan struct{}, cap(sending)), sending: sending}
+	l := &lane{limit: batchBytes, turn: make(chan *tools, 1), most: make(chan struct{}, cap(sending)), sending: sending}
 	l.turn <- &tools{}
 	return l
 }
@@ -236,7 +237,7 @@ func (s *sender) claim(ctx context.Context) ([]row, error) {
 	if err != nil || len(first) > 0 {
 		return nil, err
 	}
-	return s.index.toUpload(ctx, now, s.lane.large, s.changing)
+	return s.index.toUpload(ctx, now, s.lane, s.changing)
 }
 
 // change sends moves and deletes.

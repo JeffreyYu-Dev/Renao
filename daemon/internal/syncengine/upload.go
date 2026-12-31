@@ -33,6 +33,15 @@ const (
 // errChanged means that a file isn't anymore what it was when it was split.
 var errChanged = errors.New("the file has changed")
 
+// unreadableError means that one file of an upload can't be read anymore.
+type unreadableError struct {
+	file int // which one
+	err  error
+}
+
+func (e *unreadableError) Error() string { return e.err.Error() }
+func (e *unreadableError) Unwrap() error { return e.err }
+
 // uploader sends files of one folder. Everything it has to remember is in the table before
 // the server hears of it, so it can be stopped at any moment.
 type uploader struct {
@@ -130,7 +139,7 @@ func (u *uploader) set(ctx context.Context, file row, to func(now row) row) erro
 	u.table.Lock()
 	defer u.table.Unlock()
 	now, there, err := u.index.row(ctx, u.index.db, file.ID)
-	if err != nil || !there || now.File != file.File {
+	if err != nil || !there || !now.isStill(file.File, file.ServerFile, file.ServerVersion) {
 		return err
 	}
 	u.stale = true
@@ -148,7 +157,7 @@ func (u *uploader) save(ctx context.Context, upload *openUpload) error {
 			if err != nil {
 				return err
 			}
-			if there && now.File == file.File {
+			if there && now.isStill(file.File, file.serverFile, file.basedOn) {
 				files = append(files, file)
 			}
 		}
@@ -169,10 +178,15 @@ func (u *uploader) open(root *os.Root, path string) (*os.File, fs.FileInfo, erro
 	}
 	if err != nil {
 		// A link that leads out of the folder is an error of its own kind.
-		if info, now := root.Lstat(path); now != nil || !info.Mode().IsRegular() {
-			return nil, nil, errChanged
+		info, now := root.Lstat(path)
+		refused, bySystem := errors.AsType[syscall.Errno](now)
+		switch {
+		case now == nil && info.Mode().IsRegular():
+			return nil, nil, err
+		case bySystem && refused != syscall.ENOENT && refused != syscall.ENOTDIR:
+			return nil, nil, err // such as a closed folder. Another look wouldn't help
 		}
-		return nil, nil, err
+		return nil, nil, errChanged
 	}
 	info, err := file.Stat()
 	if err == nil && !info.Mode().IsRegular() {
@@ -256,17 +270,32 @@ func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) erro
 		}
 		err = u.try(ctx, p, true)
 	}
+	closed, isUnreadable := errors.AsType[*unreadableError](err)
 	switch {
 	case err == nil:
 		delete(u.tries, upload.id)
 		return nil
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case errors.Is(err, errChanged):
+	case errors.Is(err, errChanged), isUnreadable:
+		if !hasMarker(u.folder.Path, u.folder.Marker) {
+			return errAway // so it says nothing about the files
+		}
+		if isUnreadable {
+			// The others go again without it.
+			file := upload.files[closed.file].File
+			slog.Warn("can't read a file", "folder", u.folder.Path, "file", file.Path, "err", err)
+			return u.settle(ctx, p, nil, func(i int) Reason {
+				if i == closed.file {
+					return Unreadable
+				}
+				return ""
+			})
+		}
 		for _, file := range upload.files {
 			u.lookAgain(file.File)
 		}
-		return u.settle(ctx, p, nil, "")
+		return u.settle(ctx, p, nil, func(int) Reason { return "" })
 	case errors.Is(err, ErrInvalid):
 	case errors.Is(err, ErrRefused), errors.Is(err, ErrLinkEnded):
 		if u.tries[p.ID]++; u.tries[p.ID] < maxTries {
@@ -276,7 +305,7 @@ func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) erro
 		return u.awayOr(err)
 	}
 	slog.Error("an upload fails", "folder", u.folder.Path, "upload", p.ID, "files", len(upload.files), "err", err)
-	return u.settle(ctx, p, nil, Failing)
+	return u.settle(ctx, p, nil, func(int) Reason { return Failing })
 }
 
 func (u *uploader) awayOr(err error) error {
@@ -322,7 +351,7 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 				return fmt.Errorf("%w: %d answers for %d files", ErrInvalid, len(files), len(p.files))
 			}
 			u.step("finished")
-			if err := u.settle(ctx, p, files, ""); err != nil {
+			if err := u.settle(ctx, p, files, nil); err != nil {
 				return err
 			}
 			u.step("settled")
@@ -391,7 +420,7 @@ func (u *uploader) sendBatch(ctx context.Context, p *parcel, positions []int) (f
 	return failed, refused
 }
 
-// seal reads and encrypts chunks.
+// seal reads and encrypts chunks. If a file can't be read, the error says which.
 func (u *uploader) seal(tools *tools, p *parcel, positions []int) (bodies [][]byte, sealed []Sealed, err error) {
 	root, err := os.OpenRoot(u.folder.Path)
 	if err != nil {
@@ -413,7 +442,10 @@ func (u *uploader) seal(tools *tools, p *parcel, positions []int) (bodies [][]by
 		piece, chunk := p.pieces[position], p.Chunks[position]
 		if piece.file != from {
 			opened.Close()
-			if opened, _, err = u.open(root, p.files[piece.file].File.Path); err != nil {
+			if opened, _, err = u.open(root, p.files[piece.file].File.Path); err != nil && !errors.Is(err, errChanged) {
+				err = &unreadableError{piece.file, err}
+			}
+			if err != nil {
 				return nil, nil, err
 			}
 			from = piece.file
@@ -425,7 +457,7 @@ func (u *uploader) seal(tools *tools, p *parcel, positions []int) (bodies [][]by
 		if _, err := opened.ReadAt(data, piece.offset); errors.Is(err, io.EOF) {
 			return nil, nil, errChanged
 		} else if err != nil {
-			return nil, nil, err
+			return nil, nil, &unreadableError{piece.file, err}
 		}
 		if u.keys.Name(data) != chunk.Name {
 			return nil, nil, errChanged
@@ -438,8 +470,8 @@ func (u *uploader) seal(tools *tools, p *parcel, positions []int) (bodies [][]by
 }
 
 // settle saves what became of an upload, and forgets it. Without outcomes it didn't work
-// out, and why says why its files have to wait, if they do.
-func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, why Reason) error {
+// out, and why says why each file has to wait, if it does.
+func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, why func(file int) Reason) error {
 	u.table.Lock()
 	defer u.table.Unlock()
 	more := false
@@ -452,15 +484,23 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 			if !there {
 				continue
 			}
+			var reason Reason
+			if outcomes == nil {
+				reason = why(i)
+			} else if outcomes[i].Result != committed {
+				reason = refusal(outcomes[i].Result)
+			} else if twice, err := u.index.isKnownAs(ctx, tx, outcomes[i].FileID, now.ID); err != nil {
+				return err
+			} else if twice {
+				// Two names here that only differ in how an accent is written are one for the
+				// server. If both had the same file there, deleting one would delete the other.
+				reason = NameTaken
+			}
 			var next row
-			if outcomes != nil && outcomes[i].Result == committed {
+			if outcomes != nil && reason == "" {
 				next = accepted(file.sentFile, outcomes[i], now)
 			} else {
-				why := why
-				if outcomes != nil {
-					why = refusal(outcomes[i].Result)
-				}
-				next = notSent(file.File, why, retryAt(why, time.Now()), now)
+				next = notSent(file.File, reason, retryAt(reason, time.Now()), now)
 			}
 			if next.ID == 0 {
 				err = u.index.removeRow(ctx, tx, now.ID)

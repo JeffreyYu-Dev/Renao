@@ -103,7 +103,9 @@ In one Postgres transaction:
 2. Is the file still at the version this edit was based on? If not, answer "outdated" and
    change nothing. The daemon keeps it waiting. From piece 5 on, it saves it as a side branch.
 3. Is the name free? If not, answer "name taken". It waits too. But if the file there has the same
-   path and the same contents, apart from how accents are written, they simply agree.
+   path and the same contents, apart from how accents are written, they simply agree. Linux can have two
+   such names in one folder. The daemon then lets the second one wait, or deleting one would delete the
+   other on the server.
 4. Save the version and its chunk list.
 5. Note the version it came from. That's what makes the history a tree, like git's.
 6. Add 1 to the library's `last_change`, and give the file that number.

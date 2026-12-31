@@ -226,6 +226,7 @@ func plan(t *testing.T, db *sql.DB, query string, args ...any) (steps []string) 
 // Nor can finding what to upload, because that happens for each upload.
 func TestLookingUpIsQuick(t *testing.T) {
 	db := newDatabase(t)
+	lanes := newUploads(nil, nil, Limits{}).lanes
 	for name, test := range map[string]struct {
 		query string
 		args  []any
@@ -235,8 +236,9 @@ func TestLookingUpIsQuick(t *testing.T) {
 		"twins": {selectTwins, []any{"[1]", 1}, []string{"SEARCH f USING INTEGER PRIMARY KEY (rowid=?)",
 			"SEARCH twin USING INDEX files_added (folder_id=? AND inode=?)"}},
 		"to change":    {selectRows + selectToChange, []any{1, 0, 1}, []string{"SEARCH files USING INDEX files_to_change (folder_id=?)"}},
-		"large ones":   {selectRows + selectLarge + selectToUpload, []any{1, 0, "[]", 1}, []string{"SEARCH files USING INDEX files_large (folder_id=?)"}},
-		"small ones":   {selectRows + selectSmall + selectToUpload, []any{1, 0, "[]", 1}, []string{"SEARCH files USING INDEX files_changed (folder_id=?)"}},
+		"large ones":   {selectRows + lanes[1].toUpload(), []any{1, 0, "[]", 1}, []string{"SEARCH files USING INDEX files_large (folder_id=?)"}},
+		"small ones":   {selectRows + lanes[0].toUpload(), []any{1, 0, "[]", 1}, []string{"SEARCH files USING INDEX files_changed (folder_id=?)"}},
+		"known as":     {selectKnownAs, []any{1, "f", 2}, []string{"SEARCH files USING COVERING INDEX files_on_server (folder_id=? AND server_file=?)"}},
 		"next try":     {selectRetryAt, []any{1}, []string{"SEARCH files USING INDEX files_waiting (folder_id=?)"}},
 		"waiting ones": {selectWaiting, []any{1}, []string{"SEARCH files USING COVERING INDEX files_waiting (folder_id=?)"}},
 	} {

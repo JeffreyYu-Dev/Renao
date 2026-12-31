@@ -581,3 +581,209 @@ func (s *sender) pass(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A file that nobody may read anymore waits, and doesn't hold up those it was sent with.
+func TestClosedWhileSending(t *testing.T) {
+	t.Parallel()
+	db, server := newDatabase(t), newMemoryServer(t)
+	folder := newFolder(t, db)
+	for i := range 20 {
+		writeBytes(t, folder, fmt.Sprint(i), fmt.Append(nil, "file ", i))
+	}
+	file := filepath.Join(folder.Path, "7")
+	s := newSender(t, db, folder, server)
+	s.step = func(name string) {
+		if name == "saved" {
+			if err := os.Chmod(file, 0); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	lookOnly(t, db, folder)
+	if err := s.everything(t.Context()); err != nil {
+		t.Errorf("got %v", err)
+	}
+	if _, err := os.ReadFile(file); err == nil {
+		t.Skip("this user can read everything")
+	}
+	if got := server.contents(); len(got) != 19 || got["7"] != "" {
+		t.Errorf("the server has %d files", len(got))
+	}
+	if got := rowAt(t, s.index, "7"); got.Waiting != Unreadable || got.Sending || got.RetryAt == 0 {
+		t.Errorf("got %+v", got)
+	}
+	s.step = func(string) {}
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rewind(t, s.index)
+	s.pass(t)
+	expectSame(t, server, folder)
+}
+
+// The same for a file whose whole folder was closed. It isn't looked at again and again.
+func TestClosedFolder(t *testing.T) {
+	t.Parallel()
+	db, server := newDatabase(t), newMemoryServer(t)
+	folder := newFolder(t, db)
+	dir := filepath.Join(folder.Path, "dir")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeBytes(t, folder, "dir/file", []byte("contents"))
+	lookOnly(t, db, folder)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("this user can read everything")
+	}
+	s := newSender(t, db, folder, server)
+	s.pass(t)
+	if got := rowAt(t, s.index, "dir/file"); got.Waiting != Unreadable {
+		t.Errorf("got %+v", got)
+	}
+	if len(s.changing) > 0 {
+		t.Error("it asked for another look")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rewind(t, s.index)
+	s.pass(t)
+	expectSame(t, server, folder)
+}
+
+// When a drive is unplugged, an empty folder may be left where it was. The upload carries
+// on once the drive is back.
+func TestEmptyWhileSending(t *testing.T) {
+	t.Parallel()
+	db, server := newDatabase(t), newMemoryServer(t)
+	folder := newFolder(t, db)
+	away := folder.Path + " unplugged"
+	writeBytes(t, folder, "file", []byte("contents"))
+	s := newSender(t, db, folder, server)
+	s.step = func(name string) {
+		if name == "saved" {
+			if err := errors.Join(os.Rename(folder.Path, away), os.Mkdir(folder.Path, 0o700)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	lookOnly(t, db, folder)
+	if err := s.everything(t.Context()); !errors.Is(err, errAway) {
+		t.Errorf("got %v", err)
+	}
+	if open, err := s.index.openUploads(t.Context(), false); err != nil || len(open) != 1 {
+		t.Errorf("%v are open, %v", open, err)
+	}
+	if err := errors.Join(os.Remove(folder.Path), os.Rename(away, folder.Path)); err != nil {
+		t.Fatal(err)
+	}
+	s.step = func(string) {}
+	s.pass(t)
+	expectSame(t, server, folder)
+}
+
+// A large file is moved while it's split, and back before the server has answered to that.
+func TestMovedBackWhileSplitting(t *testing.T) {
+	t.Parallel()
+	db, server := newDatabase(t), newMemoryServer(t)
+	folder := newFolder(t, db)
+	folder.Library = testLibrary
+	small := newSender(t, db, folder, server)
+	lanes := newUploads(server, nil, Limits{AtOnce: 4}).lanes
+	large := &sender{uploader: newUploader(small.engine, server, small.library, small.keys, lanes[1]), wake: make(chan struct{}, 1)}
+	look := func() {
+		if _, err := small.look(t.Context(), nil, true); err != nil {
+			t.Error(err)
+		}
+	}
+	both := func() {
+		for range 5 {
+			look()
+			if err := errors.Join(small.everything(t.Context()), large.everything(t.Context())); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	writeBytes(t, folder, "file", randomBytes(1, 9<<20))
+	both()
+	expectSame(t, server, folder)
+
+	writeBytes(t, folder, "file", randomBytes(2, 9<<20))
+	look()
+	asked, saved, answered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	goOn := sync.OnceFunc(func() { close(saved) })
+	server.after = func(call string) error {
+		if call == "changes" {
+			server.after = func(string) error { return nil }
+			rename(t, folder.Path, "b", "file")
+			look()
+			close(asked)
+			<-saved
+		}
+		return nil
+	}
+	small.step = func(name string) {
+		switch name {
+		case "split":
+			small.step = func(name string) {
+				if name == "saved" {
+					goOn()
+					<-answered
+				}
+			}
+			rename(t, folder.Path, "file", "b")
+			look()
+			go func() {
+				defer close(answered)
+				if err := small.everything(t.Context()); err != nil {
+					t.Error(err)
+				}
+			}()
+			<-asked
+		}
+	}
+	if _, err := large.round(t.Context()); err != nil {
+		t.Error(err)
+	}
+	goOn()
+	<-answered
+	small.step = func(string) {}
+	both()
+	expectSame(t, server, folder)
+	if left := changes(t, small.index); len(left) > 0 {
+		t.Errorf("there's still %v", left)
+	}
+}
+
+// On Linux, two names in one folder can differ only in how an accent is written. The server
+// takes them for one file, which it is on two computers, but not here.
+func TestAccentsTwice(t *testing.T) {
+	t.Parallel()
+	db, server := newDatabase(t), newMemoryServer(t)
+	server.accents = true
+	folder := newFolder(t, db)
+	s := newSender(t, db, folder, server)
+	writeBytes(t, folder, "e", []byte("contents"))
+	s.pass(t)
+	writeBytes(t, folder, "e'", []byte("contents"))
+	s.pass(t)
+	if got := rowAt(t, s.index, "e'"); got.Waiting != NameTaken || got.ServerFile != "" {
+		t.Errorf("got %+v", got)
+	}
+
+	remove(t, folder.Path, "e'")
+	s.pass(t)
+	if got := server.contents(); len(got) != 1 || got["e"] != "contents" {
+		t.Errorf("one was deleted, and the server has %q", got)
+	}
+
+	writeBytes(t, folder, "e'", []byte("contents"))
+	s.pass(t)
+	remove(t, folder.Path, "e")
+	s.pass(t)
+	expectSame(t, server, folder)
+}

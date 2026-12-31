@@ -39,6 +39,7 @@ type memoryServer struct {
 	bytes    int64               // of all chunks that were sent
 	versions int
 	light    bool     // forgets what's in the chunks, for very large files
+	accents  bool     // e' is another way to write e
 	invalid  int      // answers that mean the engine did something wrong
 	calls    []string // that were answered, in order, without those about chunks
 	refused  int      // files that were outdated or had no room
@@ -200,10 +201,18 @@ func (s *memoryServer) Stored(ctx context.Context, upload string, positions []in
 	})
 }
 
+// spell returns a path with its accents written in one way.
+func (s *memoryServer) spell(path string) string {
+	if s.accents {
+		return strings.ReplaceAll(path, "e'", "e")
+	}
+	return path
+}
+
 // at returns the file that has this name. Capitals make no difference, as on the server.
 func (s *memoryServer) at(path string) (id string, file *memoryFile) {
 	for id, f := range s.files {
-		if !f.deleted && strings.EqualFold(f.path, path) {
+		if !f.deleted && strings.EqualFold(s.spell(f.path), s.spell(path)) {
 			return id, f
 		}
 	}
@@ -265,7 +274,7 @@ func (s *memoryServer) commit(u *memoryUpload, file NewVersion) Outcome {
 	same := old != nil && bytes.Equal(old.newest().content, next.content) && old.newest().executable == next.executable
 	switch {
 	case file.FileID == "" && old != nil:
-		if same && old.path == file.Path {
+		if same && s.spell(old.path) == s.spell(file.Path) {
 			return old.outcome(id)
 		}
 		return Outcome{Result: nameTaken}

@@ -22,6 +22,9 @@ CREATE INDEX files_to_change ON files (folder_id, id) WHERE (change = 'deleted' 
 -- Large files, which aren't uploaded together with others.
 CREATE INDEX files_large ON files (folder_id, dir, name) WHERE change <> 'none' AND size > 8388608;
 
+-- Which file here is this one on the server?
+CREATE INDEX files_on_server ON files (folder_id, server_file) WHERE server_file <> '';
+
 -- Uploads that aren't finished. They're saved before the server hears of them.
 CREATE TABLE uploads (
     id        TEXT PRIMARY KEY, -- the daemon picks it

@@ -79,6 +79,12 @@ func (x index) row(ctx context.Context, db executor, id int64) (r row, there boo
 	return rows[0], true, nil
 }
 
+// isKnownAs says whether another file of the folder than id is this one on the server.
+func (x index) isKnownAs(ctx context.Context, tx *sql.Tx, serverFile string, id int64) (known bool, err error) {
+	err = tx.QueryRowContext(ctx, selectKnownAs, x.folder, serverFile, id).Scan(&known)
+	return known, err
+}
+
 // setRow saves what the server has of a file, and how it's going. Where the file is and what
 // it looks like is up to the looks.
 func (x index) setRow(ctx context.Context, db executor, r row) error {
@@ -112,12 +118,12 @@ const (
 	// isReady is true for what isn't being sent and doesn't wait, or not any longer.
 	isReady = `NOT sending AND (waiting = '' OR retry_at > 0 AND retry_at <= ?)`
 
-	// These begin as their indexes do, or SQLite wouldn't use those. The size is batchBytes.
+	// It begins as its index does, or SQLite wouldn't use that.
 	selectToChange = `(change = 'deleted' OR moved_from <> '' OR asked <> '') AND server_file <> '' AND ` + isReady + ` ORDER BY id LIMIT ?`
-	selectLarge    = `change <> 'none' AND size > 8388608`
-	selectSmall    = `change <> 'none' AND size <= 8388608`
-	selectToUpload = ` AND change IN ('added', 'edited') AND moved_from = '' AND asked = '' AND ` + isReady + `
+	selectToUpload = `change <> 'none' AND size %s %d AND change IN ('added', 'edited') AND moved_from = '' AND asked = '' AND ` + isReady + `
 		AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY dir, name LIMIT ?`
+
+	selectKnownAs = `SELECT EXISTS (SELECT 1 FROM files WHERE folder_id = ? AND server_file <> '' AND server_file = ? AND id <> ?)`
 
 	selectRetryAt = `SELECT coalesce(min(retry_at), 0) FROM files WHERE folder_id = ? AND waiting <> '' AND retry_at > 0`
 	selectWaiting = `SELECT waiting, count(*) FROM files WHERE folder_id = ? AND waiting <> '' GROUP BY waiting`
@@ -144,14 +150,24 @@ func (x index) ask(ctx context.Context, rows []row) error {
 	return err
 }
 
+// toUpload is the condition for the files of this lane. The size is in it, and not an
+// argument, or SQLite wouldn't use the index for large files.
+func (l *lane) toUpload() string {
+	compare := "<="
+	if l.large {
+		compare = ">"
+	}
+	return fmt.Sprintf(selectToUpload, compare, l.limit)
+}
+
 // toUpload returns the files that go into one upload: a large one, or as many small ones
 // as fit in a batch. except has ids.
-func (x index) toUpload(ctx context.Context, now time.Time, large bool, except map[int64]bool) ([]row, error) {
-	which, limit := selectSmall, batchFiles
-	if large {
-		which, limit = selectLarge, 1
+func (x index) toUpload(ctx context.Context, now time.Time, l *lane, except map[int64]bool) ([]row, error) {
+	limit := batchFiles
+	if l.large {
+		limit = 1
 	}
-	rows, err := x.rows(ctx, which+selectToUpload, now.Unix(), list(slices.Collect(maps.Keys(except))), limit)
+	rows, err := x.rows(ctx, l.toUpload(), now.Unix(), list(slices.Collect(maps.Keys(except))), limit)
 	if err != nil {
 		return nil, err
 	}

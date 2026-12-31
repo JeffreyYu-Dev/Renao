@@ -216,7 +216,8 @@ func testRandomUploads(t *testing.T, r *rand.Rand) {
 	folder.Library = testLibrary
 	var (
 		mu      sync.Mutex // chunks are sent at the same time
-		s       *sender
+		s       *sender    // for small files
+		large   *sender    // for files over 10 bytes, at the same time
 		changed int
 		ever    = map[string]bool{} // all contents that were on disk
 		calm    bool
@@ -274,7 +275,10 @@ func testRandomUploads(t *testing.T, r *rand.Rand) {
 			}
 		}
 		lanes := newUploads(server, nil, Limits{AtOnce: 1 + r.IntN(4)}).lanes
-		s = &sender{uploader: newUploader(e, server, uuid.MustParse(testLibrary), testKeys(t), lanes[0]), wake: make(chan struct{}, 1)}
+		for i, to := range []**sender{&s, &large} {
+			lanes[i].limit = 10
+			*to = &sender{uploader: newUploader(e, server, uuid.MustParse(testLibrary), testKeys(t), lanes[i]), wake: make(chan struct{}, 1)}
+		}
 		look()
 	}
 
@@ -288,7 +292,10 @@ func testRandomUploads(t *testing.T, r *rand.Rand) {
 		}
 		ctx, stop := context.WithCancel(t.Context())
 		kill = stop
+		var both sync.WaitGroup
+		both.Go(func() { large.everything(ctx) })
 		s.everything(ctx)
+		both.Wait()
 		if ctx.Err() != nil {
 			start()
 		}
@@ -302,7 +309,7 @@ func testRandomUploads(t *testing.T, r *rand.Rand) {
 	for range 10 {
 		look()
 		rewind(t, s.index)
-		if err := s.everything(t.Context()); err != nil {
+		if err := errors.Join(s.everything(t.Context()), large.everything(t.Context())); err != nil {
 			t.Fatal(err)
 		}
 		if len(changes(t, s.index)) == 0 {
