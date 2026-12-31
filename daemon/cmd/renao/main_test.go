@@ -178,7 +178,10 @@ func TestStatusOfFolders(t *testing.T) {
 		{Path: "/Users/ada/Work", Phase: watching, Changes: 5, Outdated: 1, NameTaken: 1},
 		{Path: "/Users/ada/Archive", Phase: watching, Changes: 2, Failing: 2, Skipped: 1},
 		{Path: "/Users/ada/Shared", Phase: watching, Changes: 6, Outdated: 2, NameTaken: 3, Failing: 1},
-		{Path: "/Volumes/USB/Photos", Phase: away, Changes: 5},
+		{Path: "/Users/ada/Films", Phase: watching, ToDownload: 1204, ToDownloadBytes: 3_200_000_000, NotDownloaded: 2},
+		{Path: "/Users/ada/Books", Phase: watching, Changes: 1500, Failing: 1, ToDownload: 1, ToDownloadBytes: 12_000, Skipped: 1},
+		{Path: "/Users/ada/Drafts", Phase: watching, NotDownloaded: 1},
+		{Path: "/Volumes/USB/Photos", Phase: away, Changes: 5, ToDownload: 1},
 		{Path: "/Users/ada/Music", Phase: looking},
 	}}}
 	const want = `Signed in as Ada (ada@example.com)
@@ -188,6 +191,9 @@ func TestStatusOfFolders(t *testing.T) {
 /Users/ada/Work: 3 changes to upload, 1 changed elsewhere too, 1 with a name that's taken
 /Users/ada/Archive: nothing to upload, 2 can't be uploaded, 1 not synced
 /Users/ada/Shared: nothing to upload, 2 changed elsewhere too, 3 with a name that's taken, 1 can't be uploaded
+/Users/ada/Films: nothing to upload, 1,204 files to download (3.2 GB), 2 can't be downloaded
+/Users/ada/Books: 1,499 changes to upload, 1 can't be uploaded, 1 file to download (12 KB), 1 not synced
+/Users/ada/Drafts: nothing to upload, 1 can't be downloaded
 /Volumes/USB/Photos: not connected
 /Users/ada/Music: looking for changes
 `
@@ -196,12 +202,24 @@ func TestStatusOfFolders(t *testing.T) {
 	}
 }
 
+func TestSizes(t *testing.T) {
+	for n, want := range map[int64]string{
+		0: "0 bytes", 1: "1 byte", 999: "999 bytes", 1000: "1.0 KB", 9_949: "9.9 KB", 9_950: "10 KB", 12_499: "12 KB", 999_499: "999 KB",
+		999_500: "1.0 MB", 3_200_000_000: "3.2 GB", 1_500_000_000_000: "1.5 TB", 5_000_000_000_000_000: "5,000 TB",
+	} {
+		if got := size(n); got != want {
+			t.Errorf("%d: got %q, want %q", n, got, want)
+		}
+	}
+}
+
 func TestChanges(t *testing.T) {
 	const (
-		added   = daemonv1.ChangeKind_CHANGE_KIND_ADDED
-		edited  = daemonv1.ChangeKind_CHANGE_KIND_EDITED
-		moved   = daemonv1.ChangeKind_CHANGE_KIND_MOVED
-		deleted = daemonv1.ChangeKind_CHANGE_KIND_DELETED
+		added    = daemonv1.ChangeKind_CHANGE_KIND_ADDED
+		edited   = daemonv1.ChangeKind_CHANGE_KIND_EDITED
+		moved    = daemonv1.ChangeKind_CHANGE_KIND_MOVED
+		deleted  = daemonv1.ChangeKind_CHANGE_KIND_DELETED
+		download = daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD
 	)
 	fake := &fakeDaemon{sync: &fakeSync{changes: []*daemonv1.ListChangesResponse{
 		{Folder: "/a", Changes: []*daemonv1.FileChange{{Path: "notes/plan.txt", Kind: added}, {Path: "b.txt", Kind: moved, MovedFrom: "old/b.txt"}}},
@@ -213,6 +231,10 @@ func TestChanges(t *testing.T) {
 			{Path: "2", Kind: added, Waiting: daemonv1.WaitReason_WAIT_REASON_TOO_LARGE},
 			{Path: "3", Kind: added, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
 			{Path: "4", Kind: added, Waiting: 99}, // from a newer daemon
+			{Path: "Videos/trip.mov", Kind: download, Waiting: daemonv1.WaitReason_WAIT_REASON_NO_ROOM},
+			{Path: "notes/a.txt", Kind: download, Waiting: daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN},
+			{Path: "5", Kind: download, Waiting: daemonv1.WaitReason_WAIT_REASON_UNWRITABLE},
+			{Path: "6", Kind: download, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
 		}},
 		{Folder: "/b c", Changes: []*daemonv1.FileChange{{Path: "tricky\n\x1b[31m", Kind: deleted}}},
 	}}}
@@ -226,13 +248,17 @@ func TestChanges(t *testing.T) {
   added    2, too large
   added    3, sending fails
   added    4
+  download Videos/trip.mov, no room on this computer
+  download notes/a.txt, the name is taken
+  download 5, can't be saved here
+  download 6, downloading fails
 /b c
   deleted  "tricky\n\x1b[31m"
 `
 	if printed, _, err := try(t, fake, "changes"); err != nil || printed != want {
 		t.Errorf("got %q, %v, want %q", printed, err, want)
 	}
-	if printed, _, err := try(t, &fakeDaemon{sync: &fakeSync{}}, "changes"); err != nil || printed != "Nothing to upload\n" {
+	if printed, _, err := try(t, &fakeDaemon{sync: &fakeSync{}}, "changes"); err != nil || printed != "Nothing is waiting\n" {
 		t.Errorf("without changes: got %q, %v", printed, err)
 	}
 	_, _, err := try(t, &fakeDaemon{}, "changes")

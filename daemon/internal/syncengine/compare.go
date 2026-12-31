@@ -18,6 +18,9 @@ const (
 	Edited  Change = "edited"
 	Moved   Change = "moved"
 	Deleted Change = "deleted"
+
+	// Download is only for Group.Changes: it's the server's file that isn't here.
+	Download Change = "download"
 )
 
 // File is one that's in a folder, or was. Its paths are inside that folder, with /.

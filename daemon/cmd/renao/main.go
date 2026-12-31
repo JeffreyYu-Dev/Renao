@@ -29,7 +29,7 @@ const usage = `usage: renao <command>
   login [github|google]  sign in with your browser (github if not given)
   logout                 sign this computer out
   status                 show who is signed in, and how the folders are
-  changes                list what has to be uploaded
+  changes                list what has to be uploaded, and what can't be downloaded
   libraries              list the libraries in this account
   connect <library> [folder]
                          sync a folder with a library from another computer

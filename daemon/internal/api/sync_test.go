@@ -37,7 +37,8 @@ func (f *fakeSync) Changes(_ context.Context, each func(string, []syncengine.Uns
 
 func TestWatchSync(t *testing.T) {
 	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, &fakeSync{states: []syncengine.State{
-		{Folder: syncengine.Folder{ID: 1, Path: "/a", Marker: "m"}, Phase: syncengine.Watching, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6},
+		{Folder: syncengine.Folder{ID: 1, Path: "/a", Marker: "m"}, Phase: syncengine.Watching, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
+			ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9},
 		{Folder: syncengine.Folder{Path: "/b"}, Phase: syncengine.Looking},
 		{Folder: syncengine.Folder{Path: "/c"}, Phase: syncengine.Away},
 	}}))
@@ -50,7 +51,8 @@ func TestWatchSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &daemonv1.WatchSyncResponse{Folders: []*daemonv1.FolderSync{
-		{Path: "/a", Phase: daemonv1.FolderPhase_FOLDER_PHASE_WATCHING, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6},
+		{Path: "/a", Phase: daemonv1.FolderPhase_FOLDER_PHASE_WATCHING, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
+			ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9},
 		{Path: "/b", Phase: daemonv1.FolderPhase_FOLDER_PHASE_LOOKING},
 		{Path: "/c", Phase: daemonv1.FolderPhase_FOLDER_PHASE_AWAY},
 	}}
@@ -73,6 +75,10 @@ func TestListChanges(t *testing.T) {
 		file("3", syncengine.Added, "", syncengine.Unreadable),
 		file("4", syncengine.Added, "", syncengine.TooLarge),
 		file("5", syncengine.Added, "", syncengine.Failing),
+		file("6", syncengine.Download, "", syncengine.NameTaken),
+		file("7", syncengine.Download, "", syncengine.NoRoom),
+		file("8", syncengine.Download, "", syncengine.Unwritable),
+		file("9", syncengine.Download, "", syncengine.Failing),
 	}}
 	want := []*daemonv1.FileChange{
 		{Path: "added", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED},
@@ -84,6 +90,10 @@ func TestListChanges(t *testing.T) {
 		{Path: "3", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_UNREADABLE},
 		{Path: "4", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_TOO_LARGE},
 		{Path: "5", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
+		{Path: "6", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN},
+		{Path: "7", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_NO_ROOM},
+		{Path: "8", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_UNWRITABLE},
+		{Path: "9", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
 	}
 	for i := len(want); i < 1203; i++ {
 		fake.files = append(fake.files, file(fmt.Sprint(i), syncengine.Added, "", ""))

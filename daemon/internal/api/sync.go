@@ -27,10 +27,11 @@ var phases = map[syncengine.Phase]daemonv1.FolderPhase{
 }
 
 var changeKinds = map[syncengine.Change]daemonv1.ChangeKind{
-	syncengine.Added:   daemonv1.ChangeKind_CHANGE_KIND_ADDED,
-	syncengine.Edited:  daemonv1.ChangeKind_CHANGE_KIND_EDITED,
-	syncengine.Moved:   daemonv1.ChangeKind_CHANGE_KIND_MOVED,
-	syncengine.Deleted: daemonv1.ChangeKind_CHANGE_KIND_DELETED,
+	syncengine.Added:    daemonv1.ChangeKind_CHANGE_KIND_ADDED,
+	syncengine.Edited:   daemonv1.ChangeKind_CHANGE_KIND_EDITED,
+	syncengine.Moved:    daemonv1.ChangeKind_CHANGE_KIND_MOVED,
+	syncengine.Deleted:  daemonv1.ChangeKind_CHANGE_KIND_DELETED,
+	syncengine.Download: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD,
 }
 
 var waitReasons = map[syncengine.Reason]daemonv1.WaitReason{
@@ -39,6 +40,8 @@ var waitReasons = map[syncengine.Reason]daemonv1.WaitReason{
 	syncengine.Unreadable: daemonv1.WaitReason_WAIT_REASON_UNREADABLE,
 	syncengine.TooLarge:   daemonv1.WaitReason_WAIT_REASON_TOO_LARGE,
 	syncengine.Failing:    daemonv1.WaitReason_WAIT_REASON_FAILING,
+	syncengine.NoRoom:     daemonv1.WaitReason_WAIT_REASON_NO_ROOM,
+	syncengine.Unwritable: daemonv1.WaitReason_WAIT_REASON_UNWRITABLE,
 }
 
 func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
@@ -46,14 +49,17 @@ func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.Server
 		resp := &daemonv1.WatchSyncResponse{}
 		for _, state := range states {
 			resp.Folders = append(resp.Folders, &daemonv1.FolderSync{
-				Path:       state.Folder.Path,
-				Phase:      phases[state.Phase],
-				Changes:    int64(state.Changes),
-				Skipped:    int64(state.Skipped),
-				Unreadable: int64(state.Unreadable),
-				Outdated:   int64(state.Outdated),
-				NameTaken:  int64(state.NameTaken),
-				Failing:    int64(state.Failing),
+				Path:            state.Folder.Path,
+				Phase:           phases[state.Phase],
+				Changes:         int64(state.Changes),
+				Skipped:         int64(state.Skipped),
+				Unreadable:      int64(state.Unreadable),
+				Outdated:        int64(state.Outdated),
+				NameTaken:       int64(state.NameTaken),
+				Failing:         int64(state.Failing),
+				ToDownload:      int64(state.ToDownload),
+				ToDownloadBytes: state.ToDownloadBytes,
+				NotDownloaded:   int64(state.NotDownloaded),
 			})
 		}
 		if err := stream.Send(resp); err != nil {

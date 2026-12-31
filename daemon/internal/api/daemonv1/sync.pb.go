@@ -88,6 +88,8 @@ const (
 	ChangeKind_CHANGE_KIND_EDITED      ChangeKind = 2
 	ChangeKind_CHANGE_KIND_MOVED       ChangeKind = 3
 	ChangeKind_CHANGE_KIND_DELETED     ChangeKind = 4
+	// It can't be downloaded. waiting says why.
+	ChangeKind_CHANGE_KIND_DOWNLOAD ChangeKind = 5
 )
 
 // Enum value maps for ChangeKind.
@@ -98,6 +100,7 @@ var (
 		2: "CHANGE_KIND_EDITED",
 		3: "CHANGE_KIND_MOVED",
 		4: "CHANGE_KIND_DELETED",
+		5: "CHANGE_KIND_DOWNLOAD",
 	}
 	ChangeKind_value = map[string]int32{
 		"CHANGE_KIND_UNSPECIFIED": 0,
@@ -105,6 +108,7 @@ var (
 		"CHANGE_KIND_EDITED":      2,
 		"CHANGE_KIND_MOVED":       3,
 		"CHANGE_KIND_DELETED":     4,
+		"CHANGE_KIND_DOWNLOAD":    5,
 	}
 )
 
@@ -146,6 +150,10 @@ const (
 	WaitReason_WAIT_REASON_UNREADABLE WaitReason = 3
 	WaitReason_WAIT_REASON_TOO_LARGE  WaitReason = 4
 	WaitReason_WAIT_REASON_FAILING    WaitReason = 5
+	// On this computer.
+	WaitReason_WAIT_REASON_NO_ROOM WaitReason = 6
+	// It can't be saved at its path.
+	WaitReason_WAIT_REASON_UNWRITABLE WaitReason = 7
 )
 
 // Enum value maps for WaitReason.
@@ -157,6 +165,8 @@ var (
 		3: "WAIT_REASON_UNREADABLE",
 		4: "WAIT_REASON_TOO_LARGE",
 		5: "WAIT_REASON_FAILING",
+		6: "WAIT_REASON_NO_ROOM",
+		7: "WAIT_REASON_UNWRITABLE",
 	}
 	WaitReason_value = map[string]int32{
 		"WAIT_REASON_UNSPECIFIED": 0,
@@ -165,6 +175,8 @@ var (
 		"WAIT_REASON_UNREADABLE":  3,
 		"WAIT_REASON_TOO_LARGE":   4,
 		"WAIT_REASON_FAILING":     5,
+		"WAIT_REASON_NO_ROOM":     6,
+		"WAIT_REASON_UNWRITABLE":  7,
 	}
 )
 
@@ -292,7 +304,12 @@ type FolderSync struct {
 	// Files whose name another one has on the server.
 	NameTaken int64 `protobuf:"varint,7,opt,name=name_taken,json=nameTaken,proto3" json:"name_taken,omitempty"`
 	// Files that can't be read or sent. Most of them are tried again.
-	Failing       int64 `protobuf:"varint,8,opt,name=failing,proto3" json:"failing,omitempty"`
+	Failing int64 `protobuf:"varint,8,opt,name=failing,proto3" json:"failing,omitempty"`
+	// Files that are still to come from the server, and how much is left of them.
+	ToDownload      int64 `protobuf:"varint,9,opt,name=to_download,json=toDownload,proto3" json:"to_download,omitempty"`
+	ToDownloadBytes int64 `protobuf:"varint,10,opt,name=to_download_bytes,json=toDownloadBytes,proto3" json:"to_download_bytes,omitempty"`
+	// Files that can't be downloaded for now. They aren't counted in to_download.
+	NotDownloaded int64 `protobuf:"varint,11,opt,name=not_downloaded,json=notDownloaded,proto3" json:"not_downloaded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -379,6 +396,27 @@ func (x *FolderSync) GetNameTaken() int64 {
 func (x *FolderSync) GetFailing() int64 {
 	if x != nil {
 		return x.Failing
+	}
+	return 0
+}
+
+func (x *FolderSync) GetToDownload() int64 {
+	if x != nil {
+		return x.ToDownload
+	}
+	return 0
+}
+
+func (x *FolderSync) GetToDownloadBytes() int64 {
+	if x != nil {
+		return x.ToDownloadBytes
+	}
+	return 0
+}
+
+func (x *FolderSync) GetNotDownloaded() int64 {
+	if x != nil {
+		return x.NotDownloaded
 	}
 	return 0
 }
@@ -479,7 +517,7 @@ type FileChange struct {
 	Kind ChangeKind `protobuf:"varint,2,opt,name=kind,proto3,enum=renao.daemon.v1.ChangeKind" json:"kind,omitempty"`
 	// Where it was, if it was moved. An edited or deleted file may have been moved too.
 	MovedFrom string `protobuf:"bytes,3,opt,name=moved_from,json=movedFrom,proto3" json:"moved_from,omitempty"`
-	// Why it isn't uploaded for now.
+	// Why it isn't uploaded for now, or downloaded.
 	Waiting       WaitReason `protobuf:"varint,4,opt,name=waiting,proto3,enum=renao.daemon.v1.WaitReason" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -550,7 +588,7 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x1arenao/daemon/v1/sync.proto\x12\x0frenao.daemon.v1\"\x12\n" +
 	"\x10WatchSyncRequest\"J\n" +
 	"\x11WatchSyncResponse\x125\n" +
-	"\afolders\x18\x01 \x03(\v2\x1b.renao.daemon.v1.FolderSyncR\afolders\"\xfd\x01\n" +
+	"\afolders\x18\x01 \x03(\v2\x1b.renao.daemon.v1.FolderSyncR\afolders\"\xf1\x02\n" +
 	"\n" +
 	"FolderSync\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x122\n" +
@@ -563,7 +601,12 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\boutdated\x18\x06 \x01(\x03R\boutdated\x12\x1d\n" +
 	"\n" +
 	"name_taken\x18\a \x01(\x03R\tnameTaken\x12\x18\n" +
-	"\afailing\x18\b \x01(\x03R\afailing\"\x14\n" +
+	"\afailing\x18\b \x01(\x03R\afailing\x12\x1f\n" +
+	"\vto_download\x18\t \x01(\x03R\n" +
+	"toDownload\x12*\n" +
+	"\x11to_download_bytes\x18\n" +
+	" \x01(\x03R\x0ftoDownloadBytes\x12%\n" +
+	"\x0enot_downloaded\x18\v \x01(\x03R\rnotDownloaded\"\x14\n" +
 	"\x12ListChangesRequest\"d\n" +
 	"\x13ListChangesResponse\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x125\n" +
@@ -579,14 +622,15 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x18FOLDER_PHASE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14FOLDER_PHASE_LOOKING\x10\x01\x12\x19\n" +
 	"\x15FOLDER_PHASE_WATCHING\x10\x02\x12\x15\n" +
-	"\x11FOLDER_PHASE_AWAY\x10\x03*\x88\x01\n" +
+	"\x11FOLDER_PHASE_AWAY\x10\x03*\xa2\x01\n" +
 	"\n" +
 	"ChangeKind\x12\x1b\n" +
 	"\x17CHANGE_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11CHANGE_KIND_ADDED\x10\x01\x12\x16\n" +
 	"\x12CHANGE_KIND_EDITED\x10\x02\x12\x15\n" +
 	"\x11CHANGE_KIND_MOVED\x10\x03\x12\x17\n" +
-	"\x13CHANGE_KIND_DELETED\x10\x04*\xaf\x01\n" +
+	"\x13CHANGE_KIND_DELETED\x10\x04\x12\x18\n" +
+	"\x14CHANGE_KIND_DOWNLOAD\x10\x05*\xe4\x01\n" +
 	"\n" +
 	"WaitReason\x12\x1b\n" +
 	"\x17WAIT_REASON_UNSPECIFIED\x10\x00\x12\x18\n" +
@@ -594,7 +638,9 @@ const file_renao_daemon_v1_sync_proto_rawDesc = "" +
 	"\x16WAIT_REASON_NAME_TAKEN\x10\x02\x12\x1a\n" +
 	"\x16WAIT_REASON_UNREADABLE\x10\x03\x12\x19\n" +
 	"\x15WAIT_REASON_TOO_LARGE\x10\x04\x12\x17\n" +
-	"\x13WAIT_REASON_FAILING\x10\x052\xbf\x01\n" +
+	"\x13WAIT_REASON_FAILING\x10\x05\x12\x17\n" +
+	"\x13WAIT_REASON_NO_ROOM\x10\x06\x12\x1a\n" +
+	"\x16WAIT_REASON_UNWRITABLE\x10\a2\xbf\x01\n" +
 	"\vSyncService\x12T\n" +
 	"\tWatchSync\x12!.renao.daemon.v1.WatchSyncRequest\x1a\".renao.daemon.v1.WatchSyncResponse0\x01\x12Z\n" +
 	"\vListChanges\x12#.renao.daemon.v1.ListChangesRequest\x1a$.renao.daemon.v1.ListChangesResponse0\x01B\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"

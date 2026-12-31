@@ -35,7 +35,7 @@ type SyncServiceClient interface {
 	// Sends each folder's state, then sends them again on each change, at most 4 times
 	// a second.
 	WatchSync(ctx context.Context, in *WatchSyncRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSyncResponse], error)
-	// Lists what hasn't been uploaded yet, in parts, then ends.
+	// Lists what hasn't been uploaded yet, and what can't be downloaded, in parts, then ends.
 	ListChanges(ctx context.Context, in *ListChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListChangesResponse], error)
 }
 
@@ -92,7 +92,7 @@ type SyncServiceServer interface {
 	// Sends each folder's state, then sends them again on each change, at most 4 times
 	// a second.
 	WatchSync(*WatchSyncRequest, grpc.ServerStreamingServer[WatchSyncResponse]) error
-	// Lists what hasn't been uploaded yet, in parts, then ends.
+	// Lists what hasn't been uploaded yet, and what can't be downloaded, in parts, then ends.
 	ListChanges(*ListChangesRequest, grpc.ServerStreamingServer[ListChangesResponse]) error
 	mustEmbedUnimplementedSyncServiceServer()
 }

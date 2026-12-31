@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -30,9 +31,13 @@ type uploads struct {
 	bucket   map[string][]byte
 	received map[string]int    // how often each chunk was sent
 	files    map[string]string // contents by library and path
+	news     map[string]*news  // by library
+	fetched  map[string]int    // how often each chunk was fetched
+	batches  atomic.Int32      // how often links to fetch chunks were asked for
 	refused  int               // requests for somebody else's library or upload
 	accepted map[string]string // whose token was accepted, by library
 	send     func(w http.ResponseWriter, r *http.Request) (done bool)
+	fetch    func(w http.ResponseWriter, r *http.Request) (done bool)
 }
 
 type upload struct {
@@ -42,8 +47,11 @@ type upload struct {
 		Size int
 	}
 	Files []struct {
-		Path   string
-		Chunks []int
+		Path       string
+		Size       int64
+		ContentID  []byte `json:"content_id"`
+		ModifiedNS int64  `json:"modified_ns"`
+		Chunks     []int
 	}
 }
 
@@ -61,8 +69,10 @@ func (f *fakeServer) missing(u *upload) []int {
 
 // uploadRoutes adds the routes for new files. That's all these tests upload.
 func (f *fakeServer) uploadRoutes(mux *http.ServeMux, user func(r *http.Request) string) {
-	f.uploads = uploads{open: map[string]*upload{}, bucket: map[string][]byte{}, received: map[string]int{}, files: map[string]string{},
-		accepted: map[string]string{}, send: func(http.ResponseWriter, *http.Request) bool { return false }}
+	f.open, f.bucket, f.received, f.files = map[string]*upload{}, map[string][]byte{}, map[string]int{}, map[string]string{}
+	f.news, f.fetched, f.accepted = map[string]*news{}, map[string]int{}, map[string]string{}
+	f.send = func(http.ResponseWriter, *http.Request) bool { return false }
+	f.fetch = f.send
 	reply := func(w http.ResponseWriter, body any) { json.NewEncoder(w).Encode(body) }
 	// mayUse is called with the lock.
 	mayUse := func(w http.ResponseWriter, r *http.Request, library string) bool {
@@ -137,16 +147,19 @@ func (f *fakeServer) uploadRoutes(mux *http.ServeMux, user func(r *http.Request)
 			return
 		}
 		results := []any{}
-		for _, file := range u.Files {
+		for i, file := range u.Files {
 			content, err := f.read(u, file.Chunks)
 			if err != nil {
 				slog.Error("a chunk can't be opened", "err", err)
 			}
 			f.files[u.library+"/"+file.Path] = content
-			results = append(results, map[string]any{"result": "committed", "file_id": uuid.New().String(), "version_id": uuid.New().String(), "number": 1})
+			added := f.newsOf(u.library).add(u, i)
+			results = append(results, map[string]any{"result": "committed", "file_id": added["id"], "version_id": added["version_id"], "number": 1,
+				"change": added["change"]})
 		}
 		reply(w, map[string]any{"files": results})
 	})
+	f.downloadRoutes(mux, mayUse)
 	mux.HandleFunc("PUT /bucket/{chunk}", func(w http.ResponseWriter, r *http.Request) {
 		if f.send(w, r) {
 			return
@@ -226,16 +239,8 @@ func TestUploads(t *testing.T) {
 	mac.set(t, folder)
 	eventually(t, "the files are there", func() bool { return server.has("ada", files) })
 	eventually(t, "nothing is left to upload", func() bool {
-		stream, err := mac.sync.WatchSync(t.Context(), &daemonv1.WatchSyncRequest{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := stream.Recv()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(got.GetFolders()) == 1 && got.GetFolders()[0].GetPhase() == daemonv1.FolderPhase_FOLDER_PHASE_WATCHING &&
-			got.GetFolders()[0].GetChanges() == 0
+		f := mac.folder(t, folder)
+		return f.GetPhase() == daemonv1.FolderPhase_FOLDER_PHASE_WATCHING && f.GetChanges() == 0
 	})
 	// Later changes arrive too.
 	write(t, folder, map[string]string{"later": "later"})
@@ -298,41 +303,23 @@ func TestLinksStayOutOfTheLog(t *testing.T) {
 	old := slog.Default()
 	defer slog.SetDefault(old)
 	server := newServer(t)
-	tries := make(chan int, 1)
-	tries <- 0
-	server.send = func(w http.ResponseWriter, r *http.Request) bool {
-		n := <-tries
-		tries <- n + 1
-		// Only one error of a round is in the log, so all of the first fail in the same way.
-		switch {
-		case n < 4: // Go's own error for this has the whole link
-			conn, _, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				t.Error(err)
-				return true
-			}
-			conn.Close()
-		case n == 4:
-			http.Error(w, "you sent "+r.URL.String(), http.StatusServiceUnavailable)
-		case n == 5:
-			http.Redirect(w, r, r.URL.String(), http.StatusTemporaryRedirect)
-		case n == 6:
-			http.Error(w, r.URL.String(), http.StatusForbidden)
-		default:
-			return false
-		}
-		return true
-	}
+	server.send, server.fetch = failFirst(t), failFirst(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	mac := startComputer(t, server, "ada", shortDir(t))
 	folder, files := t.TempDir(), map[string]string{"a": "a", "b": "b", "c": "c", "d": "d"}
 	write(t, folder, files)
 	mac.set(t, folder)
 	eventually(t, "it's there in the end", func() bool { return server.has("ada", files) })
+	linux := startComputer(t, server, "ada", shortDir(t))
+	b := linux.connect(t, server, "ada")
+	eventually(t, "it's on the other computer in the end", func() bool { return holds(b, files) })
 	mac.stop()
+	linux.stop()
 	got := log.String()
-	if !strings.Contains(got, "can't upload for now") {
-		t.Errorf("no failure is in the log: %s", got)
+	for _, failure := range []string{"can't upload for now", "can't download for now"} {
+		if !strings.Contains(got, failure) {
+			t.Errorf("%q isn't in the log: %s", failure, got)
+		}
 	}
 	for _, secret := range []string{signature, "X-Amz", tokenOf("")} {
 		if strings.Contains(got, secret) {

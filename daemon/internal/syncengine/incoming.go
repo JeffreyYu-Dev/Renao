@@ -37,8 +37,8 @@ const (
 	selectNewsRetryAt = `SELECT coalesce(min(retry_at), 0) FROM incoming WHERE folder_id = ? AND waiting <> '' AND retry_at > 0`
 
 	selectNewsReady = `SELECT count(*), coalesce(sum(size), 0) FROM incoming WHERE folder_id = ? AND waiting = '' AND deleted = 0`
-	selectNewsStuck = `SELECT count(*) FROM incoming WHERE folder_id = ? AND waiting <> ''
-		AND waiting IN ('name_taken', 'no_room', 'unwritable', 'failing')`
+	selectNewsStuck = `SELECT count(*) FROM incoming WHERE folder_id = ? AND ` + isStuck
+	isStuck         = `waiting <> '' AND waiting IN ('name_taken', 'no_room', 'unwritable', 'failing')`
 
 	// A file here that couldn't have its name on the server, once the one that has it there
 	// goes to another place.
@@ -252,6 +252,16 @@ func (e *engine) countNews(ctx context.Context, s *State) error {
 	}
 	s.ToDownloadBytes = max(s.ToDownloadBytes, 0)
 	return x.db.QueryRowContext(ctx, selectNewsStuck, x.folder).Scan(&s.NotDownloaded)
+}
+
+// stuck returns up to limit files that can't be downloaded for now, after the one with this ID.
+func (x index) stuck(ctx context.Context, after File, limit int) ([]Unsent, error) {
+	news, err := x.incoming(ctx, x.db, isStuck+` AND id > ? ORDER BY id LIMIT ?`, after.ID, limit)
+	files := make([]Unsent, len(news))
+	for i, in := range news {
+		files[i] = Unsent{File: File{ID: in.ID, Path: in.Path, Change: Download}, Waiting: in.Waiting}
+	}
+	return files, err
 }
 
 // hear asks the server what's new, and says whether there may be more.

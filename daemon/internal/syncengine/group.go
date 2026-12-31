@@ -156,29 +156,33 @@ func (g *Group) Watch(ctx context.Context) <-chan []State {
 	return out
 }
 
-// Unsent is a file that isn't on the server as it is here.
+// Unsent is a file that isn't on the server as it is here, or one from there that can't be
+// downloaded.
 type Unsent struct {
 	File
 	Waiting Reason
 }
 
 // Changes calls each with what isn't on the server yet, some files of one folder at a time.
+// After those of a folder comes what can't be downloaded into it.
 func (g *Group) Changes(ctx context.Context, each func(folder string, files []Unsent) error) error {
 	states, _ := g.current()
 	for _, state := range states {
 		x := index{db: g.db, folder: state.Folder.ID}
-		for after := (File{}); ; {
-			files, err := x.changed(ctx, after, changesAtOnce)
-			if err != nil {
-				return err
+		for _, list := range []func(context.Context, File, int) ([]Unsent, error){x.changed, x.stuck} {
+			for after := (File{}); ; {
+				files, err := list(ctx, after, changesAtOnce)
+				if err != nil {
+					return err
+				}
+				if len(files) == 0 {
+					break
+				}
+				if err := each(state.Folder.Path, files); err != nil {
+					return err
+				}
+				after = files[len(files)-1].File
 			}
-			if len(files) == 0 {
-				break
-			}
-			if err := each(state.Folder.Path, files); err != nil {
-				return err
-			}
-			after = files[len(files)-1].File
 		}
 	}
 	return nil
