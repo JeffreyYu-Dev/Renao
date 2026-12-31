@@ -64,7 +64,6 @@ func (d *download) replaces() bool { return d.mine != nil && d.mine.Change != De
 // as many small ones as fit in a batch. One that can't be had waits, and its row says why. An
 // error is about all of them, and what has arrived stays for the next time.
 func (d *downloader) get(ctx context.Context, files []wanted) (done []finished, err error) {
-	d.arrived.Store(0)
 	tools, err := d.lane.take(ctx)
 	if err != nil {
 		return nil, err
@@ -176,6 +175,7 @@ func (d *downloader) begin(ctx context.Context, tools *tools, all []*download) e
 		return err
 	}
 	defer g.close()
+	d.arrived.Store(0) // it's counted again
 	var reserved int64
 	for _, one := range all {
 		if one.out {

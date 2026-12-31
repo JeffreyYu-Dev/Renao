@@ -494,6 +494,45 @@ func TestCountsDown(t *testing.T) {
 	}
 }
 
+// What has arrived still counts while the bucket or the server is away.
+func TestStillCountsWhenAway(t *testing.T) {
+	t.Parallel()
+	server := newMemoryServer(t)
+	a, b := newComputer(t, server).start(), newComputer(t, server)
+	a.write("large", string(randomBytes(1, 40<<20)))
+	arrives(t, server, a.db, a.folder)
+	var calls atomic.Int64
+	server.onFetch(func(context.Context, int) error {
+		if calls.Add(1) > 10 {
+			return errOffline
+		}
+		return nil
+	})
+	b.start()
+	eventually(t, "the bucket is away", func() bool { return calls.Load() > 20 })
+	stays := func(what string) {
+		t.Helper()
+		for range 100 {
+			if s := b.state(); s.ToDownload != 1 || s.ToDownloadBytes >= 40<<20 || s.ToDownloadBytes < 1 {
+				t.Fatalf("%s: the state is %+v", what, s)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	stays("without a bucket")
+	server.mu.Lock()
+	server.after = func(string) error { return errOffline }
+	server.mu.Unlock()
+	time.Sleep(200 * time.Millisecond)
+	stays("without a server")
+	server.mu.Lock()
+	server.after = func(string) error { return nil }
+	server.mu.Unlock()
+	server.onFetch(func(context.Context, int) error { return nil })
+	expectAgreed(t, server, a.disk(), a, b)
+	eventually(t, "nothing is left", func() bool { s := b.state(); return s.ToDownload == 0 && s.ToDownloadBytes == 0 })
+}
+
 // A computer without a network carries on once it's back.
 func TestOfflineDownload(t *testing.T) {
 	t.Parallel()

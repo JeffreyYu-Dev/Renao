@@ -99,16 +99,19 @@ func (r *receiver) everything(ctx context.Context) error {
 		if err == nil && more {
 			continue
 		}
-		return errors.Join(err, r.rest(ctx))
+		return errors.Join(err, r.rest(ctx, err == nil))
 	}
 }
 
-// rest is for when there's nothing left to do, or not for now.
-func (r *receiver) rest(ctx context.Context) error {
+// rest is for when there's nothing left to do, or not for now. If something failed, what has
+// arrived is still under way.
+func (r *receiver) rest(ctx context.Context, done bool) error {
 	r.table.Lock()
 	defer r.table.Unlock()
-	delete(r.underWay, r.downloader)
-	r.arrived.Store(0)
+	if done {
+		delete(r.underWay, r.downloader)
+		r.arrived.Store(0)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
