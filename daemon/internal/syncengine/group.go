@@ -24,6 +24,7 @@ type Group struct {
 	downloads *downloads
 	times     timing
 	pause     *pause
+	traffic   *traffic
 	choosing  sync.Mutex // held while a setting changes
 
 	mu          sync.Mutex
@@ -31,6 +32,8 @@ type Group struct {
 	changed     chan struct{} // closed and replaced at every change
 	paused      bool
 	uploadLimit int64
+	offline     bool
+	revision    int64
 }
 
 // Overview is how syncing goes on this computer.
@@ -39,6 +42,14 @@ type Overview struct {
 	Paused  bool // nothing is uploaded or downloaded until somebody ends that
 	// UploadLimit is how many bytes a second all uploads together may send. 0 is no limit.
 	UploadLimit int64
+	Offline     bool      // the server can't be reached
+	SyncedAt    time.Time // when a file was last uploaded or downloaded, or zero
+
+	Transfers                  []Transfer // the largest files that are on their way
+	UploadSpeed, DownloadSpeed int64      // in bytes a second, or 0 if it's not known
+
+	// Revision is another one whenever Changes or Finished may have something new.
+	Revision int64
 }
 
 func (o Overview) equal(other Overview) bool {
@@ -50,9 +61,15 @@ func (o Overview) equal(other Overview) bool {
 // NewGroup returns a Group that remembers files in db, and keeps them the same as on server.
 // Without a server it only notices what changes.
 func NewGroup(db *sql.DB, server Server, keys Keys, limits Limits) *Group {
-	g := &Group{db: db, server: server, times: usual, pause: newPause(), changed: make(chan struct{})}
+	g := &Group{db: db, server: server, times: usual, pause: newPause(), traffic: newTraffic(), changed: make(chan struct{})}
 	if server != nil {
 		g.uploads, g.downloads = newUploads(server, keys, limits), newDownloads(server, keys, limits)
+		g.downloads.news.online = g.setOnline
+	}
+	g.traffic.tell = func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.tell()
 	}
 	g.recall(limits)
 	return g
@@ -96,7 +113,7 @@ func (g *Group) start(ctx context.Context, folder Folder) (stop func()) {
 	go func() {
 		defer close(done)
 		e := newEngine(g.db, folder, g.times, g.report)
-		e.uploads, e.downloads, e.pause = g.uploads, g.downloads, g.pause
+		e.uploads, e.downloads, e.pause, e.traffic = g.uploads, g.downloads, g.pause, g.traffic
 		e.run(ctx)
 	}()
 	return func() {
@@ -117,6 +134,7 @@ func (g *Group) arrange(folders []Folder) {
 		}
 	}
 	g.states = states
+	g.revision++
 	g.tell()
 }
 
@@ -124,6 +142,9 @@ func (g *Group) report(state State) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if at := g.at(state.Folder); at >= 0 {
+		if g.states[at].revision != state.revision {
+			g.revision++
+		}
 		g.states[at] = state
 		g.tell()
 	}
@@ -147,7 +168,26 @@ func (g *Group) current() ([]State, <-chan struct{}) {
 func (g *Group) overview() (Overview, <-chan struct{}) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return Overview{Folders: slices.Clone(g.states), Paused: g.paused, UploadLimit: g.uploadLimit}, g.changed
+	now := Overview{Folders: slices.Clone(g.states), Paused: g.paused, UploadLimit: g.uploadLimit, Offline: g.offline, Revision: g.revision}
+	latest := int64(0)
+	for i, state := range now.Folders {
+		latest = max(latest, state.syncedAt)
+		now.Folders[i].revision, now.Folders[i].syncedAt = 0, 0 // they're in the whole
+	}
+	if latest > 0 {
+		now.SyncedAt = time.Unix(latest, 0)
+	}
+	g.traffic.report(&now)
+	return now, g.changed
+}
+
+func (g *Group) setOnline(online bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.offline == online {
+		g.offline = !online
+		g.tell()
+	}
 }
 
 // Watch sends how it goes, once the folders are known, and again whenever that changes,

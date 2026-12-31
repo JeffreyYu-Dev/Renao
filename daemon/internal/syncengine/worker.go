@@ -41,6 +41,7 @@ func signal(to chan struct{}) {
 // job is what a worker does.
 type job struct {
 	what string // such as "upload"
+	who  any    // the worker, for traffic
 	lane *lane
 	wake <-chan struct{} // there may be more to do
 	news <-chan struct{} // the server is there, which ends a wait after trouble. Nil if it can't say
@@ -64,6 +65,7 @@ func (e *engine) work(ctx context.Context, j job) {
 		progress, err := j.everything(running)
 		paused := running.Err() != nil
 		stop()
+		e.traffic.rest(j.who)
 		j.lane.rest()
 		if ctx.Err() != nil {
 			return

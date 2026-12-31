@@ -55,6 +55,11 @@ type State struct {
 	ToDownload      int   // files that the server has and this computer doesn't
 	ToDownloadBytes int64 // what's left of them
 	NotDownloaded   int   // files that can't be downloaded for now
+
+	ToUploadBytes int64 // of files that aren't on the server yet, and don't wait
+
+	syncedAt int64 // when a file was last uploaded or downloaded, in seconds
+	revision int64 // counts whenever Changes or Finished may have something new
 }
 
 // timing is how long an engine waits for things.
@@ -103,6 +108,7 @@ type engine struct {
 	downloads *downloads // nil if nothing is downloaded
 	workers   *workers   // of both
 	pause     *pause     // for both
+	traffic   *traffic   // of both
 
 	// swap and free, but for tests.
 	swapFiles func(from, to *os.File, old, new string) error
@@ -149,6 +155,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 		underWay:  map[*downloader][]string{},
 		workers:   &workers{},
 		pause:     newPause(),
+		traffic:   newTraffic(),
 		unsettled: true,
 
 		looker:  looker{root: folder.Path, quiet: times.quiet},
@@ -319,6 +326,9 @@ func (e *engine) look(ctx context.Context, paths []string, all bool) (again []st
 	if err != nil {
 		return nil, err
 	}
+	if c.touched || !maps.Equal(e.leftOut.unreadable, left.unreadable) {
+		e.stale = true
+	}
 	e.leftOut = left
 	e.looks++
 	return c.again, e.update(ctx)
@@ -378,6 +388,15 @@ func (e *engine) update(ctx context.Context) error {
 	next.Failing = waiting[Unreadable] + waiting[TooLarge] + waiting[StorageFull] + waiting[Failing]
 	if err := e.countNews(ctx, &next); err != nil {
 		return err
+	}
+	if err := e.index.db.QueryRowContext(ctx, selectToUploadBytes, e.folder.ID).Scan(&next.ToUploadBytes); err != nil {
+		return err
+	}
+	if next.syncedAt, err = e.index.syncedAt(ctx); err != nil {
+		return err
+	}
+	if next.revision = e.state.revision; e.stale {
+		next.revision++
 	}
 	e.told, e.stale = time.Now(), false
 	if next != e.state {

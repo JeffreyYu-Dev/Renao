@@ -49,6 +49,7 @@ type states struct {
 func (s *states) report(state State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	state.revision, state.syncedAt = 0, 0 // others test these
 	s.last = state
 }
 
@@ -493,9 +494,9 @@ func TestState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(closed, 0o700) })
-	want := State{Folder: folder, Phase: Watching, Changes: 2, Skipped: 1, Unreadable: 1}
+	want := State{Folder: folder, Phase: Watching, Changes: 2, Skipped: 1, Unreadable: 1, ToUploadBytes: int64(len("a" + "d/b"))}
 	if os.Getuid() == 0 {
-		want.Changes, want.Unreadable = 3, 0
+		want.Changes, want.Unreadable, want.ToUploadBytes = 3, 0, want.ToUploadBytes+int64(len("closed/c"))
 	}
 	s, _ := startEngine(t, db, folder)
 	is := func() bool {
@@ -516,6 +517,6 @@ func TestState(t *testing.T) {
 	want.Skipped = 1
 	eventually(t, "the link is back", is)
 	remove(t, folder.Path, "d")
-	want.Skipped, want.Changes = 0, want.Changes-1
+	want.Skipped, want.Changes, want.ToUploadBytes = 0, want.Changes-1, want.ToUploadBytes-int64(len("d/b"))
 	eventually(t, "its folder is gone", is)
 }

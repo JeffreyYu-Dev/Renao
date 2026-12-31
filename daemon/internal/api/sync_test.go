@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -21,6 +22,9 @@ type fakeSync struct {
 	now   syncengine.Overview
 	files []syncengine.Unsent
 	err   error // after all files
+
+	finished []syncengine.Finished
+	since    time.Time
 
 	settled   [][]syncengine.Unsettled // what each part leaves. Each part settles 1,000
 	path      string
@@ -49,6 +53,11 @@ func (f *fakeSync) SetUploadLimit(_ context.Context, bytes int64) error {
 	return f.err
 }
 
+func (f *fakeSync) Finished(_ context.Context, since time.Time) ([]syncengine.Finished, error) {
+	f.since = since
+	return f.finished, f.err
+}
+
 func (f *fakeSync) Watch(context.Context) <-chan syncengine.Overview {
 	states := make(chan syncengine.Overview, 1)
 	states <- f.now
@@ -66,12 +75,14 @@ func (f *fakeSync) Changes(_ context.Context, each func(string, []syncengine.Uns
 }
 
 func TestWatchSync(t *testing.T) {
-	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, &fakeSync{now: syncengine.Overview{Paused: true, UploadLimit: 5_000_000, Folders: []syncengine.State{
-		{Folder: syncengine.Folder{ID: 1, Path: "/a", Marker: "m"}, Phase: syncengine.Watching, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
-			ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9},
-		{Folder: syncengine.Folder{Path: "/b"}, Phase: syncengine.Looking},
-		{Folder: syncengine.Folder{Path: "/c"}, Phase: syncengine.Away},
-	}}}))
+	fake := &fakeSync{now: syncengine.Overview{Paused: true, UploadLimit: 5_000_000, Offline: true, SyncedAt: time.Unix(1_798_743_120, 5), UploadSpeed: 11, DownloadSpeed: 12, Revision: 13,
+		Transfers: []syncengine.Transfer{{Folder: "/a", Path: "d/x", Done: 3, Total: 5_000_000_000}, {Folder: "/a", Path: "y", Download: true, Total: 1}}, Folders: []syncengine.State{
+			{Folder: syncengine.Folder{ID: 1, Path: "/a", Marker: "m"}, Phase: syncengine.Watching, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
+				ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9, ToUploadBytes: 10_000_000_000},
+			{Folder: syncengine.Folder{Path: "/b"}, Phase: syncengine.Looking},
+			{Folder: syncengine.Folder{Path: "/c"}, Phase: syncengine.Away},
+		}}}
+	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, fake))
 	stream, err := client.WatchSync(t.Context(), &daemonv1.WatchSyncRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -80,15 +91,39 @@ func TestWatchSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &daemonv1.WatchSyncResponse{Paused: true, UploadLimit: 5_000_000, Folders: []*daemonv1.FolderSync{
-		{Path: "/a", Phase: daemonv1.FolderPhase_FOLDER_PHASE_WATCHING, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
-			ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9},
-		{Path: "/b", Phase: daemonv1.FolderPhase_FOLDER_PHASE_LOOKING},
-		{Path: "/c", Phase: daemonv1.FolderPhase_FOLDER_PHASE_AWAY},
-	}}
+	want := &daemonv1.WatchSyncResponse{Paused: true, UploadLimit: 5_000_000, Offline: true, SyncedAt: 1_798_743_120, UploadSpeed: 11, DownloadSpeed: 12, Revision: 13,
+		Transfers: []*daemonv1.Transfer{{Folder: "/a", Path: "d/x", Done: 3, Total: 5_000_000_000}, {Folder: "/a", Path: "y", Download: true, Total: 1}}, Folders: []*daemonv1.FolderSync{
+			{Path: "/a", Phase: daemonv1.FolderPhase_FOLDER_PHASE_WATCHING, Changes: 1, Skipped: 2, Unreadable: 3, Outdated: 4, NameTaken: 5, Failing: 6,
+				ToDownload: 7, ToDownloadBytes: 8_000_000_000, NotDownloaded: 9, ToUploadBytes: 10_000_000_000},
+			{Path: "/b", Phase: daemonv1.FolderPhase_FOLDER_PHASE_LOOKING},
+			{Path: "/c", Phase: daemonv1.FolderPhase_FOLDER_PHASE_AWAY},
+		}}
 	if !proto.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
+
+	fake.now = syncengine.Overview{}
+	if stream, err = client.WatchSync(t.Context(), &daemonv1.WatchSyncRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := stream.Recv(); err != nil || !proto.Equal(got, &daemonv1.WatchSyncResponse{}) {
+		t.Errorf("nothing synced yet: got %v, %v", got, err)
+	}
+}
+
+func TestListFinished(t *testing.T) {
+	fake := &fakeSync{finished: []syncengine.Finished{
+		{Folder: "/a", Path: "d/x", Size: 5_000_000_000, Download: true, At: time.Unix(200, 0)}, {Folder: "/b", Path: "y", At: time.Unix(100, 0)}}}
+	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, fake))
+	got, err := client.ListFinished(t.Context(), &daemonv1.ListFinishedRequest{Since: 99})
+	want := &daemonv1.ListFinishedResponse{Files: []*daemonv1.FinishedFile{
+		{Folder: "/a", Path: "d/x", Size: 5_000_000_000, Download: true, At: 200}, {Folder: "/b", Path: "y", At: 100}}}
+	if err != nil || !proto.Equal(got, want) || !fake.since.Equal(time.Unix(99, 0)) {
+		t.Errorf("got %v, %v, since %v, want %v", got, err, fake.since, want)
+	}
+	fake.err = errors.New("secret-token")
+	_, err = client.ListFinished(t.Context(), &daemonv1.ListFinishedRequest{})
+	wantInternal(t, err)
 }
 
 func TestPauseAndLimit(t *testing.T) {

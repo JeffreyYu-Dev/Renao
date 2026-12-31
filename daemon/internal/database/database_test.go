@@ -324,7 +324,8 @@ func TestStorageFullMigration(t *testing.T) {
 	const (
 		all = `SELECT group_concat(concat_ws('|', id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from, server_file,
 			server_version, server_executable, coalesce(hex(content_id), 'none'), sending, asked, waiting, retry_at, branch), ' ' ORDER BY id) FROM files`
-		columns = `SELECT group_concat(name || type || "notnull" || coalesce(dflt_value, '') || pk, ' ' ORDER BY name) FROM pragma_table_info('files')`
+		columns = `SELECT group_concat(name || type || "notnull" || coalesce(dflt_value, '') || pk, ' ' ORDER BY name) FROM pragma_table_info('files')
+			WHERE name <> 'kept'` // that came later
 		indexes = `SELECT group_concat(name || coalesce(sql, ''), ' ' ORDER BY name) FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'files' AND sql IS NOT NULL`
 	)
 	before := map[string]string{}

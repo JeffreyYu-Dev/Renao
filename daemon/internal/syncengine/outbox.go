@@ -126,6 +126,9 @@ const (
 
 	selectKnownAs = `SELECT EXISTS (SELECT 1 FROM files WHERE folder_id = ? AND server_file <> '' AND server_file = ? AND id <> ?)`
 
+	selectToUploadBytes = `SELECT coalesce(sum(size), 0) FROM files
+		WHERE folder_id = ? AND change <> 'none' AND change IN ('added', 'edited') AND waiting = ''`
+
 	selectRetryAt = `SELECT coalesce(min(retry_at), 0) FROM files WHERE folder_id = ? AND waiting <> '' AND retry_at > 0`
 	selectWaiting = `SELECT waiting, count(*) FROM files WHERE folder_id = ? AND waiting <> '' GROUP BY waiting`
 )

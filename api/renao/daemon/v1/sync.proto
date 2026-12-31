@@ -17,6 +17,10 @@ service SyncService {
   // parts, then ends.
   rpc ListChanges(ListChangesRequest) returns (stream ListChangesResponse);
 
+  // Lists the last files that were uploaded or downloaded, the newest first. There are never more
+  // than 1,000.
+  rpc ListFinished(ListFinishedRequest) returns (ListFinishedResponse);
+
   // Settles a file with two edits, or all of them in a folder. Sends what became of them, in
   // parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
   rpc Settle(SettleRequest) returns (stream SettleResponse);
@@ -38,6 +42,29 @@ message WatchSyncResponse {
   bool paused = 2;
   // How many bytes a second all uploads together may send. 0 is no limit.
   int64 upload_limit = 3;
+  // The server can't be reached. What changes here is still noticed.
+  bool offline = 4;
+  // When a file was last uploaded or downloaded, in seconds since 1970. 0 if none was yet.
+  int64 synced_at = 5;
+  // The files that are on their way, the largest first. Only the first 20.
+  repeated Transfer transfers = 6;
+  // In bytes a second. 0 if nothing is on its way, or if it's too soon to say.
+  int64 upload_speed = 7;
+  int64 download_speed = 8;
+  // It's another one when ListChanges or ListFinished may have something new.
+  int64 revision = 9;
+}
+
+// Transfer is a file that's on its way.
+message Transfer {
+  // The full path of the folder that syncs.
+  string folder = 1;
+  // Inside the folder, with /.
+  string path = 2;
+  bool download = 3;
+  // How many bytes there are already, with those that were there before.
+  int64 done = 4;
+  int64 total = 5;
 }
 
 message FolderSync {
@@ -66,6 +93,8 @@ message FolderSync {
   int64 to_download_bytes = 10;
   // Files that can't be downloaded for now. They aren't counted in to_download.
   int64 not_downloaded = 11;
+  // How much of the files that aren't on the server yet is left to send, without those that wait.
+  int64 to_upload_bytes = 12;
 }
 
 enum FolderPhase {
@@ -122,6 +151,27 @@ enum WaitReason {
   WAIT_REASON_UNWRITABLE = 7;
   // The account has no room for it.
   WAIT_REASON_STORAGE_FULL = 8;
+}
+
+message ListFinishedRequest {
+  // Only those since then, in seconds since 1970.
+  int64 since = 1;
+}
+
+message ListFinishedResponse {
+  repeated FinishedFile files = 1;
+}
+
+// FinishedFile is a file that was uploaded or downloaded.
+message FinishedFile {
+  // The full path of the folder that syncs.
+  string folder = 1;
+  // Where the file was inside the folder then, with /.
+  string path = 2;
+  int64 size = 3;
+  bool download = 4;
+  // In seconds since 1970.
+  int64 at = 5;
 }
 
 message SetPausedRequest {

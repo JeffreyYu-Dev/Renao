@@ -413,7 +413,7 @@ func TestTwoEditsInTheList(t *testing.T) {
 	if err := e.update(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if want := (State{Folder: tab.folder, Phase: Watching, Changes: len(want), Outdated: 5 + 650, Failing: 1}); state != want {
+	if want := (State{Folder: tab.folder, Phase: Watching, Changes: len(want), Outdated: 5 + 650, Failing: 1, ToUploadBytes: 1 + 650 + 1}); state != want {
 		t.Errorf("got %+v, want %+v", state, want)
 	}
 }

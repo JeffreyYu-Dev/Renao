@@ -264,6 +264,7 @@ func (u *uploader) resume(ctx context.Context, id string) error {
 // heard of it.
 func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) error {
 	p := newParcel(upload)
+	defer u.traffic.end(u)
 	err := u.try(ctx, p, isNew)
 	if errors.Is(err, ErrNotThere) { // it never heard of it, or the upload ran out
 		err = u.try(ctx, p, true)
@@ -333,6 +334,7 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 		return err
 	}
 	u.step("started")
+	u.traffic.begin(u, p.transfers(u.folder.Path, missing))
 	for {
 		if len(missing) > 0 && p.asked {
 			if err := u.notFinished(ctx, p); err != nil {
@@ -362,6 +364,9 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 		if len(missing) == 0 {
 			if len(files) != len(p.files) {
 				return fmt.Errorf("%w: %d answers for %d files", ErrInvalid, len(files), len(p.files))
+			}
+			for i, file := range p.files {
+				u.traffic.add(u, i, file.File.Stat.Size) // whatever was there already
 			}
 			u.step("finished")
 			if err := u.settle(ctx, p, files, nil); err != nil {
@@ -412,6 +417,9 @@ func (u *uploader) sendBatch(ctx context.Context, p *parcel, positions []int) (f
 			}
 			defer u.lane.leave()
 			if errs[i] = u.server.Send(ctx, link, bodies[i]); errs[i] == nil {
+				piece := p.pieces[positions[i]]
+				u.traffic.moved(false, len(bodies[i]))
+				u.traffic.add(u, piece.file, piece.bytes)
 				u.step("sent")
 			}
 		})
@@ -544,8 +552,12 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 				next = pathTaken(file.File, answer.FileID, now)
 			case outcomes != nil && reason == "":
 				next = accepted(file.sentFile, answer, now)
+				err = u.index.finished(ctx, tx, file.File.Path, file.File.Stat.Size, false)
 			default:
 				next = notSent(file.File, reason, retryAt(reason, time.Now()), now)
+			}
+			if err != nil {
+				return err
 			}
 			if next.ID == 0 {
 				err = u.index.removeRow(ctx, tx, now.ID)
@@ -565,8 +577,8 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 		return err
 	}
 	u.progress, u.stale = true, true
-	u.more() // also to download, because news may have waited for the answer
-	return u.tell(ctx, false)
+	u.more()                         // also to download, because news may have waited for the answer
+	return u.tell(ctx, u.lane.large) // or its bytes would seem to be left for a moment
 }
 
 // refusal returns why a file waits after the server's answer, or nothing if it took that.
@@ -591,8 +603,23 @@ type parcel struct {
 }
 
 type piece struct {
-	file   int
+	file   int // the first one that has it
 	offset int64
+	bytes  int64 // of that file, which can have it more than once
+}
+
+// transfers returns the files as they are if only these chunks are missing.
+func (p *parcel) transfers(folder string, missing []int) []Transfer {
+	files := make([]Transfer, len(p.files))
+	for i, file := range p.files {
+		size := file.File.Stat.Size
+		files[i] = Transfer{Folder: folder, Path: file.File.Path, Done: size, Total: size}
+	}
+	for _, position := range missing {
+		piece := p.pieces[position]
+		files[piece.file].Done -= piece.bytes
+	}
+	return files
 }
 
 func newParcel(u openUpload) *parcel {
@@ -612,7 +639,10 @@ func newParcel(u openUpload) *parcel {
 			if !known {
 				position = len(p.Chunks)
 				positions[chunk.Name] = position
-				p.Chunks, p.pieces = append(p.Chunks, chunk), append(p.pieces, piece{i, offset})
+				p.Chunks, p.pieces = append(p.Chunks, chunk), append(p.pieces, piece{file: i, offset: offset})
+			}
+			if p.pieces[position].file == i {
+				p.pieces[position].bytes += int64(chunk.Size)
 			}
 			next.Chunks = append(next.Chunks, position)
 			offset += int64(chunk.Size)

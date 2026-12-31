@@ -70,6 +70,7 @@ func state(g *Group, folder Folder) State {
 	states, _ := g.current()
 	for _, s := range states {
 		if s.Folder.ID == folder.ID {
+			s.revision, s.syncedAt = 0, 0 // others test these
 			return s
 		}
 	}

@@ -83,7 +83,7 @@ type receiver struct {
 
 // run downloads whatever there is, whenever it's woken, until ctx ends.
 func (r *receiver) run(ctx context.Context) {
-	r.work(ctx, job{what: "download", lane: r.lane, wake: r.wake, news: r.news, retryAt: r.index.newsRetryAt,
+	r.work(ctx, job{what: "download", who: r.downloader, lane: r.lane, wake: r.wake, news: r.news, retryAt: r.index.newsRetryAt,
 		everything: func(ctx context.Context) (bool, error) {
 			r.progress = false
 			err := r.everything(ctx)

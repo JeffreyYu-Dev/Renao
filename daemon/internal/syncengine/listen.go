@@ -2,6 +2,7 @@ package syncengine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -15,6 +16,7 @@ const longestSilence = time.Minute
 // listener hears which libraries change, for all folders, over one connection.
 type listener struct {
 	server Server
+	online func(bool) // is told whether the server can be reached
 
 	mu      sync.Mutex
 	folders map[string]map[*func(change int64)]bool // who wants to know, by library
@@ -23,7 +25,7 @@ type listener struct {
 }
 
 func newListener(server Server) *listener {
-	return &listener{server: server, folders: map[string]map[*func(int64)]bool{}, last: map[string]int64{}, changed: make(chan struct{})}
+	return &listener{server: server, online: func(bool) {}, folders: map[string]map[*func(int64)]bool{}, last: map[string]int64{}, changed: make(chan struct{})}
 }
 
 // add tells news the number of the library whenever that changes, and after each time that the
@@ -55,11 +57,14 @@ func (l *listener) tell() {
 func (l *listener) run(ctx context.Context, times timing) {
 	longest := min(times.longestRetry, longestSilence)
 	trouble := time.Duration(0)
+	failed := false
 	for ctx.Err() == nil {
 		l.mu.Lock()
 		libraries, changed := slices.Sorted(maps.Keys(l.folders)), l.changed
 		l.mu.Unlock()
 		if len(libraries) == 0 {
+			failed = false
+			l.online(true) // or there's no telling
 			select {
 			case <-ctx.Done():
 			case <-changed:
@@ -67,7 +72,7 @@ func (l *listener) run(ctx context.Context, times timing) {
 			continue
 		}
 		began := time.Now()
-		err := l.listen(ctx, libraries, changed)
+		answered, err := l.listen(ctx, libraries, changed)
 		select {
 		case <-ctx.Done():
 			return
@@ -76,6 +81,11 @@ func (l *listener) run(ctx context.Context, times timing) {
 			continue
 		default:
 		}
+		// Once is only a break, such as when the network changes.
+		if failed && !answered {
+			l.online(false)
+		}
+		failed = true
 		if trouble == 0 || time.Since(began) > longest {
 			slog.Warn("can't hear what changes for now", "err", err)
 			trouble = times.retry
@@ -90,8 +100,9 @@ func (l *listener) run(ctx context.Context, times timing) {
 	}
 }
 
-// listen has one connection, until it breaks, ctx ends or changed is closed.
-func (l *listener) listen(ctx context.Context, libraries []string, changed <-chan struct{}) error {
+// listen has one connection, until it breaks, ctx ends or changed is closed. answered says whether
+// the server said anything.
+func (l *listener) listen(ctx context.Context, libraries []string, changed <-chan struct{}) (answered bool, err error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() {
@@ -101,7 +112,14 @@ func (l *listener) listen(ctx context.Context, libraries []string, changed <-cha
 			stop()
 		}
 	}()
-	return l.server.Listen(ctx, libraries, l.hear)
+	err = l.server.Listen(ctx, libraries, func(library string, change int64) {
+		if !answered {
+			answered = true
+			l.online(true)
+		}
+		l.hear(library, change)
+	})
+	return answered || errors.Is(err, ErrNotThere) || errors.Is(err, ErrInvalid), err
 }
 
 func (l *listener) hear(library string, change int64) {

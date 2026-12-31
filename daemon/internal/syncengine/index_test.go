@@ -259,7 +259,10 @@ func TestLookingUpIsQuick(t *testing.T) {
 		"stuck":           {selectNewsStuck, []any{1}, []string{"SEARCH incoming USING COVERING INDEX incoming_waiting (folder_id=? AND waiting=?)"}},
 		"a free name": {freeName, []any{1, 1, "f", 9, false, "d", "a"}, []string{"SEARCH files USING INTEGER PRIMARY KEY (rowid=?)",
 			"SEARCH incoming USING INDEX sqlite_autoindex_incoming_1 (folder_id=? AND server_file=?)"}},
-		"waiting ones": {selectWaiting, []any{1}, []string{"SEARCH files USING COVERING INDEX files_waiting (folder_id=?)"}},
+		"bytes to upload": {selectToUploadBytes, []any{1}, []string{"SEARCH files USING INDEX files_changed (folder_id=?)"}},
+		"synced at":       {selectSynced, []any{1}, []string{"SEARCH finished USING COVERING INDEX finished_folder (folder_id=?)"}},
+		"finished before": {deleteFinished, []any{1}, []string{"SEARCH finished USING INTEGER PRIMARY KEY (rowid<?)"}},
+		"waiting ones":    {selectWaiting, []any{1}, []string{"SEARCH files USING COVERING INDEX files_waiting (folder_id=?)"}},
 	} {
 		steps := plan(t, db, test.query, test.args...)
 		for _, want := range test.want {

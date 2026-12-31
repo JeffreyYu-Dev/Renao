@@ -47,12 +47,12 @@ func TestGroup(t *testing.T) {
 	folders <- []Folder{a, away}
 	phases(State{Folder: a, Phase: Watching}, State{Folder: away, Phase: Away})
 	write(t, a.Path, "file")
-	phases(State{Folder: a, Phase: Watching, Changes: 1}, State{Folder: away, Phase: Away})
+	phases(State{Folder: a, Phase: Watching, Changes: 1, ToUploadBytes: 4}, State{Folder: away, Phase: Away})
 
 	folders <- []Folder{b, a}
-	phases(State{Folder: b, Phase: Watching}, State{Folder: a, Phase: Watching, Changes: 1})
+	phases(State{Folder: b, Phase: Watching}, State{Folder: a, Phase: Watching, Changes: 1, ToUploadBytes: 4})
 	write(t, b.Path, "one", "two")
-	phases(State{Folder: b, Phase: Watching, Changes: 2}, State{Folder: a, Phase: Watching, Changes: 1})
+	phases(State{Folder: b, Phase: Watching, Changes: 2, ToUploadBytes: 6}, State{Folder: a, Phase: Watching, Changes: 1, ToUploadBytes: 4})
 
 	var got []string
 	if err := g.Changes(t.Context(), func(folder string, files []Unsent) error {

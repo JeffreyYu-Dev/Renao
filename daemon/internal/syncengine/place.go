@@ -383,6 +383,9 @@ func (p *placer) savePut(ctx context.Context, tx *sql.Tx, g *ground, j *putJob) 
 	if err != nil {
 		return err
 	}
+	if err := p.index.finished(ctx, tx, now.Path, j.in.Size, true); err != nil {
+		return err
+	}
 	if err := p.index.release(ctx, tx, "", now.ID); err != nil {
 		return err
 	}

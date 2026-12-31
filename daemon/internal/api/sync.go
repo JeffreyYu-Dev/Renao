@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -21,6 +22,7 @@ type Sync interface {
 	SetPaused(ctx context.Context, paused bool) error
 	SetUploadLimit(ctx context.Context, bytes int64) error
 	Changes(ctx context.Context, each func(folder string, files []syncengine.Unsent) error) error
+	Finished(ctx context.Context, since time.Time) ([]syncengine.Finished, error)
 	Settle(ctx context.Context, path string, choice syncengine.Choice, computer string, each func(settled int, left []syncengine.Unsettled) error) error
 }
 
@@ -75,7 +77,14 @@ var settleProblems = map[syncengine.Problem]daemonv1.SettleProblem{
 
 func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.ServerStreamingServer[daemonv1.WatchSyncResponse]) error {
 	for now := range s.sync.Watch(stream.Context()) {
-		resp := &daemonv1.WatchSyncResponse{Paused: now.Paused, UploadLimit: now.UploadLimit}
+		resp := &daemonv1.WatchSyncResponse{Paused: now.Paused, UploadLimit: now.UploadLimit, Offline: now.Offline,
+			UploadSpeed: now.UploadSpeed, DownloadSpeed: now.DownloadSpeed, Revision: now.Revision}
+		if !now.SyncedAt.IsZero() {
+			resp.SyncedAt = now.SyncedAt.Unix()
+		}
+		for _, file := range now.Transfers {
+			resp.Transfers = append(resp.Transfers, &daemonv1.Transfer{Folder: file.Folder, Path: file.Path, Download: file.Download, Done: file.Done, Total: file.Total})
+		}
 		for _, state := range now.Folders {
 			resp.Folders = append(resp.Folders, &daemonv1.FolderSync{
 				Path:            state.Folder.Path,
@@ -89,6 +98,7 @@ func (s *syncService) WatchSync(_ *daemonv1.WatchSyncRequest, stream grpc.Server
 				ToDownload:      int64(state.ToDownload),
 				ToDownloadBytes: state.ToDownloadBytes,
 				NotDownloaded:   int64(state.NotDownloaded),
+				ToUploadBytes:   state.ToUploadBytes,
 			})
 		}
 		if err := stream.Send(resp); err != nil {
@@ -114,6 +124,18 @@ func (s *syncService) SetUploadLimit(ctx context.Context, req *daemonv1.SetUploa
 		return nil, err
 	}
 	return &daemonv1.SetUploadLimitResponse{}, nil
+}
+
+func (s *syncService) ListFinished(ctx context.Context, req *daemonv1.ListFinishedRequest) (*daemonv1.ListFinishedResponse, error) {
+	files, err := s.sync.Finished(ctx, time.Unix(req.GetSince(), 0))
+	if err != nil {
+		return nil, err
+	}
+	resp := &daemonv1.ListFinishedResponse{}
+	for _, file := range files {
+		resp.Files = append(resp.Files, &daemonv1.FinishedFile{Folder: file.Folder, Path: file.Path, Size: file.Size, Download: file.Download, At: file.At.Unix()})
+	}
+	return resp, nil
 }
 
 func (s *syncService) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.ServerStreamingServer[daemonv1.ListChangesResponse]) error {

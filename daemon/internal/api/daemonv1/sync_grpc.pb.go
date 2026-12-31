@@ -26,6 +26,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	SyncService_WatchSync_FullMethodName      = "/renao.daemon.v1.SyncService/WatchSync"
 	SyncService_ListChanges_FullMethodName    = "/renao.daemon.v1.SyncService/ListChanges"
+	SyncService_ListFinished_FullMethodName   = "/renao.daemon.v1.SyncService/ListFinished"
 	SyncService_Settle_FullMethodName         = "/renao.daemon.v1.SyncService/Settle"
 	SyncService_SetPaused_FullMethodName      = "/renao.daemon.v1.SyncService/SetPaused"
 	SyncService_SetUploadLimit_FullMethodName = "/renao.daemon.v1.SyncService/SetUploadLimit"
@@ -40,6 +41,9 @@ type SyncServiceClient interface {
 	// Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
 	// parts, then ends.
 	ListChanges(ctx context.Context, in *ListChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListChangesResponse], error)
+	// Lists the last files that were uploaded or downloaded, the newest first. There are never more
+	// than 1,000.
+	ListFinished(ctx context.Context, in *ListFinishedRequest, opts ...grpc.CallOption) (*ListFinishedResponse, error)
 	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
 	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
 	Settle(ctx context.Context, in *SettleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SettleResponse], error)
@@ -96,6 +100,16 @@ func (c *syncServiceClient) ListChanges(ctx context.Context, in *ListChangesRequ
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_ListChangesClient = grpc.ServerStreamingClient[ListChangesResponse]
 
+func (c *syncServiceClient) ListFinished(ctx context.Context, in *ListFinishedRequest, opts ...grpc.CallOption) (*ListFinishedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFinishedResponse)
+	err := c.cc.Invoke(ctx, SyncService_ListFinished_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *syncServiceClient) Settle(ctx context.Context, in *SettleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SettleResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &SyncService_ServiceDesc.Streams[2], SyncService_Settle_FullMethodName, cOpts...)
@@ -144,6 +158,9 @@ type SyncServiceServer interface {
 	// Lists what hasn't been uploaded yet, what has two edits, and what can't be downloaded, in
 	// parts, then ends.
 	ListChanges(*ListChangesRequest, grpc.ServerStreamingServer[ListChangesResponse]) error
+	// Lists the last files that were uploaded or downloaded, the newest first. There are never more
+	// than 1,000.
+	ListFinished(context.Context, *ListFinishedRequest) (*ListFinishedResponse, error)
 	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
 	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
 	Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error
@@ -167,6 +184,9 @@ func (UnimplementedSyncServiceServer) WatchSync(*WatchSyncRequest, grpc.ServerSt
 }
 func (UnimplementedSyncServiceServer) ListChanges(*ListChangesRequest, grpc.ServerStreamingServer[ListChangesResponse]) error {
 	return status.Error(codes.Unimplemented, "method ListChanges not implemented")
+}
+func (UnimplementedSyncServiceServer) ListFinished(context.Context, *ListFinishedRequest) (*ListFinishedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFinished not implemented")
 }
 func (UnimplementedSyncServiceServer) Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error {
 	return status.Error(codes.Unimplemented, "method Settle not implemented")
@@ -219,6 +239,24 @@ func _SyncService_ListChanges_Handler(srv interface{}, stream grpc.ServerStream)
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_ListChangesServer = grpc.ServerStreamingServer[ListChangesResponse]
+
+func _SyncService_ListFinished_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFinishedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SyncServiceServer).ListFinished(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SyncService_ListFinished_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SyncServiceServer).ListFinished(ctx, req.(*ListFinishedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
 
 func _SyncService_Settle_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(SettleRequest)
@@ -274,6 +312,10 @@ var SyncService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "renao.daemon.v1.SyncService",
 	HandlerType: (*SyncServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListFinished",
+			Handler:    _SyncService_ListFinished_Handler,
+		},
 		{
 			MethodName: "SetPaused",
 			Handler:    _SyncService_SetPaused_Handler,

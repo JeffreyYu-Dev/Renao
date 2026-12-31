@@ -147,7 +147,7 @@ func (u *uploads) start(ctx context.Context, e *engine) (wait func()) {
 
 // run uploads whatever there is, whenever it's woken, until ctx ends.
 func (s *sender) run(ctx context.Context) {
-	s.work(ctx, job{what: "upload", lane: s.lane, wake: s.wake, retryAt: s.index.retryAt,
+	s.work(ctx, job{what: "upload", who: s.uploader, lane: s.lane, wake: s.wake, retryAt: s.index.retryAt,
 		everything: func(ctx context.Context) (bool, error) {
 			s.progress = false
 			err := s.everything(ctx)

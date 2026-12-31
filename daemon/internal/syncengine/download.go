@@ -55,6 +55,7 @@ type download struct {
 	offsets []int64
 	missing map[chunks.Name][]int // which chunks have that name, for those that aren't there yet
 	out     bool                  // it can't be had for now, and its row says why
+	nth     int                   // which one of those that are fetched together
 }
 
 // replaces says whether the file is here already, in an older version.
@@ -74,6 +75,7 @@ func (d *downloader) get(ctx context.Context, files []wanted) (done []finished, 
 		}
 	}()
 	defer d.lane.room.forget(d)
+	defer d.traffic.end(d)
 	mode, err := d.prepare(files)
 	if err != nil {
 		return nil, err
@@ -82,6 +84,11 @@ func (d *downloader) get(ctx context.Context, files []wanted) (done []finished, 
 	if err != nil {
 		return nil, err
 	}
+	transfers := make([]Transfer, len(all))
+	for i, one := range all {
+		one.nth, transfers[i] = i, Transfer{Folder: d.folder.Path, Path: one.in.Path, Download: true, Total: one.in.Size}
+	}
+	d.traffic.begin(d, transfers)
 	if err := d.begin(ctx, tools, all); err != nil {
 		return nil, err
 	}
@@ -390,6 +397,7 @@ func (d *downloader) has(one *download, nth int) {
 		delete(one.missing, name)
 	}
 	d.arrived.Add(int64(one.chunks[nth].Size))
+	d.traffic.add(d, one.nth, int64(one.chunks[nth].Size))
 }
 
 // write puts a chunk wherever the file has it.
@@ -564,6 +572,7 @@ func (d *downloader) fetchAll(ctx context.Context, g *ground, sealer *chunks.Sea
 				broken(why)
 				return
 			}
+			d.traffic.moved(true, len(sealed))
 			data, why := sealer.Open(d.keys, d.library, name, sealed)
 			if why != nil {
 				errs[i] = why
