@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"server/internal/auth"
+	"server/internal/bucket"
 	"server/internal/keys"
 )
 
@@ -23,6 +24,7 @@ type Config struct {
 	WebURL            *url.URL
 	MobileRedirectURI string
 	Providers         map[string]auth.Provider
+	Bucket            bucket.Settings
 }
 
 // Load reads the settings, and reports everything that's wrong with them.
@@ -62,6 +64,18 @@ func Load() (Config, error) {
 		Providers:         map[string]auth.Provider{},
 	}
 	c.WebURL = origin("WEB_URL", c.PublicURL.String())
+
+	c.Bucket = bucket.Settings{
+		URL:    origin("BUCKET_URL", ""),
+		Region: cmp.Or(os.Getenv("BUCKET_REGION"), "auto"),
+		Name:   required("BUCKET_NAME"),
+		Key:    required("BUCKET_KEY"),
+		Secret: required("BUCKET_SECRET"),
+	}
+	c.Bucket.PublicURL = c.Bucket.URL
+	if os.Getenv("BUCKET_PUBLIC_URL") != "" {
+		c.Bucket.PublicURL = origin("BUCKET_PUBLIC_URL", "")
+	}
 
 	for _, p := range []struct {
 		name, env string

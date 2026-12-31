@@ -16,6 +16,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"server/internal/auth"
+	"server/internal/bucket"
 	"server/internal/config"
 	"server/internal/database"
 	"server/internal/httpapi"
@@ -70,6 +71,11 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("MASTER_KEY isn't the one that was used before: %w", err)
 	} else if err != nil {
 		return fmt.Errorf("check MASTER_KEY: %w", err)
+	}
+
+	chunks := bucket.New(cfg.Bucket)
+	if err := chunks.Check(ctx); err != nil {
+		slog.Error("files can't be uploaded", "err", err) // but people can sign in
 	}
 
 	service := auth.NewService(db, signer)

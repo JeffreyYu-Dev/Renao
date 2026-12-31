@@ -8,10 +8,19 @@ services:
       # connections from outside its container.
       DATABASE_URL: postgres://renao:renao@postgres:5432/renao
       ADDR: ":8080"
+      # The bucket has two addresses: one in Docker, and one that links are signed for.
+      BUCKET_URL: http://seaweedfs:8333
+      BUCKET_PUBLIC_URL: http://localhost:8333
+      BUCKET_REGION: auto
+      BUCKET_NAME: renao
+      BUCKET_KEY: renao
+      BUCKET_SECRET: renao-development
     ports:
       - "127.0.0.1:8080:8080" # only this computer can connect
     depends_on:
       postgres:
+        condition: service_healthy
+      seaweedfs:
         condition: service_healthy
 
   postgres:

@@ -10,17 +10,24 @@ func setAll(t *testing.T, env map[string]string) {
 	for _, name := range []string{
 		"ADDR", "DATABASE_URL", "JWT_SECRET", "MASTER_KEY", "PUBLIC_URL", "WEB_URL", "MOBILE_REDIRECT_URI",
 		"GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+		"BUCKET_URL", "BUCKET_PUBLIC_URL", "BUCKET_REGION", "BUCKET_NAME", "BUCKET_KEY", "BUCKET_SECRET",
 	} {
 		t.Setenv(name, env[name])
 	}
 }
 
-func TestLoad(t *testing.T) {
-	setAll(t, map[string]string{
+// good has everything that's required.
+func good() map[string]string {
+	return map[string]string{
 		"DATABASE_URL": "postgres://db", "JWT_SECRET": "secret", "PUBLIC_URL": "https://api.example.com",
 		"MASTER_KEY":       strings.Repeat("0a", 32),
 		"GITHUB_CLIENT_ID": "id", "GITHUB_CLIENT_SECRET": "secret",
-	})
+		"BUCKET_URL": "http://seaweedfs:8333", "BUCKET_NAME": "renao", "BUCKET_KEY": "key", "BUCKET_SECRET": "secret",
+	}
+}
+
+func TestLoad(t *testing.T) {
+	setAll(t, good())
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +49,8 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 	if err == nil {
 		t.Fatal("bad settings were accepted")
 	}
-	for _, want := range []string{"DATABASE_URL", "JWT_SECRET", "MASTER_KEY", "PUBLIC_URL", "GOOGLE_CLIENT_SECRET", "no sign-in provider"} {
+	for _, want := range []string{"DATABASE_URL", "JWT_SECRET", "MASTER_KEY", "PUBLIC_URL", "GOOGLE_CLIENT_SECRET", "no sign-in provider",
+		"BUCKET_URL", "BUCKET_NAME", "BUCKET_KEY", "BUCKET_SECRET"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error doesn't mention %s: %v", want, err)
 		}
@@ -58,5 +66,29 @@ func TestBadMasterKey(t *testing.T) {
 		} else if strings.Contains(err.Error(), bad) {
 			t.Error("the error has the key")
 		}
+	}
+}
+
+func TestBucket(t *testing.T) {
+	env := good()
+	setAll(t, env)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := c.Bucket
+	if b.URL.String() != "http://seaweedfs:8333" || b.PublicURL.String() != b.URL.String() || b.Region != "auto" ||
+		b.Name != "renao" || b.Key != "key" || b.Secret != "secret" {
+		t.Errorf("got %+v", b)
+	}
+	env["BUCKET_PUBLIC_URL"], env["BUCKET_REGION"] = "http://localhost:8333", "eu"
+	setAll(t, env)
+	if c, err = Load(); err != nil || c.Bucket.PublicURL.String() != "http://localhost:8333" || c.Bucket.Region != "eu" {
+		t.Errorf("got %+v, %v", c.Bucket, err)
+	}
+	env["BUCKET_PUBLIC_URL"] = "localhost:8333"
+	setAll(t, env)
+	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "BUCKET_PUBLIC_URL") {
+		t.Errorf("a bad address gave %v", err)
 	}
 }
