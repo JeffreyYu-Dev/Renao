@@ -91,6 +91,7 @@ All of it is in `client/src/`.
 | Home, Labels, Devices, Notes                                        | `home.rs`, `labels.rs`, `devices.rs`, `notes.rs` |
 | All files, Favourites, Syncing, history, Search, Ask, Team          | `screens.rs`                                     |
 | Signing in and out, and who is signed in                            | `sign_in.rs`                                     |
+| The steps after a first sign-in, and making pictures small          | `setup.rs`, `picture.rs`                         |
 | Working in a file with others                                       | `together.rs`, `people.rs`, `blocks.rs`          |
 | Right-click menus, and commands shared with buttons and shortcuts   | `menus.rs`                                       |
 | Dialogs                                                             | `dialogs.rs`, and `settings.rs` for Settings     |

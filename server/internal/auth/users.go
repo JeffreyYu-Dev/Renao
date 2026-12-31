@@ -15,8 +15,36 @@ type User struct {
 	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
 	Email     string    `json:"email"`
-	AvatarURL string    `json:"avatar_url"`
-	CreatedAt time.Time `json:"created_at"`
+	AvatarURL string    `json:"avatar_url"` // empty without a picture
+	// OwnPicture is true once they've chosen or removed a picture themselves.
+	OwnPicture bool `json:"own_picture"`
+	// PictureID is the picture they chose, which this server has. AvatarURL is
+	// empty until whoever knows the server's address fills it in.
+	PictureID *uuid.UUID `json:"-"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+// userColumns and userFields go together in a query on users and their pictures.
+const userColumns = `users.id, users.name, users.email, users.avatar_url, users.own_picture, pictures.id, users.created_at`
+
+func (u *User) userFields() []any {
+	return []any{&u.ID, &u.Name, &u.Email, &u.AvatarURL, &u.OwnPicture, &u.PictureID, &u.CreatedAt}
+}
+
+// User returns the user with the given id.
+func (s *Service) User(ctx context.Context, id uuid.UUID) (User, error) {
+	var u User
+	err := s.db.QueryRow(ctx, `
+		SELECT `+userColumns+`
+		FROM users LEFT JOIN pictures ON pictures.user_id = users.id
+		WHERE users.id = $1`, id).Scan(u.userFields()...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("get user: %w", err)
+	}
+	return u, nil
 }
 
 // Profile is what a provider says about the person who signed in.
@@ -39,7 +67,10 @@ func (s *Service) SignIn(ctx context.Context, profile Profile) (uuid.UUID, error
 	var userID uuid.UUID
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			UPDATE users SET name = $3, avatar_url = $4, updated_at = $5
+			UPDATE users SET
+				name = CASE WHEN own_name THEN name ELSE $3 END,
+				avatar_url = CASE WHEN own_picture THEN avatar_url ELSE $4 END,
+				updated_at = $5
 			FROM identities
 			WHERE identities.user_id = users.id AND provider = $1 AND provider_user_id = $2
 			RETURNING users.id`,

@@ -1,0 +1,50 @@
+// The folders that sync on this computer.
+//
+// Add fields and calls freely, but never reuse or renumber them: an app and a
+// daemon of different ages have to understand each other.
+
+syntax = "proto3";
+
+package renao.daemon.v1;
+
+option go_package = "daemon/internal/api/daemonv1";
+
+service FolderService {
+  // Tells whether the daemon can open a folder, and changes nothing. An app that
+  // can open it says little, because the system lets each program in by itself.
+  rpc CheckFolder(CheckFolderRequest) returns (CheckFolderResponse);
+
+  // Replaces the folders, and syncs the new ones from now on. None at all is a
+  // choice too.
+  rpc SetFolders(SetFoldersRequest) returns (SetFoldersResponse);
+
+  // Sends the folders, then sends them again on each change.
+  rpc WatchFolders(WatchFoldersRequest) returns (stream WatchFoldersResponse);
+}
+
+message CheckFolderRequest {
+  // The full path.
+  string path = 1;
+}
+
+message CheckFolderResponse {
+  bool can_open = 1;
+}
+
+message SetFoldersRequest {
+  // Full paths.
+  repeated string paths = 1;
+}
+
+message SetFoldersResponse {
+  // The first folder that can't be opened. If there is one, nothing changed.
+  string cant_open = 1;
+}
+
+message WatchFoldersRequest {}
+
+message WatchFoldersResponse {
+  repeated string paths = 1;
+  // Somebody has set the folders on this computer, even if to none.
+  bool chosen = 2;
+}

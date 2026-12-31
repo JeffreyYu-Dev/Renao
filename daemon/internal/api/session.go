@@ -11,11 +11,15 @@ import (
 	"daemon/internal/session"
 )
 
-// Session is what the API needs to sign this computer in and out.
+// Session is what the API needs to sign this computer in and out, and to change
+// who is signed in.
 type Session interface {
 	StartSignIn(provider string) (page string, err error)
 	SignOut(ctx context.Context) (endedOnServer bool, err error)
 	Watch(ctx context.Context) <-chan session.Status
+	SetName(ctx context.Context, name string) error
+	SetPicture(ctx context.Context, picture []byte) error
+	Picture(ctx context.Context) ([]byte, error)
 }
 
 type sessionService struct {
@@ -57,6 +61,28 @@ func (s *sessionService) WatchSession(_ *daemonv1.WatchSessionRequest, stream gr
 	return nil
 }
 
+func (s *sessionService) SetName(ctx context.Context, req *daemonv1.SetNameRequest) (*daemonv1.SetNameResponse, error) {
+	if err := s.session.SetName(ctx, req.GetName()); err != nil {
+		return nil, err
+	}
+	return &daemonv1.SetNameResponse{}, nil
+}
+
+func (s *sessionService) SetPicture(ctx context.Context, req *daemonv1.SetPictureRequest) (*daemonv1.SetPictureResponse, error) {
+	if err := s.session.SetPicture(ctx, req.GetImage()); err != nil {
+		return nil, err
+	}
+	return &daemonv1.SetPictureResponse{}, nil
+}
+
+func (s *sessionService) GetPicture(ctx context.Context, _ *daemonv1.GetPictureRequest) (*daemonv1.GetPictureResponse, error) {
+	picture, err := s.session.Picture(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &daemonv1.GetPictureResponse{Image: picture}, nil
+}
+
 func sessionToProto(s session.Status) *daemonv1.Session {
 	out := &daemonv1.Session{Failure: failureToProto(s.Failure)}
 	switch s.State {
@@ -77,7 +103,7 @@ func userToProto(u session.User) *daemonv1.User {
 	if u == (session.User{}) {
 		return nil
 	}
-	return &daemonv1.User{Id: u.ID, Name: u.Name, Email: u.Email}
+	return &daemonv1.User{Id: u.ID, Name: u.Name, Email: u.Email, Picture: u.Picture, OwnPicture: u.OwnPicture}
 }
 
 func failureToProto(f session.Failure) daemonv1.SignInFailure {

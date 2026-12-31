@@ -12,9 +12,11 @@ mod labels;
 mod menus;
 mod notes;
 mod people;
+mod picture;
 mod screens;
 mod settings;
 mod sidebar;
+mod setup;
 mod sign_in;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
@@ -38,6 +40,7 @@ use gpui::{
     size,
 };
 use menus::{Act, Menu};
+use setup::Setup;
 use sign_in::SignIn;
 use ui::*;
 
@@ -123,6 +126,8 @@ enum Screen {
     Search,
     Ask,
     SignIn,
+    /// The steps after the first sign-in.
+    Setup,
 }
 
 struct Input {
@@ -133,9 +138,10 @@ struct Input {
 }
 
 /// Every text field, by id.
-const INPUTS: [&str; 18] = [
+const INPUTS: [&str; 19] = [
     "search", "ask", "invite", "share", "command", "naming", "library", "label", "rule", "email", "find-folder",
     "theme", "background", "text", "accent", "write", "reply", "find-card",
+    "your-name",
 ];
 
 /// What the open name field is for.
@@ -192,6 +198,7 @@ impl Toast {
 struct Renao {
     data: Data,
     sign_in: SignIn,
+    setup: Setup,
     screen: Screen,
     /// Where the back and forward buttons lead.
     back: Vec<Spot>,
@@ -283,6 +290,7 @@ impl Renao {
         Self {
             data,
             sign_in: SignIn::default(),
+            setup: Setup::default(),
             screen: Screen::Home,
             back: Vec::new(),
             forward: Vec::new(),
@@ -331,6 +339,11 @@ impl Renao {
             moving: false,
             viewport: window.viewport_size(),
         }
+    }
+
+    /// Past signing in and setting up.
+    fn in_app(&self) -> bool {
+        !matches!(self.screen, Screen::SignIn | Screen::Setup)
     }
 
     fn has_rail(&self) -> bool {
@@ -717,6 +730,7 @@ impl Renao {
             "label" => self.create_label(),
             "rule" => self.create_rule(),
             "theme" => self.save_theme(),
+            "your-name" => self.save_profile(cx),
             _ => {}
         }
     }
@@ -790,6 +804,7 @@ impl Render for Renao {
         if !cx.has_active_drag() {
             self.dropping = None;
             self.over = None;
+            self.setup.over = None;
         }
         if let Some(toast) = self.toast.as_mut().filter(|t| t.timer.is_none()) {
             toast.timer = Some(cx.spawn(async move |this, cx| {
@@ -809,7 +824,9 @@ impl Render for Renao {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.act(Act::Settings, window, cx);
+                if this.in_app() {
+                    this.act(Act::Settings, window, cx);
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
@@ -837,6 +854,9 @@ impl Render for Renao {
         if self.screen == Screen::SignIn {
             return root.child(self.sign_in_screen(cx));
         }
+        if self.screen == Screen::Setup {
+            return root.child(self.setup_screen(window, cx));
+        }
 
         let screen = match self.screen.clone() {
             Screen::Home => self.home(cx),
@@ -856,7 +876,7 @@ impl Render for Renao {
             Screen::Together(file) => self.together(&file, window, cx),
             Screen::Deleted => self.recently_deleted(cx),
             Screen::Search => self.search(window, cx),
-            Screen::Ask | Screen::SignIn => self.ask(window, cx),
+            Screen::Ask | Screen::SignIn | Screen::Setup => self.ask(window, cx),
         };
         let rail = self.has_rail();
         // Each page gets its own id, and with it its own scroll position. The

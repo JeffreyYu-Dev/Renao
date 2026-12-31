@@ -1,0 +1,238 @@
+package syncengine
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"daemon/internal/database"
+)
+
+func newDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := database.Open(t.Context(), filepath.Join(t.TempDir(), "renao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// newIndex adds a folder to db.
+func newIndex(t *testing.T, db *sql.DB, folder string) index {
+	t.Helper()
+	x := index{db: db}
+	err := db.QueryRow(`INSERT INTO folders (path, position) VALUES (?, 0) RETURNING id`, folder).Scan(&x.folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func apply(t *testing.T, x index, u update) {
+	t.Helper()
+	if err := x.apply(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// expectFiles compares files in path order. Ids are left out if want has none.
+func expectFiles(t *testing.T, got []File, err error, want ...File) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = slices.SortedFunc(slices.Values(got), func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
+	for i := range got {
+		if i < len(want) && want[i].ID == 0 {
+			got[i].ID = 0
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func paths(files []File) []string {
+	var all []string
+	for _, f := range files {
+		all = append(all, f.Path)
+	}
+	slices.Sort(all)
+	return all
+}
+
+func TestIndex(t *testing.T) {
+	db := newDatabase(t)
+	x, other := newIndex(t, db, "/x"), newIndex(t, db, "/other")
+	apply(t, other, update{save: []File{{0, "a", stat(9), Added, ""}}})
+
+	executable := Stat{Size: 1, ModifiedNS: -2, Inode: -3, Executable: true}
+	apply(t, x, update{save: []File{{0, "a", executable, Added, ""}, {0, "d/b", stat(2), None, ""}}})
+	files, err := x.all(t.Context())
+	expectFiles(t, files, err, File{0, "a", executable, Added, ""}, File{0, "d/b", stat(2), None, ""})
+	if n, err := x.count(t.Context()); err != nil || n != 1 {
+		t.Errorf("count: got %d, %v, want 1", n, err)
+	}
+
+	a, b := files[0], files[1]
+	if a.Path != "a" {
+		a, b = b, a
+	}
+	b.Path, b.Change, b.MovedFrom = "a", Moved, "d/b" // takes the place of the one that goes
+	apply(t, x, update{save: []File{b}, remove: []int64{a.ID}})
+	files, err = x.all(t.Context())
+	expectFiles(t, files, err, b)
+
+	files, err = other.all(t.Context())
+	expectFiles(t, files, err, File{0, "a", stat(9), Added, ""})
+}
+
+// all returns every file in the table.
+func (x index) all(ctx context.Context) ([]File, error) {
+	return x.query(ctx, selectFiles, x.folder)
+}
+
+func TestPartsOfTheTable(t *testing.T) {
+	db := newDatabase(t)
+	x, other := newIndex(t, db, "/x"), newIndex(t, db, "/other")
+	var u update
+	for i, p := range []string{"a", "a.txt", "a/b/c", "a/b/d/e", "a/x", "a-b/x", "a0", "a0/x", "ab/c", "é/f/g",
+		"it's 100%_/x", "it's 100%_y/x"} {
+		u.save = append(u.save, File{0, p, stat(int64(i)), None, ""})
+	}
+	apply(t, x, u)
+	apply(t, x, update{save: []File{{0, "a/was", stat(99), Deleted, ""}}})
+	apply(t, other, update{save: []File{{0, "a/other/x", stat(1), None, ""}}})
+
+	files, err := x.all(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := map[int64]string{}
+	for _, f := range files {
+		path[f.ID] = f.Path
+	}
+	for _, test := range []struct {
+		dir                  string
+		in, folders, present []string // present: anywhere in it, without what's deleted
+	}{
+		{"", []string{"a", "a.txt", "a0"}, []string{"a", "a-b", "a0", "ab", "it's 100%_", "it's 100%_y", "é"}, nil},
+		{"a", []string{"a/was", "a/x"}, []string{"b"}, []string{"a/b/c", "a/b/d/e", "a/x"}},
+		{"a/b", []string{"a/b/c"}, []string{"d"}, []string{"a/b/c", "a/b/d/e"}},
+		{"it's 100%_", []string{"it's 100%_/x"}, nil, []string{"it's 100%_/x"}},
+		{"é", nil, []string{"f"}, []string{"é/f/g"}},
+		{"none", nil, nil, nil},
+	} {
+		files, err := x.in(t.Context(), test.dir)
+		if got := paths(files); err != nil || !slices.Equal(got, test.in) {
+			t.Errorf("in %q: got %q, %v, want %q", test.dir, got, err, test.in)
+		}
+		folders, err := x.folders(t.Context(), test.dir)
+		slices.Sort(folders)
+		if folders = slices.Compact(folders); err != nil || !slices.Equal(folders, test.folders) {
+			t.Errorf("folders in %q: got %q, %v, want %q", test.dir, folders, err, test.folders)
+		}
+		if test.dir == "" {
+			continue // only asked about folders that are gone
+		}
+		ids, err := x.present(t.Context(), test.dir)
+		var got []string
+		for _, id := range ids {
+			got = append(got, path[id])
+		}
+		if slices.Sort(got); err != nil || !slices.Equal(got, test.present) {
+			t.Errorf("anywhere in %q: got %q, %v, want %q", test.dir, got, err, test.present)
+		}
+	}
+}
+
+func TestApplyIsWhole(t *testing.T) {
+	x := newIndex(t, newDatabase(t), "/x")
+	apply(t, x, update{save: []File{{0, "a", stat(1), None, ""}}})
+	err := x.apply(t.Context(), update{save: []File{{0, "b", stat(2), Added, ""}, {0, "c", stat(3), "nonsense", ""}}})
+	if err == nil {
+		t.Error("nonsense was saved")
+	}
+	files, err := x.all(t.Context())
+	expectFiles(t, files, err, File{0, "a", stat(1), None, ""})
+}
+
+func TestChangedInParts(t *testing.T) {
+	x := newIndex(t, newDatabase(t), "/x")
+	var u update
+	for i := range 1203 {
+		p := fmt.Sprintf("%d/%d", i%7, i)
+		u.save = append(u.save, File{0, p, stat(int64(i)), Added, ""}, File{0, p + ".same", stat(int64(i)), None, ""})
+	}
+	apply(t, x, u)
+
+	var got []string
+	var after File
+	for {
+		part, err := x.changed(t.Context(), after, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(part) == 0 {
+			break
+		}
+		for _, f := range part {
+			got = append(got, f.Path)
+		}
+		after = part[len(part)-1]
+	}
+	if len(got) != 1203 || len(slices.Compact(slices.Sorted(slices.Values(got)))) != 1203 {
+		t.Errorf("got %d, some of them more than once", len(got))
+	}
+}
+
+func TestFolderGone(t *testing.T) {
+	db := newDatabase(t)
+	x := newIndex(t, db, "/x")
+	apply(t, x, update{save: []File{{0, "a", stat(1), None, ""}}})
+	if _, err := db.Exec(`DELETE FROM folders`); err != nil {
+		t.Fatal(err)
+	}
+	files, err := x.all(t.Context())
+	expectFiles(t, files, err)
+}
+
+// Looking files up by id mustn't read the whole table, because it happens for each batch.
+func TestLookingUpIsQuick(t *testing.T) {
+	db := newDatabase(t)
+	for name, test := range map[string]struct {
+		query string
+		args  []any
+		want  []string // how each table is searched
+	}{
+		"by id": {selectByID, []any{1, "[1]"}, []string{"SEARCH files USING INTEGER PRIMARY KEY (rowid=?)"}},
+		"twins": {selectTwins, []any{"[1]", 1}, []string{"SEARCH f USING INTEGER PRIMARY KEY (rowid=?)",
+			"SEARCH twin USING INDEX files_added (folder_id=? AND inode=?)"}},
+	} {
+		rows, err := db.Query("EXPLAIN QUERY PLAN "+test.query, test.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var step string
+			if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, step)
+		}
+		rows.Close()
+		for _, want := range test.want {
+			if !slices.Contains(plan, want) {
+				t.Errorf("%s: got %q, want %q", name, plan, want)
+			}
+		}
+	}
+}

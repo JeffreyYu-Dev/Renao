@@ -1,4 +1,4 @@
-// Command daemon syncs a folder on this computer in the background. The app and
+// Command daemon syncs folders on this computer in the background. The app and
 // the renao command control it over a local socket.
 package main
 
@@ -9,12 +9,15 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"google.golang.org/grpc"
 
 	"daemon/internal/api"
 	"daemon/internal/config"
+	"daemon/internal/database"
+	"daemon/internal/folders"
 	"daemon/internal/session"
 	"daemon/internal/socket"
 	"daemon/internal/syncengine"
@@ -25,7 +28,7 @@ const usage = `usage: daemon
 Runs until it's stopped. To sign in or out, use renao.
 
 RENAO_SERVER_URL is the server, http://localhost:8080 if not set.
-RENAO_SYNC_FOLDER is the folder, ~/Documents/sync-folder if not set.
+RENAO_SYNC_FOLDER is a folder to sync until some are chosen in the app.
 RENAO_SOCKET is where other programs reach the daemon.`
 
 func main() {
@@ -59,11 +62,32 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if err != nil {
 		return err
 	}
-	go syncFolder(ctx, cfg.SyncFolder)
+	defer listener.Close()
+	// After the socket, so that only one daemon uses the database.
+	db, err := database.Open(ctx, cfg.Database)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var first []string
+	if cfg.SyncFolder != "" {
+		first = append(first, cfg.SyncFolder)
+	}
+	chosen, err := folders.Open(ctx, db, first...)
+	if err != nil {
+		return err
+	}
+	group := syncengine.NewGroup(db)
+	// It has to be done before the database closes.
+	var syncing sync.WaitGroup
+	defer syncing.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	syncing.Go(func() { group.Run(ctx, roots(chosen.Watch(ctx))) })
 
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
-	srv := api.NewServer(account)
+	srv := api.NewServer(account, chosen, group)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
 
@@ -74,14 +98,18 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	return nil
 }
 
-// syncFolder syncs until ctx ends. A problem with the folder is only logged, so
-// that signing in keeps working.
-func syncFolder(ctx context.Context, folder string) {
-	engine, err := syncengine.New(folder)
-	if err == nil {
-		err = engine.Run(ctx)
-	}
-	if err != nil {
-		slog.Error("not syncing", "err", err)
-	}
+// roots tells the sync engine which folders to sync, until chosen closes.
+func roots(chosen <-chan folders.Status) <-chan []syncengine.Folder {
+	out := make(chan []syncengine.Folder)
+	go func() {
+		defer close(out)
+		for status := range chosen {
+			var list []syncengine.Folder
+			for _, folder := range status.Roots() {
+				list = append(list, syncengine.Folder(folder))
+			}
+			out <- list
+		}
+	}()
+	return out
 }

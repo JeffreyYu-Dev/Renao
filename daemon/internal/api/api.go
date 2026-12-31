@@ -16,7 +16,7 @@ import (
 )
 
 // NewServer returns a server with a service for each feature.
-func NewServer(s Session) *grpc.Server {
+func NewServer(s Session, f Folders, y Sync) *grpc.Server {
 	srv := grpc.NewServer(
 		grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handle grpc.UnaryHandler) (resp any, err error) {
 			defer contain(info.FullMethod, &err)
@@ -28,6 +28,8 @@ func NewServer(s Session) *grpc.Server {
 		}),
 	)
 	daemonv1.RegisterSessionServiceServer(srv, &sessionService{session: s})
+	daemonv1.RegisterFolderServiceServer(srv, &folderService{folders: f})
+	daemonv1.RegisterSyncServiceServer(srv, &syncService{sync: y})
 	return srv
 }
 

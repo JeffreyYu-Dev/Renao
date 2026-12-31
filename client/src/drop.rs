@@ -97,7 +97,7 @@ const PAUSE: Duration = Duration::from_millis(800);
 impl Renao {
     /// Another app's files moved over the window.
     pub fn files_over_window(&mut self, e: &DragMoveEvent<ExternalPaths>, _: &mut Window, cx: &mut Context<Self>) {
-        if self.dropping.is_some() || self.dialog.is_some() || self.screen == Screen::SignIn {
+        if self.dropping.is_some() || self.dialog.is_some() || !self.in_app() {
             return;
         }
         let items = dropped(e.drag(cx).paths());

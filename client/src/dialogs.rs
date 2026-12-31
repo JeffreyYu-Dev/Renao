@@ -818,6 +818,7 @@ impl Renao {
                         role: role.clone(),
                         status: SharedString::default(),
                         photo: None,
+                        picture: None,
                         here: false,
                         about: SharedString::default(),
                         device: None,

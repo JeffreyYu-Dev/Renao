@@ -1,4 +1,4 @@
-// Signing this computer in and out.
+// Signing this computer in and out, and who is signed in.
 //
 // Add fields and calls freely, but never reuse or renumber them: an app and a
 // daemon of different ages have to understand each other.
@@ -27,6 +27,9 @@ const (
 	SessionService_StartSignIn_FullMethodName  = "/renao.daemon.v1.SessionService/StartSignIn"
 	SessionService_SignOut_FullMethodName      = "/renao.daemon.v1.SessionService/SignOut"
 	SessionService_WatchSession_FullMethodName = "/renao.daemon.v1.SessionService/WatchSession"
+	SessionService_SetName_FullMethodName      = "/renao.daemon.v1.SessionService/SetName"
+	SessionService_SetPicture_FullMethodName   = "/renao.daemon.v1.SessionService/SetPicture"
+	SessionService_GetPicture_FullMethodName   = "/renao.daemon.v1.SessionService/GetPicture"
 )
 
 // SessionServiceClient is the client API for SessionService service.
@@ -41,6 +44,13 @@ type SessionServiceClient interface {
 	// Checks with the server, sends the session, then sends it again on each
 	// change.
 	WatchSession(ctx context.Context, in *WatchSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSessionResponse], error)
+	// Changes the user's name on the server. Everyone who watches hears of it.
+	SetName(ctx context.Context, in *SetNameRequest, opts ...grpc.CallOption) (*SetNameResponse, error)
+	// Changes or removes the user's picture on the server. Everyone who watches
+	// hears of it.
+	SetPicture(ctx context.Context, in *SetPictureRequest, opts ...grpc.CallOption) (*SetPictureResponse, error)
+	// Returns the picture that User.picture names.
+	GetPicture(ctx context.Context, in *GetPictureRequest, opts ...grpc.CallOption) (*GetPictureResponse, error)
 }
 
 type sessionServiceClient struct {
@@ -90,6 +100,36 @@ func (c *sessionServiceClient) WatchSession(ctx context.Context, in *WatchSessio
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SessionService_WatchSessionClient = grpc.ServerStreamingClient[WatchSessionResponse]
 
+func (c *sessionServiceClient) SetName(ctx context.Context, in *SetNameRequest, opts ...grpc.CallOption) (*SetNameResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetNameResponse)
+	err := c.cc.Invoke(ctx, SessionService_SetName_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sessionServiceClient) SetPicture(ctx context.Context, in *SetPictureRequest, opts ...grpc.CallOption) (*SetPictureResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetPictureResponse)
+	err := c.cc.Invoke(ctx, SessionService_SetPicture_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sessionServiceClient) GetPicture(ctx context.Context, in *GetPictureRequest, opts ...grpc.CallOption) (*GetPictureResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPictureResponse)
+	err := c.cc.Invoke(ctx, SessionService_GetPicture_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SessionServiceServer is the server API for SessionService service.
 // All implementations must embed UnimplementedSessionServiceServer
 // for forward compatibility.
@@ -102,6 +142,13 @@ type SessionServiceServer interface {
 	// Checks with the server, sends the session, then sends it again on each
 	// change.
 	WatchSession(*WatchSessionRequest, grpc.ServerStreamingServer[WatchSessionResponse]) error
+	// Changes the user's name on the server. Everyone who watches hears of it.
+	SetName(context.Context, *SetNameRequest) (*SetNameResponse, error)
+	// Changes or removes the user's picture on the server. Everyone who watches
+	// hears of it.
+	SetPicture(context.Context, *SetPictureRequest) (*SetPictureResponse, error)
+	// Returns the picture that User.picture names.
+	GetPicture(context.Context, *GetPictureRequest) (*GetPictureResponse, error)
 	mustEmbedUnimplementedSessionServiceServer()
 }
 
@@ -120,6 +167,15 @@ func (UnimplementedSessionServiceServer) SignOut(context.Context, *SignOutReques
 }
 func (UnimplementedSessionServiceServer) WatchSession(*WatchSessionRequest, grpc.ServerStreamingServer[WatchSessionResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSession not implemented")
+}
+func (UnimplementedSessionServiceServer) SetName(context.Context, *SetNameRequest) (*SetNameResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetName not implemented")
+}
+func (UnimplementedSessionServiceServer) SetPicture(context.Context, *SetPictureRequest) (*SetPictureResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetPicture not implemented")
+}
+func (UnimplementedSessionServiceServer) GetPicture(context.Context, *GetPictureRequest) (*GetPictureResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPicture not implemented")
 }
 func (UnimplementedSessionServiceServer) mustEmbedUnimplementedSessionServiceServer() {}
 func (UnimplementedSessionServiceServer) testEmbeddedByValue()                        {}
@@ -189,6 +245,60 @@ func _SessionService_WatchSession_Handler(srv interface{}, stream grpc.ServerStr
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SessionService_WatchSessionServer = grpc.ServerStreamingServer[WatchSessionResponse]
 
+func _SessionService_SetName_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetNameRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).SetName(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_SetName_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).SetName(ctx, req.(*SetNameRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SessionService_SetPicture_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetPictureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).SetPicture(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_SetPicture_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).SetPicture(ctx, req.(*SetPictureRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SessionService_GetPicture_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPictureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).GetPicture(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_GetPicture_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).GetPicture(ctx, req.(*GetPictureRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SessionService_ServiceDesc is the grpc.ServiceDesc for SessionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -203,6 +313,18 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SignOut",
 			Handler:    _SessionService_SignOut_Handler,
+		},
+		{
+			MethodName: "SetName",
+			Handler:    _SessionService_SetName_Handler,
+		},
+		{
+			MethodName: "SetPicture",
+			Handler:    _SessionService_SetPicture_Handler,
+		},
+		{
+			MethodName: "GetPicture",
+			Handler:    _SessionService_GetPicture_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

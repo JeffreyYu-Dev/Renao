@@ -1,107 +1,318 @@
-// Package syncengine watches a folder and splits the files that change in it
-// into chunks.
+// Package syncengine notices what changes in the chosen folders.
+//
+// It remembers what every file looked like, and compares that with what's there.
+// Events only say where to look, because they get lost, and none come while the
+// daemon is off.
 package syncengine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"fmt"
-	"io"
-	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
-
-	"github.com/rjeczalik/notify"
-
-	"daemon/internal/mincdchash4"
+	"maps"
+	"path"
+	"runtime/debug"
+	"strings"
+	"time"
 )
+
+// Folder is one to sync.
+type Folder struct {
+	ID     int64
+	Path   string
+	Marker string // see MakeMarker
+}
+
+// Phase is what an engine is doing.
+type Phase int
 
 const (
-	minChunkSize = 16 << 10
-	maxChunkSize = 64 << 10
-
-	// eventBuffer is how many events can wait. More than that are dropped.
-	eventBuffer = 1024
+	Looking  Phase = iota // at everything, for the first time
+	Watching              // knows what changed, and hears of more
+	Away                  // the folder isn't there
 )
 
-// Engine syncs one folder.
-type Engine struct {
-	folder  string
-	chunker *mincdchash4.Chunker
+// State is how things are with a folder.
+type State struct {
+	Folder     Folder
+	Phase      Phase
+	Changes    int // files that have to be uploaded
+	Skipped    int // links and other things that can't sync
+	Unreadable int // folders that the daemon isn't allowed in
 }
 
-// New returns an Engine for folder, which must exist.
-func New(folder string) (*Engine, error) {
-	folder, err := filepath.Abs(folder)
-	if err != nil {
-		return nil, fmt.Errorf("sync folder: %w", err)
-	}
-	// Events come with the real path, so links have to be followed first.
-	if folder, err = filepath.EvalSymlinks(folder); err != nil {
-		return nil, fmt.Errorf("sync folder: %w", err)
-	}
-	chunker, err := mincdchash4.New(minChunkSize, maxChunkSize)
-	if err != nil {
-		return nil, err
-	}
-	return &Engine{folder: folder, chunker: chunker}, nil
+// timing is how long an engine waits for things.
+type timing struct {
+	quiet      time.Duration // after a change to a file
+	longest    time.Duration // for a file that keeps changing
+	marker     time.Duration // between checks that the folder is there
+	everything time.Duration // between looks at everything
+	unwatched  time.Duration // the same, if there are no events
 }
 
-// Run watches the folder until ctx ends.
-func (e *Engine) Run(ctx context.Context) error {
-	events := make(chan notify.EventInfo, eventBuffer)
-	if err := notify.Watch(filepath.Join(e.folder, "..."), events, notify.All); err != nil {
-		return fmt.Errorf("watch %s: %w", e.folder, err)
-	}
-	defer notify.Stop(events)
-	slog.Info("watching", "folder", e.folder)
+var usual = timing{
+	quiet:      2 * time.Second,
+	longest:    5 * time.Minute,
+	marker:     30 * time.Second,
+	everything: 6 * time.Hour,
+	unwatched:  10 * time.Minute,
+}
 
+// manyFiles is how many a look has to compare before its memory is worth freeing.
+const manyFiles = 1000
+
+var errAway = errors.New("the folder isn't there")
+
+// engine syncs one folder.
+type engine struct {
+	folder Folder
+	index  index
+	times  timing
+	report func(State)
+	batch  int
+	gone   <-chan struct{} // closed when the folder goes away. Nil without a watcher
+	looked func()          // for tests, whenever what was found is about to be used
+
+	looker  looker
+	queue   *queue
+	state   State
+	leftOut leftOut
+
+	compared int // files in the last look
+}
+
+func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *engine {
+	return &engine{
+		folder:  folder,
+		index:   index{db: db, folder: folder.ID},
+		times:   times,
+		report:  report,
+		batch:   batchSize,
+		looked:  func() {},
+		looker:  looker{root: folder.Path, quiet: times.quiet},
+		queue:   newQueue(times.quiet, times.longest),
+		state:   State{Folder: folder},
+		leftOut: newLeftOut(),
+	}
+}
+
+// run syncs the folder whenever it's there, until ctx ends.
+func (e *engine) run(ctx context.Context) {
+	for ctx.Err() == nil {
+		if hasMarker(e.folder.Path, e.folder.Marker) {
+			e.sync(ctx)
+			continue
+		}
+		if e.state.Phase != Away {
+			slog.Warn("the folder isn't there", "folder", e.folder.Path)
+			e.state.Phase = Away
+			e.report(e.state)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(e.times.marker):
+		}
+	}
+}
+
+// sync looks at everything, and then at what changes, until the folder is away or
+// ctx ends.
+func (e *engine) sync(ctx context.Context) {
+	e.state.Phase = Looking
+	e.report(e.state)
+	e.queue = newQueue(e.times.quiet, e.times.longest)
+	// First, so that nothing can happen between looking and watching.
+	e.gone = nil
+	watcher, err := newWatcher(e.folder.Path, e.queue)
+	if err != nil {
+		slog.Error("no events, looking now and then", "folder", e.folder.Path, "err", err)
+		e.looker.listing = nil
+	} else {
+		defer watcher.close()
+		slog.Info("watching", "folder", e.folder.Path)
+		e.looker.listing = watcher.add
+		e.gone = watcher.gone
+	}
+
+	marker := time.NewTicker(e.times.marker)
+	defer marker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	everything := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
-		case event := <-events:
-			// TODO: skip files whose size and modified time haven't changed.
-			if err := e.process(event.Path()); err != nil {
-				slog.Error("process file", "path", event.Path(), "err", err)
+			return
+		case <-e.gone:
+			return // even if it's back already, because the watcher stays behind
+		case <-marker.C:
+			if !hasMarker(e.folder.Path, e.folder.Marker) {
+				return
 			}
+			continue
+		case <-e.queue.changed():
+		case <-timer.C:
+			now := time.Now()
+			paths, all := e.queue.take(now)
+			if !now.Before(everything) {
+				all = true
+			}
+			again, err := e.look(ctx, paths, all)
+			if errors.Is(err, errAway) || ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				slog.Error("look for changes", "folder", e.folder.Path, "err", err)
+				everything = time.Now().Add(e.times.marker)
+			} else if all {
+				every := e.times.everything
+				if watcher == nil || !watcher.complete() {
+					every = e.times.unwatched
+				}
+				everything = time.Now().Add(every)
+			}
+			if e.compared > manyFiles {
+				// That took a lot of memory for a moment, and Go would keep it for minutes.
+				debug.FreeOSMemory()
+			}
+			e.queue.finish(again, time.Now())
+		}
+		next := everything
+		if at, ok := e.queue.next(); ok && at.Before(next) {
+			next = at
+		}
+		timer.Reset(time.Until(next))
+	}
+}
+
+// look updates the table with what's in the folder, at paths or everywhere. It
+// returns the paths that have to be looked at again later.
+func (e *engine) look(ctx context.Context, paths []string, all bool) (again []string, err error) {
+	if len(paths) == 0 && !all {
+		return nil, nil
+	}
+	e.compared = 0
+	c := comparison{index: e.index, check: e.here, batch: e.batch}
+	left := newLeftOut()
+	if !all {
+		left = e.leftOut.clone()
+	}
+	visit := func(l listing) error {
+		e.looked()
+		if !all {
+			left.forget(l)
+		}
+		left.add(l)
+		if l.unreadable {
+			return nil
+		}
+		e.compared += len(l.entries)
+		e.takeTired(l)
+		return c.add(ctx, l)
+	}
+	if all {
+		err = e.looker.all(ctx, visit)
+	} else {
+		err = e.looker.at(ctx, paths, visit)
+	}
+	if err == nil {
+		err = c.finish(ctx)
+	}
+	// If it went away meanwhile, that explains any error.
+	if away := e.here(); away != nil {
+		return nil, away
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.leftOut = left
+	return c.again, e.update(ctx)
+}
+
+// here returns errAway if the folder isn't there. Then what was found may be wrong.
+func (e *engine) here() error {
+	e.looked()
+	select {
+	case <-e.gone:
+		return errAway // even if it's back already
+	default:
+	}
+	if !hasMarker(e.folder.Path, e.folder.Marker) {
+		return errAway
+	}
+	return nil
+}
+
+// takeTired takes files as they are if they've been changing for too long to wait.
+func (e *engine) takeTired(l listing) {
+	now := time.Now()
+	for name, file := range l.entries {
+		if file.busy && e.queue.tired(path.Join(l.dir, name), now) {
+			file.busy = false
+			l.entries[name] = file
 		}
 	}
 }
 
-// process chunks the file at path. Anything that isn't a file is skipped.
-func (e *Engine) process(path string) error {
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil // deletes and renames send events too
+// update reports the state if it's another one now.
+func (e *engine) update(ctx context.Context) error {
+	next := State{Folder: e.folder, Phase: Watching, Unreadable: len(e.leftOut.unreadable)}
+	for _, n := range e.leftOut.skipped {
+		next.Skipped += n
 	}
-	if err != nil {
+	var err error
+	if next.Changes, err = e.index.count(ctx); err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return nil
+	if next != e.state {
+		e.state = next
+		e.report(next)
 	}
-
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	// TODO: hash, compress and encrypt each chunk, then write the manifest here
-	// and on the server.
-	chunks := 0
-	for r := e.chunker.NewReader(file); ; chunks++ {
-		chunk, err := r.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		slog.Debug("chunk", "path", path, "offset", chunk.Offset, "bytes", len(chunk.Data))
-	}
-	slog.Info("changed", "path", path, "bytes", info.Size(), "chunks", chunks)
 	return nil
+}
+
+// leftOut is what doesn't sync, by folder.
+type leftOut struct {
+	skipped    map[string]int
+	unreadable map[string]bool
+}
+
+func newLeftOut() leftOut { return leftOut{map[string]int{}, map[string]bool{}} }
+
+func (o leftOut) clone() leftOut { return leftOut{maps.Clone(o.skipped), maps.Clone(o.unreadable)} }
+
+func (o leftOut) add(l listing) {
+	if l.skipped > 0 {
+		o.skipped[l.dir] = l.skipped
+	}
+	if l.unreadable {
+		o.unreadable[l.dir] = true
+	}
+}
+
+// forget forgets what's known about a folder that was listed again, and about folders
+// that aren't in it anymore.
+func (o leftOut) forget(l listing) {
+	if l.unreadable {
+		return
+	}
+	old := func(dir string) bool {
+		inside, ok := within(l.dir, dir)
+		name, _, _ := strings.Cut(inside, "/")
+		return ok && (inside == "" || !l.entries[name].dir)
+	}
+	maps.DeleteFunc(o.skipped, func(dir string, _ int) bool { return old(dir) })
+	maps.DeleteFunc(o.unreadable, func(dir string, _ bool) bool { return old(dir) })
+}
+
+// within returns p as seen from dir, which is "" itself.
+func within(dir, p string) (string, bool) {
+	if p == dir {
+		return "", true
+	}
+	if dir == "" {
+		return p, true
+	}
+	return strings.CutPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }

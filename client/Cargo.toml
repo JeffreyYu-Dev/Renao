@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+# Makes the user's picture small. GPUI uses it too.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # For talking to the daemon.
@@ -29,4 +31,3 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAc
 gpui = { version = "0.3.0", features = ["test-support"] }
 gpui_platform = { version = "0.3.0", features = ["test-support"] }
 gpui_platform_apple = "0.3.0"
-image = { version = "0.25", default-features = false, features = ["png"] }

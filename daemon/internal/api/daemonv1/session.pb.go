@@ -1,4 +1,4 @@
-// Signing this computer in and out.
+// Signing this computer in and out, and who is signed in.
 //
 // Add fields and calls freely, but never reuse or renumber them: an app and a
 // daemon of different ages have to understand each other.
@@ -381,6 +381,249 @@ func (x *WatchSessionResponse) GetSession() *Session {
 	return nil
 }
 
+type SetNameRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetNameRequest) Reset() {
+	*x = SetNameRequest{}
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetNameRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetNameRequest) ProtoMessage() {}
+
+func (x *SetNameRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetNameRequest.ProtoReflect.Descriptor instead.
+func (*SetNameRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SetNameRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type SetNameResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetNameResponse) Reset() {
+	*x = SetNameResponse{}
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetNameResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetNameResponse) ProtoMessage() {}
+
+func (x *SetNameResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetNameResponse.ProtoReflect.Descriptor instead.
+func (*SetNameResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{7}
+}
+
+type SetPictureRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// PNG or JPEG, up to 1 MB and 1024 pixels across and down. Empty removes the
+	// picture.
+	Image         []byte `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPictureRequest) Reset() {
+	*x = SetPictureRequest{}
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPictureRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPictureRequest) ProtoMessage() {}
+
+func (x *SetPictureRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPictureRequest.ProtoReflect.Descriptor instead.
+func (*SetPictureRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *SetPictureRequest) GetImage() []byte {
+	if x != nil {
+		return x.Image
+	}
+	return nil
+}
+
+type SetPictureResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPictureResponse) Reset() {
+	*x = SetPictureResponse{}
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPictureResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPictureResponse) ProtoMessage() {}
+
+func (x *SetPictureResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPictureResponse.ProtoReflect.Descriptor instead.
+func (*SetPictureResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{9}
+}
+
+type GetPictureRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPictureRequest) Reset() {
+	*x = GetPictureRequest{}
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPictureRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPictureRequest) ProtoMessage() {}
+
+func (x *GetPictureRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPictureRequest.ProtoReflect.Descriptor instead.
+func (*GetPictureRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{10}
+}
+
+type GetPictureResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// In whatever format the provider has it. Empty without a picture.
+	Image         []byte `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPictureResponse) Reset() {
+	*x = GetPictureResponse{}
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPictureResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPictureResponse) ProtoMessage() {}
+
+func (x *GetPictureResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPictureResponse.ProtoReflect.Descriptor instead.
+func (*GetPictureResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *GetPictureResponse) GetImage() []byte {
+	if x != nil {
+		return x.Image
+	}
+	return nil
+}
+
 type Session struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to State:
@@ -399,7 +642,7 @@ type Session struct {
 
 func (x *Session) Reset() {
 	*x = Session{}
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[6]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -411,7 +654,7 @@ func (x *Session) String() string {
 func (*Session) ProtoMessage() {}
 
 func (x *Session) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[6]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -424,7 +667,7 @@ func (x *Session) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Session.ProtoReflect.Descriptor instead.
 func (*Session) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{6}
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Session) GetState() isSession_State {
@@ -513,7 +756,7 @@ type SignedOut struct {
 
 func (x *SignedOut) Reset() {
 	*x = SignedOut{}
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[7]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -525,7 +768,7 @@ func (x *SignedOut) String() string {
 func (*SignedOut) ProtoMessage() {}
 
 func (x *SignedOut) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[7]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -538,7 +781,7 @@ func (x *SignedOut) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedOut.ProtoReflect.Descriptor instead.
 func (*SignedOut) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{7}
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{13}
 }
 
 type SigningIn struct {
@@ -549,7 +792,7 @@ type SigningIn struct {
 
 func (x *SigningIn) Reset() {
 	*x = SigningIn{}
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[8]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -561,7 +804,7 @@ func (x *SigningIn) String() string {
 func (*SigningIn) ProtoMessage() {}
 
 func (x *SigningIn) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[8]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -574,7 +817,7 @@ func (x *SigningIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SigningIn.ProtoReflect.Descriptor instead.
 func (*SigningIn) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{8}
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{14}
 }
 
 type SignedIn struct {
@@ -586,7 +829,7 @@ type SignedIn struct {
 
 func (x *SignedIn) Reset() {
 	*x = SignedIn{}
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[9]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -598,7 +841,7 @@ func (x *SignedIn) String() string {
 func (*SignedIn) ProtoMessage() {}
 
 func (x *SignedIn) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[9]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -611,7 +854,7 @@ func (x *SignedIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedIn.ProtoReflect.Descriptor instead.
 func (*SignedIn) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{9}
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SignedIn) GetUser() *User {
@@ -632,7 +875,7 @@ type Unavailable struct {
 
 func (x *Unavailable) Reset() {
 	*x = Unavailable{}
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[10]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -644,7 +887,7 @@ func (x *Unavailable) String() string {
 func (*Unavailable) ProtoMessage() {}
 
 func (x *Unavailable) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[10]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -657,7 +900,7 @@ func (x *Unavailable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unavailable.ProtoReflect.Descriptor instead.
 func (*Unavailable) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{10}
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Unavailable) GetUser() *User {
@@ -668,17 +911,23 @@ func (x *Unavailable) GetUser() *User {
 }
 
 type User struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Email         string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Email string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
+	// Names their picture, and changes whenever the picture does. Empty without
+	// one.
+	Picture string `protobuf:"bytes,4,opt,name=picture,proto3" json:"picture,omitempty"`
+	// They chose or removed the picture themselves. Otherwise it comes from the
+	// provider.
+	OwnPicture    bool `protobuf:"varint,5,opt,name=own_picture,json=ownPicture,proto3" json:"own_picture,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *User) Reset() {
 	*x = User{}
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[11]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -690,7 +939,7 @@ func (x *User) String() string {
 func (*User) ProtoMessage() {}
 
 func (x *User) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_session_proto_msgTypes[11]
+	mi := &file_renao_daemon_v1_session_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -703,7 +952,7 @@ func (x *User) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use User.ProtoReflect.Descriptor instead.
 func (*User) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{11}
+	return file_renao_daemon_v1_session_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *User) GetId() string {
@@ -727,6 +976,20 @@ func (x *User) GetEmail() string {
 	return ""
 }
 
+func (x *User) GetPicture() string {
+	if x != nil {
+		return x.Picture
+	}
+	return ""
+}
+
+func (x *User) GetOwnPicture() bool {
+	if x != nil {
+		return x.OwnPicture
+	}
+	return false
+}
+
 var File_renao_daemon_v1_session_proto protoreflect.FileDescriptor
 
 const file_renao_daemon_v1_session_proto_rawDesc = "" +
@@ -741,7 +1004,16 @@ const file_renao_daemon_v1_session_proto_rawDesc = "" +
 	"\x0fended_on_server\x18\x01 \x01(\bR\rendedOnServer\"\x15\n" +
 	"\x13WatchSessionRequest\"J\n" +
 	"\x14WatchSessionResponse\x122\n" +
-	"\asession\x18\x01 \x01(\v2\x18.renao.daemon.v1.SessionR\asession\"\xc2\x02\n" +
+	"\asession\x18\x01 \x01(\v2\x18.renao.daemon.v1.SessionR\asession\"$\n" +
+	"\x0eSetNameRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\x11\n" +
+	"\x0fSetNameResponse\")\n" +
+	"\x11SetPictureRequest\x12\x14\n" +
+	"\x05image\x18\x01 \x01(\fR\x05image\"\x14\n" +
+	"\x12SetPictureResponse\"\x13\n" +
+	"\x11GetPictureRequest\"*\n" +
+	"\x12GetPictureResponse\x12\x14\n" +
+	"\x05image\x18\x01 \x01(\fR\x05image\"\xc2\x02\n" +
 	"\aSession\x12;\n" +
 	"\n" +
 	"signed_out\x18\x01 \x01(\v2\x1a.renao.daemon.v1.SignedOutH\x00R\tsignedOut\x12;\n" +
@@ -756,11 +1028,14 @@ const file_renao_daemon_v1_session_proto_rawDesc = "" +
 	"\bSignedIn\x12)\n" +
 	"\x04user\x18\x01 \x01(\v2\x15.renao.daemon.v1.UserR\x04user\"8\n" +
 	"\vUnavailable\x12)\n" +
-	"\x04user\x18\x01 \x01(\v2\x15.renao.daemon.v1.UserR\x04user\"@\n" +
+	"\x04user\x18\x01 \x01(\v2\x15.renao.daemon.v1.UserR\x04user\"{\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05email\x18\x03 \x01(\tR\x05email*N\n" +
+	"\x05email\x18\x03 \x01(\tR\x05email\x12\x18\n" +
+	"\apicture\x18\x04 \x01(\tR\apicture\x12\x1f\n" +
+	"\vown_picture\x18\x05 \x01(\bR\n" +
+	"ownPicture*N\n" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROVIDER_GITHUB\x10\x01\x12\x13\n" +
@@ -770,11 +1045,16 @@ const file_renao_daemon_v1_session_proto_rawDesc = "" +
 	"\x19SIGN_IN_FAILURE_CANCELLED\x10\x01\x12&\n" +
 	"\"SIGN_IN_FAILURE_EMAIL_NOT_VERIFIED\x10\x02\x12\x1d\n" +
 	"\x19SIGN_IN_FAILURE_TIMED_OUT\x10\x03\x12\x19\n" +
-	"\x15SIGN_IN_FAILURE_OTHER\x10\x042\x97\x02\n" +
+	"\x15SIGN_IN_FAILURE_OTHER\x10\x042\x93\x04\n" +
 	"\x0eSessionService\x12X\n" +
 	"\vStartSignIn\x12#.renao.daemon.v1.StartSignInRequest\x1a$.renao.daemon.v1.StartSignInResponse\x12L\n" +
 	"\aSignOut\x12\x1f.renao.daemon.v1.SignOutRequest\x1a .renao.daemon.v1.SignOutResponse\x12]\n" +
-	"\fWatchSession\x12$.renao.daemon.v1.WatchSessionRequest\x1a%.renao.daemon.v1.WatchSessionResponse0\x01B\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
+	"\fWatchSession\x12$.renao.daemon.v1.WatchSessionRequest\x1a%.renao.daemon.v1.WatchSessionResponse0\x01\x12L\n" +
+	"\aSetName\x12\x1f.renao.daemon.v1.SetNameRequest\x1a .renao.daemon.v1.SetNameResponse\x12U\n" +
+	"\n" +
+	"SetPicture\x12\".renao.daemon.v1.SetPictureRequest\x1a#.renao.daemon.v1.SetPictureResponse\x12U\n" +
+	"\n" +
+	"GetPicture\x12\".renao.daemon.v1.GetPictureRequest\x1a#.renao.daemon.v1.GetPictureResponseB\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
 
 var (
 	file_renao_daemon_v1_session_proto_rawDescOnce sync.Once
@@ -789,7 +1069,7 @@ func file_renao_daemon_v1_session_proto_rawDescGZIP() []byte {
 }
 
 var file_renao_daemon_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_renao_daemon_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_renao_daemon_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_renao_daemon_v1_session_proto_goTypes = []any{
 	(Provider)(0),                // 0: renao.daemon.v1.Provider
 	(SignInFailure)(0),           // 1: renao.daemon.v1.SignInFailure
@@ -799,31 +1079,43 @@ var file_renao_daemon_v1_session_proto_goTypes = []any{
 	(*SignOutResponse)(nil),      // 5: renao.daemon.v1.SignOutResponse
 	(*WatchSessionRequest)(nil),  // 6: renao.daemon.v1.WatchSessionRequest
 	(*WatchSessionResponse)(nil), // 7: renao.daemon.v1.WatchSessionResponse
-	(*Session)(nil),              // 8: renao.daemon.v1.Session
-	(*SignedOut)(nil),            // 9: renao.daemon.v1.SignedOut
-	(*SigningIn)(nil),            // 10: renao.daemon.v1.SigningIn
-	(*SignedIn)(nil),             // 11: renao.daemon.v1.SignedIn
-	(*Unavailable)(nil),          // 12: renao.daemon.v1.Unavailable
-	(*User)(nil),                 // 13: renao.daemon.v1.User
+	(*SetNameRequest)(nil),       // 8: renao.daemon.v1.SetNameRequest
+	(*SetNameResponse)(nil),      // 9: renao.daemon.v1.SetNameResponse
+	(*SetPictureRequest)(nil),    // 10: renao.daemon.v1.SetPictureRequest
+	(*SetPictureResponse)(nil),   // 11: renao.daemon.v1.SetPictureResponse
+	(*GetPictureRequest)(nil),    // 12: renao.daemon.v1.GetPictureRequest
+	(*GetPictureResponse)(nil),   // 13: renao.daemon.v1.GetPictureResponse
+	(*Session)(nil),              // 14: renao.daemon.v1.Session
+	(*SignedOut)(nil),            // 15: renao.daemon.v1.SignedOut
+	(*SigningIn)(nil),            // 16: renao.daemon.v1.SigningIn
+	(*SignedIn)(nil),             // 17: renao.daemon.v1.SignedIn
+	(*Unavailable)(nil),          // 18: renao.daemon.v1.Unavailable
+	(*User)(nil),                 // 19: renao.daemon.v1.User
 }
 var file_renao_daemon_v1_session_proto_depIdxs = []int32{
 	0,  // 0: renao.daemon.v1.StartSignInRequest.provider:type_name -> renao.daemon.v1.Provider
-	8,  // 1: renao.daemon.v1.WatchSessionResponse.session:type_name -> renao.daemon.v1.Session
-	9,  // 2: renao.daemon.v1.Session.signed_out:type_name -> renao.daemon.v1.SignedOut
-	10, // 3: renao.daemon.v1.Session.signing_in:type_name -> renao.daemon.v1.SigningIn
-	11, // 4: renao.daemon.v1.Session.signed_in:type_name -> renao.daemon.v1.SignedIn
-	12, // 5: renao.daemon.v1.Session.unavailable:type_name -> renao.daemon.v1.Unavailable
+	14, // 1: renao.daemon.v1.WatchSessionResponse.session:type_name -> renao.daemon.v1.Session
+	15, // 2: renao.daemon.v1.Session.signed_out:type_name -> renao.daemon.v1.SignedOut
+	16, // 3: renao.daemon.v1.Session.signing_in:type_name -> renao.daemon.v1.SigningIn
+	17, // 4: renao.daemon.v1.Session.signed_in:type_name -> renao.daemon.v1.SignedIn
+	18, // 5: renao.daemon.v1.Session.unavailable:type_name -> renao.daemon.v1.Unavailable
 	1,  // 6: renao.daemon.v1.Session.failure:type_name -> renao.daemon.v1.SignInFailure
-	13, // 7: renao.daemon.v1.SignedIn.user:type_name -> renao.daemon.v1.User
-	13, // 8: renao.daemon.v1.Unavailable.user:type_name -> renao.daemon.v1.User
+	19, // 7: renao.daemon.v1.SignedIn.user:type_name -> renao.daemon.v1.User
+	19, // 8: renao.daemon.v1.Unavailable.user:type_name -> renao.daemon.v1.User
 	2,  // 9: renao.daemon.v1.SessionService.StartSignIn:input_type -> renao.daemon.v1.StartSignInRequest
 	4,  // 10: renao.daemon.v1.SessionService.SignOut:input_type -> renao.daemon.v1.SignOutRequest
 	6,  // 11: renao.daemon.v1.SessionService.WatchSession:input_type -> renao.daemon.v1.WatchSessionRequest
-	3,  // 12: renao.daemon.v1.SessionService.StartSignIn:output_type -> renao.daemon.v1.StartSignInResponse
-	5,  // 13: renao.daemon.v1.SessionService.SignOut:output_type -> renao.daemon.v1.SignOutResponse
-	7,  // 14: renao.daemon.v1.SessionService.WatchSession:output_type -> renao.daemon.v1.WatchSessionResponse
-	12, // [12:15] is the sub-list for method output_type
-	9,  // [9:12] is the sub-list for method input_type
+	8,  // 12: renao.daemon.v1.SessionService.SetName:input_type -> renao.daemon.v1.SetNameRequest
+	10, // 13: renao.daemon.v1.SessionService.SetPicture:input_type -> renao.daemon.v1.SetPictureRequest
+	12, // 14: renao.daemon.v1.SessionService.GetPicture:input_type -> renao.daemon.v1.GetPictureRequest
+	3,  // 15: renao.daemon.v1.SessionService.StartSignIn:output_type -> renao.daemon.v1.StartSignInResponse
+	5,  // 16: renao.daemon.v1.SessionService.SignOut:output_type -> renao.daemon.v1.SignOutResponse
+	7,  // 17: renao.daemon.v1.SessionService.WatchSession:output_type -> renao.daemon.v1.WatchSessionResponse
+	9,  // 18: renao.daemon.v1.SessionService.SetName:output_type -> renao.daemon.v1.SetNameResponse
+	11, // 19: renao.daemon.v1.SessionService.SetPicture:output_type -> renao.daemon.v1.SetPictureResponse
+	13, // 20: renao.daemon.v1.SessionService.GetPicture:output_type -> renao.daemon.v1.GetPictureResponse
+	15, // [15:21] is the sub-list for method output_type
+	9,  // [9:15] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
 	9,  // [9:9] is the sub-list for extension extendee
 	0,  // [0:9] is the sub-list for field type_name
@@ -834,7 +1126,7 @@ func file_renao_daemon_v1_session_proto_init() {
 	if File_renao_daemon_v1_session_proto != nil {
 		return
 	}
-	file_renao_daemon_v1_session_proto_msgTypes[6].OneofWrappers = []any{
+	file_renao_daemon_v1_session_proto_msgTypes[12].OneofWrappers = []any{
 		(*Session_SignedOut)(nil),
 		(*Session_SigningIn)(nil),
 		(*Session_SignedIn)(nil),
@@ -846,7 +1138,7 @@ func file_renao_daemon_v1_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_renao_daemon_v1_session_proto_rawDesc), len(file_renao_daemon_v1_session_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   12,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

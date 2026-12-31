@@ -28,7 +28,21 @@ type fakeSession struct {
 	panics   bool
 	statuses []session.Status
 	left     chan struct{} // closed when a watcher is gone
+	name     string
+	picture  []byte
 }
+
+func (f *fakeSession) SetName(_ context.Context, name string) error {
+	f.name = name
+	return f.err
+}
+
+func (f *fakeSession) SetPicture(_ context.Context, picture []byte) error {
+	f.picture = picture
+	return f.err
+}
+
+func (f *fakeSession) Picture(context.Context) ([]byte, error) { return f.picture, f.err }
 
 func (f *fakeSession) StartSignIn(provider string) (string, error) {
 	if f.panics {
@@ -59,6 +73,12 @@ func (f *fakeSession) Watch(ctx context.Context) <-chan session.Status {
 // connect serves fake on a real socket and returns a client for it.
 func connect(t *testing.T, fake *fakeSession) daemonv1.SessionServiceClient {
 	t.Helper()
+	return daemonv1.NewSessionServiceClient(dial(t, fake, &fakeFolders{}, nil))
+}
+
+// dial serves the fakes on a real socket and connects to it.
+func dial(t *testing.T, fake *fakeSession, folders Folders, sync Sync) *grpc.ClientConn {
+	t.Helper()
 	fake.left = make(chan struct{})
 	dir, err := os.MkdirTemp("/tmp", "renao") // t.TempDir is too long for a socket
 	if err != nil {
@@ -70,7 +90,7 @@ func connect(t *testing.T, fake *fakeSession) daemonv1.SessionServiceClient {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(fake)
+	srv := NewServer(fake, folders, sync)
 	go srv.Serve(l)
 	t.Cleanup(srv.Stop)
 
@@ -79,7 +99,22 @@ func connect(t *testing.T, fake *fakeSession) daemonv1.SessionServiceClient {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return daemonv1.NewSessionServiceClient(conn)
+	return conn
+}
+
+func TestProfile(t *testing.T) {
+	fake := &fakeSession{}
+	client := connect(t, fake)
+	if _, err := client.SetName(t.Context(), &daemonv1.SetNameRequest{Name: "Ada"}); err != nil || fake.name != "Ada" {
+		t.Errorf("set %q, %v", fake.name, err)
+	}
+	picture := strings.Repeat("p", 1<<20) // the biggest there can be
+	if _, err := client.SetPicture(t.Context(), &daemonv1.SetPictureRequest{Image: []byte(picture)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.GetPicture(t.Context(), &daemonv1.GetPictureRequest{}); err != nil || string(got.GetImage()) != picture {
+		t.Errorf("got %d bytes, %v", len(got.GetImage()), err)
+	}
 }
 
 func TestStartSignIn(t *testing.T) {
@@ -114,8 +149,8 @@ func TestSignOut(t *testing.T) {
 }
 
 func TestWatchSession(t *testing.T) {
-	ada := session.User{ID: "1", Name: "Ada", Email: "ada@example.com"}
-	user := &daemonv1.User{Id: "1", Name: "Ada", Email: "ada@example.com"}
+	ada := session.User{ID: "1", Name: "Ada", Email: "ada@example.com", Picture: "p", OwnPicture: true}
+	user := &daemonv1.User{Id: "1", Name: "Ada", Email: "ada@example.com", Picture: "p", OwnPicture: true}
 	signedOut := &daemonv1.Session_SignedOut{SignedOut: &daemonv1.SignedOut{}}
 	tests := []struct {
 		status session.Status

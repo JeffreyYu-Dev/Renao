@@ -121,11 +121,12 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (Identit
 	}
 	id := Identity{SessionID: sessionID}
 	err = s.db.QueryRow(ctx, `
-		SELECT users.id, users.name, users.email, users.avatar_url, users.created_at
+		SELECT `+userColumns+`
 		FROM sessions JOIN users ON users.id = sessions.user_id
+		LEFT JOIN pictures ON pictures.user_id = users.id
 		WHERE sessions.id = $1 AND revoked_at IS NULL AND expires_at > $2`,
 		sessionID, s.now(),
-	).Scan(&id.User.ID, &id.User.Name, &id.User.Email, &id.User.AvatarURL, &id.User.CreatedAt)
+	).Scan(id.User.userFields()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Identity{}, ErrInvalidToken
 	}

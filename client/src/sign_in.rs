@@ -1,26 +1,35 @@
 //! Signing in with the browser, and what the app does when the daemon says who
 //! is signed in.
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui::{AnyElement, Context, Div, FontWeight, Stateful, Task, div, img, prelude::*, px};
 
 use crate::{
     Renao, Screen, Toast,
-    daemon::{Daemon, Error, Failure, Provider, Session, State, User},
+    daemon::{Daemon, Error, Failure, Folders, Provider, Session, State, User},
+    data::{Person, SyncFolder},
+    picture,
     screens::note,
     ui::*,
 };
 
 pub struct SignIn {
     /// The sample has none, and lets anyone in.
-    daemon: Option<Rc<Daemon>>,
+    pub daemon: Option<Rc<Daemon>>,
     /// What the daemon said last. Nothing until it's found, or isn't there.
     pub session: Option<Session>,
+    /// What syncs on this computer. Nothing until the daemon has said.
+    pub folders: Option<Folders>,
     /// The page that's open in the browser, while this window waits for it.
     pub page: Option<String>,
     /// The one that was used last.
     pub provider: Provider,
+    /// Where the user signed in, if that was since the app opened.
+    pub signed_in_with: Option<Provider>,
+    /// Which of the user's pictures is showing, and the one that's on its way.
+    picture: String,
+    fetching: Option<Task<()>>,
     /// Somebody was signed in, as far as the app knows.
     signed_in: bool,
     /// Signing out worked here, but the server doesn't know.
@@ -34,8 +43,12 @@ impl Default for SignIn {
         Self {
             daemon: None,
             session: Some(Session { state: State::SignedOut, failure: None }),
+            folders: Some(Folders { paths: Vec::new(), chosen: true }),
             page: None,
             provider: Provider::GitHub,
+            signed_in_with: None,
+            picture: String::new(),
+            fetching: None,
             signed_in: false,
             untold: false,
             asking: None,
@@ -81,7 +94,7 @@ impl SignIn {
 }
 
 impl Provider {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::GitHub => "GitHub",
             Self::Google => "Google",
@@ -102,12 +115,12 @@ impl Provider {
 impl Renao {
     /// Follows the daemon from now on. It says whether to sign in first.
     pub fn connect(&mut self, daemon: Daemon, cx: &mut Context<Self>) {
-        let mut sessions = daemon.watch();
+        let (mut sessions, mut folders) = (daemon.watch(), daemon.watch_folders());
         cx.spawn(async move |this, cx| {
-            while sessions.changed().await.is_ok() {
-                let Some(session) = sessions.borrow_and_update().clone() else { continue };
+            while folders.changed().await.is_ok() {
+                let Some(folders) = folders.borrow_and_update().clone() else { continue };
                 let changed = this.update(cx, |this, cx| {
-                    this.session_changed(session);
+                    this.folders_changed(folders);
                     cx.notify();
                 });
                 if changed.is_err() {
@@ -116,7 +129,21 @@ impl Renao {
             }
         })
         .detach();
-        self.sign_in = SignIn { daemon: Some(Rc::new(daemon)), session: None, ..SignIn::default() };
+        cx.spawn(async move |this, cx| {
+            while sessions.changed().await.is_ok() {
+                let Some(session) = sessions.borrow_and_update().clone() else { continue };
+                let changed = this.update(cx, |this, cx| {
+                    this.session_changed(session);
+                    this.fetch_picture(cx);
+                    cx.notify();
+                });
+                if changed.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.sign_in = SignIn { daemon: Some(Rc::new(daemon)), session: None, folders: None, ..SignIn::default() };
         self.screen = Screen::SignIn;
     }
 
@@ -132,24 +159,93 @@ impl Renao {
             _ => {}
         }
         self.sign_in.session = Some(session);
+        self.go_on();
+    }
+
+    pub fn folders_changed(&mut self, folders: Folders) {
+        self.data.settings.folders = folders.paths.iter().map(|path| SyncFolder::at(path)).collect();
+        self.sign_in.folders = Some(folders);
+        self.go_on();
     }
 
     fn welcome(&mut self, user: &User, online: bool) {
-        let id = self.data.user.clone();
-        if let Some(you) = self.data.people.iter_mut().find(|p| p.id == id) {
-            you.name = user.name.clone().into();
-            you.email = user.email.clone().into();
-            you.photo = None;
-        }
+        let you = self.you();
+        you.name = if user.name.is_empty() { &user.email } else { &user.name }.clone().into();
+        you.email = user.email.clone().into();
+        you.photo = None;
         self.data.online = online;
         self.sign_in.signed_in = true;
         self.sign_in.untold = false;
-        if self.screen == Screen::SignIn {
-            self.enter_app();
+    }
+
+    /// The user, in the data.
+    pub fn you(&mut self) -> &mut Person {
+        let id = &self.data.user;
+        self.data.people.iter_mut().find(|p| p.id == *id).expect("the user is one of the people")
+    }
+
+    /// Goes on from the sign-in screen, once it's clear who is signed in and
+    /// whether they have set up this computer.
+    fn go_on(&mut self) {
+        if self.screen != Screen::SignIn || !self.sign_in.signed_in {
+            return;
+        }
+        match (self.sign_in.session.as_ref().map(|session| &session.state), &self.sign_in.folders) {
+            (Some(State::Unavailable(Some(_))), _) => self.enter_app(),
+            (Some(State::SignedIn(_)), Some(Folders { chosen: true, .. })) => self.enter_app(),
+            (Some(State::SignedIn(_)), Some(_)) => self.start_setup(),
+            _ => {}
         }
     }
 
-    fn enter_app(&mut self) {
+    /// Gets the user's picture, if it isn't the one that's showing.
+    fn fetch_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(Session { state: State::SignedIn(user), .. }) = &self.sign_in.session else { return };
+        let Some(daemon) = self.sign_in.daemon.clone().filter(|_| user.picture != self.sign_in.picture) else { return };
+        let wanted = user.picture.clone();
+        if wanted.is_empty() {
+            self.sign_in.fetching = None;
+            self.sign_in.picture = wanted;
+            self.you().picture = None;
+            return;
+        }
+        self.sign_in.fetching = Some(cx.spawn(async move |this, cx| {
+            // Without it, their initials show.
+            let Ok(bytes) = daemon.picture().await else { return };
+            let small = cx.background_executor().spawn(async move { picture::small(&bytes).map(|png| picture::image(&png)) });
+            let Some(image) = small.await else { return };
+            _ = this.update(cx, |this, cx| {
+                this.sign_in.picture = wanted;
+                this.you().picture = Some(image);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Syncs these folders instead. If that fails, everything stays as it was.
+    pub fn change_folders(&mut self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(daemon) = self.sign_in.daemon.clone() else {
+            self.data.settings.folders = folders.iter().map(|path| SyncFolder::at(path)).collect();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let (title, detail) = match daemon.set_folders(&folders).await {
+                Ok(None) => return,
+                Ok(Some(path)) => (format!("Couldn't open {}", crate::setup::folder_name(&path)), "Nothing changed"),
+                Err(Error::NotRunning) => {
+                    ("Couldn't change the folders".into(), "Syncing isn't running on this computer")
+                }
+                Err(Error::Failed) => ("Couldn't change the folders".into(), "Try again in a moment"),
+            };
+            _ = this.update(cx, |this, cx| {
+                this.toast = Some(Toast::new("triangle-alert", title, detail));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn enter_app(&mut self) {
         self.go(Screen::Home);
         self.back.clear();
     }
@@ -168,6 +264,10 @@ impl Renao {
         self.back.clear();
         self.forward.clear();
         self.sign_in.signed_in = false;
+        // The next one may be someone else.
+        self.sign_in.fetching = None;
+        self.sign_in.picture.clear();
+        self.you().picture = None;
     }
 
     fn start_sign_in(&mut self, provider: Provider, cx: &mut Context<Self>) {
@@ -176,6 +276,7 @@ impl Renao {
             return;
         }
         self.sign_in.provider = provider;
+        self.sign_in.signed_in_with = Some(provider);
         self.sign_in.untold = false;
         self.sign_in.asking = Some(cx.spawn(async move |this, cx| {
             let page = daemon.start_sign_in(provider).await;
@@ -229,9 +330,16 @@ impl Renao {
     pub fn sign_in_screen(&self, cx: &mut Context<Self>) -> Div {
         let content = match (&self.sign_in.session, &self.sign_in.page) {
             (None, _) => checking(),
-            (_, Some(page)) => outer_card(self.waiting(page.clone(), cx)),
-            _ => outer_card(self.choose_provider(cx)),
+            // The folders are still to come.
+            (Some(Session { state: State::SignedIn(_), .. }), _) if self.sign_in.signed_in => checking(),
+            (_, Some(page)) => card_on_dots(self.waiting(page.clone(), cx)),
+            _ => card_on_dots(self.choose_provider(cx)),
         };
+        self.on_dots(content, cx)
+    }
+
+    /// In the middle of a window that has nothing else.
+    pub fn on_dots(&self, content: Div, cx: &mut Context<Self>) -> Div {
         row()
             .relative()
             .size_full()
@@ -244,7 +352,7 @@ impl Renao {
     fn choose_provider(&self, cx: &mut Context<Self>) -> Div {
         let ready = self.sign_in.ready();
         let buttons = [("github", Provider::GitHub), ("google", Provider::Google)].map(|(id, provider)| {
-            wide_button(id, "")
+            wide_button(id, "", Style::Outline)
                 .gap_2()
                 .child(provider.logo(16.))
                 .child(name(format!("Continue with {}", provider.name())))
@@ -281,9 +389,9 @@ impl Renao {
     /// Shown while the user is in the browser.
     fn waiting(&self, page: String, cx: &mut Context<Self>) -> Div {
         let provider = self.sign_in.provider;
-        let again = wide_button("open-again", "Open the page again")
+        let again = wide_button("open-again", "Open the page again", Style::Outline)
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page)));
-        let back = wide_button("go-back", "Go back").on_click(Self::on(cx, |this| this.sign_in.page = None));
+        let back = wide_button("go-back", "Go back", Style::Outline).on_click(Self::on(cx, |this| this.sign_in.page = None));
         inner_card()
             .child(titled(
                 "Finish in your browser",
@@ -308,7 +416,7 @@ fn checking() -> Div {
         .child(text(BODY, MUTE, "Checking who's signed in"))
 }
 
-fn outer_card(inner: Div) -> Div {
+pub fn card_on_dots(inner: Div) -> Div {
     div()
         .relative()
         .w(px(400.))
@@ -321,7 +429,7 @@ fn outer_card(inner: Div) -> Div {
         .child(inner)
 }
 
-fn inner_card() -> Div {
+pub fn inner_card() -> Div {
     card().rounded(px(13.)).p(px(28.)).gap(px(18.))
 }
 
@@ -333,12 +441,12 @@ fn titled(title: &'static str, detail: &'static str) -> Div {
         .child(div().text_color(rgb(MUTE)).child(detail))
 }
 
-fn wide_button(id: &'static str, label: &'static str) -> Stateful<Div> {
-    button(id, None, label, Style::Outline).h(px(40.)).rounded(px(8.)).font_weight(FontWeight::MEDIUM)
+pub fn wide_button(id: &'static str, label: &'static str, style: Style) -> Stateful<Div> {
+    button(id, None, label, style).h(px(40.)).rounded(px(8.)).font_weight(FontWeight::MEDIUM)
 }
 
 /// A box with something to know, between the title and the buttons.
-fn message(mark: impl IntoElement, title: impl Into<gpui::SharedString>, detail: &str) -> Div {
+pub fn message(mark: impl IntoElement, title: impl Into<gpui::SharedString>, detail: &str) -> Div {
     row()
         .gap(px(10.))
         .px(px(12.))
