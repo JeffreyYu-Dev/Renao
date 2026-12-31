@@ -69,6 +69,20 @@ func TestBusyWaitsLonger(t *testing.T) {
 	}
 }
 
+// A file that's saved just after another one is looked at too early. That isn't its fault, so it
+// doesn't wait longer.
+func TestBusyBecauseOfOthers(t *testing.T) {
+	q := newTestQueue()
+	q.add("a", at(0))
+	q.add("saved", at(0.5))
+	expectTake(t, q, at(2), "a", "saved")
+	q.finish([]string{"saved"}, at(3)) // looking took a while
+	expectNext(t, q, at(5))
+	expectTake(t, q, at(5), "saved")
+	q.finish([]string{"saved"}, at(5))
+	expectNext(t, q, at(9))
+}
+
 func TestForgets(t *testing.T) {
 	q := newTestQueue()
 	q.add("a", at(0))

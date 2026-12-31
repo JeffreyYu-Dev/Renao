@@ -29,7 +29,8 @@ type queue struct {
 	all     bool
 	busy    map[string]wait // files that were still changing
 	taken   map[string]wait // what's being looked at now
-	folders bool            // files make way for their folders, until the next take
+	takenAt time.Time
+	folders bool // files make way for their folders, until the next take
 }
 
 type wait struct {
@@ -148,7 +149,7 @@ func (q *queue) take(now time.Time) (paths []string, all bool) {
 	defer q.mu.Unlock()
 	due := !q.due.IsZero() && !q.due.After(now)
 	all = due && q.all
-	q.taken = map[string]wait{}
+	q.taken, q.takenAt = map[string]wait{}, now
 	for path, w := range q.busy {
 		if _, again := q.added[path]; all || !w.due.After(now) || due && again {
 			q.taken[path] = w
@@ -178,7 +179,7 @@ func (q *queue) take(now time.Time) (paths []string, all bool) {
 }
 
 // finish ends the last take. The files in again were still changing, and wait twice
-// as long as before.
+// as long as before, unless they were only taken early because of others.
 func (q *queue) finish(again []string, now time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -188,7 +189,9 @@ func (q *queue) finish(again []string, now time.Time) {
 			continue // it was only seen because of others in its folder
 		}
 		if ok {
-			w.last *= 2
+			if q.takenAt.Sub(w.since) >= q.quiet {
+				w.last *= 2
+			}
 		} else {
 			w = wait{since: now, last: q.quiet}
 			if folder, ok := q.taken[folderOf(path)]; ok {
