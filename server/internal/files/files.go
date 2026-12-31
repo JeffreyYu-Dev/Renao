@@ -51,10 +51,14 @@ type Bucket interface {
 type Service struct {
 	db     *pgxpool.Pool
 	bucket Bucket
+	news   *news
 }
 
 // NewService returns a Service that stores files in db, and their chunks in bucket.
-func NewService(db *pgxpool.Pool, bucket Bucket) *Service { return &Service{db: db, bucket: bucket} }
+// Run Listen, or those who watch only hear how things are at first.
+func NewService(db *pgxpool.Pool, bucket Bucket) *Service {
+	return &Service{db: db, bucket: bucket, news: newNews()}
+}
 
 // validPath says whether a file can have this path in a library. It could end up on any
 // computer, so it mustn't lead out of the folder.

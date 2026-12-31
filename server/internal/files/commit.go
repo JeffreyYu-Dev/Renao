@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 	"uuid"
 
@@ -199,8 +200,13 @@ func commit(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID
 	return next.outcome(), err
 }
 
-// count takes the library's next n change numbers, and returns the last of them.
+// count takes the library's next n change numbers, and returns the last of them. Whoever
+// watches the library is told once the transaction is done.
 func count(ctx context.Context, tx pgx.Tx, library uuid.UUID, n int) (last int64, err error) {
 	err = tx.QueryRow(ctx, `UPDATE libraries SET last_change = last_change + $2 WHERE id = $1 RETURNING last_change`, library, n).Scan(&last)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(ctx, `SELECT pg_notify('`+newsChannel+`', $1)`, library.String()+" "+strconv.FormatInt(last, 10))
 	return last, err
 }

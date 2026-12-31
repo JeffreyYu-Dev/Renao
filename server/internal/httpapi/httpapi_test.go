@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -33,10 +34,11 @@ func TestMain(m *testing.M) {
 // A testServer is the API, with a stand-in for GitHub that signs in as email.
 type testServer struct {
 	*httptest.Server
-	db    *pgxpool.Pool
-	files *swappedBucket
-	email string
-	deny  bool
+	db      *pgxpool.Pool
+	files   *swappedBucket
+	service *files.Service
+	email   string
+	deny    bool
 }
 
 // swappedBucket can be replaced by another one while the server runs.
@@ -71,6 +73,8 @@ func newTestServer(t *testing.T, configure ...func(*http.Server)) *testServer {
 	provider := httptest.NewServer(mux)
 	t.Cleanup(provider.Close)
 
+	ts.service = files.NewService(ts.db, ts.files)
+
 	signer, err := auth.NewSigner([]byte(strings.Repeat("k", 32)))
 	if err != nil {
 		t.Fatal(err)
@@ -85,10 +89,11 @@ func newTestServer(t *testing.T, configure ...func(*http.Server)) *testServer {
 		t.Fatal(err)
 	}
 	ts.Config.Handler, err = New(Options{
-		Auth:      auth.NewService(ts.db, signer),
-		Libraries: libraries.NewService(ts.db, wrapper),
-		Files:     files.NewService(ts.db, ts.files),
-		Signer:    signer,
+		Auth:       auth.NewService(ts.db, signer),
+		Libraries:  libraries.NewService(ts.db, wrapper),
+		Files:      ts.service,
+		Signer:     signer,
+		SignOfLife: 50 * time.Millisecond,
 		Providers: map[string]auth.Provider{"github": {
 			OAuth: oauth2.Config{
 				ClientID: "id",

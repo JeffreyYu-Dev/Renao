@@ -253,9 +253,24 @@ func TestSessions(t *testing.T) {
 	if err := ts.EndSession(t.Context(), bobID, sessions[0].ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Bob ending Ada's session: got %v, want ErrNotFound", err)
 	}
-	if err := ts.EndSession(t.Context(), adaID, sessions[0].ID); err != nil {
+	signedIn := func(what string, id uuid.UUID, want bool) {
+		t.Helper()
+		if got, err := ts.SignedIn(t.Context(), id); err != nil || got != want {
+			t.Errorf("%s: signed in is %t, %v", what, got, err)
+		}
+	}
+	ended := sessions[0].ID
+	signedIn("a session", ended, true)
+	if err := ts.EndSession(t.Context(), adaID, ended); err != nil {
 		t.Errorf("Ada ending her session: %v", err)
 	}
+	signedIn("one that was ended", ended, false)
+	signedIn("an unknown one", uuid.New(), false)
+	signedIn("another", sessions[1].ID, true)
+	defer func() {
+		ts.clock = sessions[0].ExpiresAt
+		signedIn("one that ran out", sessions[0].ID, false)
+	}()
 	if sessions, err = ts.Sessions(t.Context(), adaID); err != nil || len(sessions) != 1 {
 		t.Errorf("sessions = %+v, %v, want one", sessions, err)
 	}

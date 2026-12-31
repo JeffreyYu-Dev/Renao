@@ -2,11 +2,13 @@
 package httpapi
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -34,6 +36,9 @@ type Options struct {
 	// MobileRedirectURI is where the phone app gets its login code. Empty turns
 	// phone sign-in off.
 	MobileRedirectURI string
+	// SignOfLife is how often GET /events shows that it's still there, and checks that the
+	// device is still signed in. A minute if it's 0.
+	SignOfLife time.Duration
 }
 
 type api struct {
@@ -43,6 +48,7 @@ type api struct {
 // New returns the API's handler.
 func New(opts Options) (http.Handler, error) {
 	a := &api{Options: opts}
+	a.SignOfLife = cmp.Or(a.SignOfLife, time.Minute)
 
 	r := gin.New()
 	// Don't believe X-Forwarded-For from just anyone.
@@ -77,6 +83,8 @@ func New(opts Options) (http.Handler, error) {
 	protected.POST("/libraries", a.makeLibrary)
 	protected.PATCH("/libraries/:id", a.renameLibrary)
 	protected.GET("/libraries/:id/key", a.libraryKey)
+
+	protected.GET("/events", a.events)
 
 	// These may be large and slow. A new one has to be in fileRoutes too.
 	slow := protected.Group("", takeTime)

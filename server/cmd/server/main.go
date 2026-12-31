@@ -81,11 +81,14 @@ func run(ctx context.Context) error {
 
 	service := auth.NewService(db, signer)
 	go cleanUp(ctx, service)
+	fileService := files.NewService(db, chunks)
+	// It ends before the server stops, or that would wait for everyone who watches.
+	go fileService.Listen(ctx)
 
 	handler, err := httpapi.New(httpapi.Options{
 		Auth:              service,
 		Libraries:         library,
-		Files:             files.NewService(db, chunks),
+		Files:             fileService,
 		Signer:            signer,
 		Providers:         cfg.Providers,
 		PublicURL:         cfg.PublicURL,

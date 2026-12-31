@@ -137,6 +137,16 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (Identit
 	return id, nil
 }
 
+// SignedIn says whether a session can still be used.
+func (s *Service) SignedIn(ctx context.Context, session uuid.UUID) (ok bool, err error) {
+	err = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2)`,
+		session, s.now()).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("find session: %w", err)
+	}
+	return ok, nil
+}
+
 // SignOut ends the session a refresh token belongs to. It does nothing if the
 // session has already ended.
 func (s *Service) SignOut(ctx context.Context, refreshToken string) error {
