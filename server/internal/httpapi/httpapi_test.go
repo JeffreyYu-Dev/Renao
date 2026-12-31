@@ -11,13 +11,18 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/oauth2"
 
 	"server/internal/auth"
 	"server/internal/database/databasetest"
+	"server/internal/keys"
+	"server/internal/libraries"
 )
 
 const mobileRedirect = "renao://auth/callback"
+
+var testMasterKey = []byte("the master key that tests use...")
 
 func TestMain(m *testing.M) {
 	gin.SetMode(gin.TestMode)
@@ -27,13 +32,14 @@ func TestMain(m *testing.M) {
 // A testServer is the API, with a stand-in for GitHub that signs in as email.
 type testServer struct {
 	*httptest.Server
+	db    *pgxpool.Pool
 	email string
 	deny  bool
 }
 
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
-	ts := &testServer{email: "ada@example.com"}
+	ts := &testServer{db: databasetest.New(t), email: "ada@example.com"}
 
 	mux := http.NewServeMux()
 	challenges := map[string]string{}
@@ -63,14 +69,19 @@ func newTestServer(t *testing.T) *testServer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wrapper, err := keys.NewLocal(testMasterKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts.Server = httptest.NewUnstartedServer(nil)
 	public, err := url.Parse("http://" + ts.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts.Config.Handler, err = New(Options{
-		Auth:   auth.NewService(databasetest.New(t), signer),
-		Signer: signer,
+		Auth:      auth.NewService(ts.db, signer),
+		Libraries: libraries.NewService(ts.db, wrapper),
+		Signer:    signer,
 		Providers: map[string]auth.Provider{"github": {
 			OAuth: oauth2.Config{
 				ClientID: "id",

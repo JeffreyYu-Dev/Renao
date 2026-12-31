@@ -19,6 +19,8 @@ type Config struct {
 	SyncFolder string // RENAO_SYNC_FOLDER
 	// Database is the file where the daemon keeps what it has to remember.
 	Database string
+	// Base is where folders are made for libraries from other computers: ~/Renao.
+	Base string
 }
 
 // Load reads the settings.
@@ -37,6 +39,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Config{}, err
+	}
 	name := "renao"
 	if runtime.GOOS == "darwin" {
 		name = "Renao"
@@ -45,6 +51,7 @@ func Load() (Config, error) {
 		ServerURL:  server,
 		SyncFolder: folder,
 		Database:   filepath.Join(dir, name, "renao.db"),
+		Base:       filepath.Join(home, "Renao"),
 	}, nil
 }
 

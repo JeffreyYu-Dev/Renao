@@ -9,7 +9,7 @@ merged before the next one starts.
 | Piece | What works when it's done | Status |
 | ----- | ------------------------- | ------ |
 | [1. Notice every change](1-notice-changes.md) | `renao status` lists what changed, including while the daemon was off | Built 2026-12-30 |
-| [2. Libraries and keys](2-libraries-and-keys.md) | A folder belongs to a library and an account | Approved, not built |
+| [2. Libraries and keys](2-libraries-and-keys.md) | A folder belongs to a library and an account | Built 2026-12-30 |
 | [3. Upload](3-upload.md) | Files reach the bucket encrypted, and uploads resume | Approved. Versions now have parents and names: check |
 | [4. Download](4-download.md) | A second computer gets the files, and downloads resume | Approved, not built |
 | [5. Conflicts and clashes](5-conflicts.md) | Two edits to one file never lose either | Changed: check |

@@ -9,17 +9,22 @@ It runs on macOS and Linux.
 ## Run it
 
     go run ./cmd/daemon         # until you stop it
-    go run ./cmd/renao login    # in another terminal: login, logout, status or changes
+    go run ./cmd/renao login    # in another terminal. help lists the others
 
 `renao status` shows how each folder is doing, and `renao changes` lists what was added,
 edited, moved and deleted. Nothing is uploaded yet.
+
+To sync a folder with one on another computer:
+
+    go run ./cmd/renao libraries                      # what there is in this account
+    go run ./cmd/renao connect <library> [folder]     # ~/Renao/<name> if no folder is given
 
 Signing in needs the server. See `../server/README.md`.
 
 | Setting             | What it is        | If not set                 |
 | ------------------- | ----------------- | -------------------------- |
 | `RENAO_SERVER_URL`  | The server        | `http://localhost:8080`    |
-| `RENAO_SYNC_FOLDER` | A folder to sync until some are chosen in the app | Nothing |
+| `RENAO_SYNC_FOLDER` | A folder to sync, once signed in, until some are chosen in the app | Nothing |
 | `RENAO_SOCKET`      | The local socket  | See `internal/socket`      |
 
 The chosen folders are in the database. To see the steps after a first sign-in again,
@@ -36,6 +41,7 @@ stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
                 ├─ gRPC, local socket ─→ daemon ─┬─ api
     renao login ┘                                ├─ session ─→ server
                                                  ├─ folders
+                                                 ├─ cloud ───→ server
                                                  └─ syncengine (the core)
 
 | Part                     | What it does                                            |
@@ -44,7 +50,9 @@ stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
 | `internal/syncengine`    | Notices what changes in the folders. See [Noticing changes](#noticing-changes) |
-| `internal/folders`       | Which folders sync on this computer                     |
+| `internal/folders`       | Which folders sync on this computer, for each person, and their libraries |
+| `internal/cloud`         | Calls to the server for syncing. Makes libraries, and keeps their keys in memory |
+| `internal/chunks`        | The two keys made from a library's key. Uploading adds the rest |
 | `internal/database`      | Opens the SQLite database and updates its tables        |
 | `internal/session`       | Who's signed in, their name and picture, the tokens and the keychain |
 | `internal/api`           | Translates between the contract and the features        |
@@ -62,7 +70,7 @@ Rules that keep each part easy to replace:
   `AccessToken(ctx) (string, error)`. `session.Account` has that. There must be only
   one `Account`, because each refresh replaces the token.
 - A feature that fails is logged, and syncing goes on.
-- Tokens never go through the API or into the log.
+- Tokens and keys never go through the API or into the log. A library's key is never on disk.
 - Send facts through the API, such as bytes and times. Whoever shows them picks the
   words.
 - Push changes in a stream. Don't poll.
@@ -81,6 +89,21 @@ have run. A damaged database is renamed to `renao.db.damaged-<time>`, and the da
 starts with an empty one.
 
 Tokens stay in the keychain, not here.
+
+## Accounts and libraries
+
+- **Folders belong to whoever chose them.** They only sync while that person is signed in.
+  Anybody else starts without folders. Without the server there's no telling who is signed
+  in, so the last person's folders go on.
+- **Each chosen folder is a library** on the server, unless it's inside another chosen one.
+  The daemon picks the id and saves it first, so that trying again can't make two.
+- **`renao connect`** gives a folder the library of another computer. A folder that's chosen
+  already leaves the library it had, which stays on the server. It refuses a folder inside or
+  around another chosen one. Without a folder it makes `~/Renao/<name>`, but never uses one
+  with something in it, which could be somebody else's.
+- **Keys.** `cloud.Keeper` gets each library's key when the daemon starts, and makes two
+  others from it. If the server is away it tries again, at least every 5 minutes. The
+  texts in `chunks/keys.go` can never change, or nobody can read their files.
 
 ## Noticing changes
 
@@ -140,6 +163,7 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | Daemon with someone watching | 5.4 MB  | none                  |
 | Daemon with set-up added     | 5.0 MB  | 0.01 s                |
 | Daemon with its database     | 5.6 MB  | none                  |
+| Daemon, signed in, with a library | 7.1 MB | none                |
 
 With files, on the same day. "At the start" is the first look at a folder,
 and the peak is at most 1 MB more:

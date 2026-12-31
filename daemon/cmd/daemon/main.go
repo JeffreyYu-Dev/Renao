@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	"daemon/internal/api"
+	"daemon/internal/cloud"
 	"daemon/internal/config"
 	"daemon/internal/database"
 	"daemon/internal/folders"
@@ -28,7 +29,7 @@ const usage = `usage: daemon
 Runs until it's stopped. To sign in or out, use renao.
 
 RENAO_SERVER_URL is the server, http://localhost:8080 if not set.
-RENAO_SYNC_FOLDER is a folder to sync until some are chosen in the app.
+RENAO_SYNC_FOLDER is a folder to sync, once signed in, until some are chosen in the app.
 RENAO_SOCKET is where other programs reach the daemon.`
 
 func main() {
@@ -73,7 +74,7 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	if cfg.SyncFolder != "" {
 		first = append(first, cfg.SyncFolder)
 	}
-	chosen, err := folders.Open(ctx, db, first...)
+	chosen, err := folders.Open(ctx, db, cfg.Base, first...)
 	if err != nil {
 		return err
 	}
@@ -87,7 +88,11 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
-	srv := api.NewServer(account, chosen, group)
+	syncing.Go(func() { follow(account.Watch(ctx), chosen.SetUser) })
+	server := cloud.New(cfg.ServerURL, account)
+	keeper := cloud.NewKeeper(server)
+	syncing.Go(func() { keeper.Run(ctx, wanted(chosen.Watch(ctx)), chosen.MadeLibrary) })
+	srv := api.NewServer(account, chosen, group, server)
 	// Stop rather than GracefulStop, which would wait for everyone who watches.
 	defer context.AfterFunc(ctx, srv.Stop)()
 
@@ -98,15 +103,55 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	return nil
 }
 
+// follow makes the folders those of whoever is signed in, until statuses closes. While
+// there's no telling who that is, such as without internet, they stay.
+func follow(statuses <-chan session.Status, setUser func(id string) error) {
+	for status := range statuses {
+		var id string
+		switch status.State {
+		case session.SignedIn:
+			id = status.User.ID
+		case session.SignedOut:
+		default:
+			continue
+		}
+		if err := setUser(id); err != nil {
+			slog.Error("can't switch to the folders of who is signed in", "err", err)
+		}
+	}
+}
+
 // roots tells the sync engine which folders to sync, until chosen closes.
 func roots(chosen <-chan folders.Status) <-chan []syncengine.Folder {
-	out := make(chan []syncengine.Folder)
+	return lists(chosen, func(_ string, folder folders.Folder) (syncengine.Folder, bool) {
+		// Without the library, or it would start again once the server has that.
+		return syncengine.Folder{ID: folder.ID, Path: folder.Path, Marker: folder.Marker}, true
+	})
+}
+
+// wanted tells the keeper which libraries sync here, until chosen closes.
+func wanted(chosen <-chan folders.Status) <-chan []cloud.Wanted {
+	return lists(chosen, func(user string, folder folders.Folder) (cloud.Wanted, bool) {
+		return cloud.Wanted{
+			User:     user,
+			Library:  cloud.Library{ID: folder.Library, Name: folder.Name()},
+			OnServer: folder.OnServer,
+		}, folder.Library != ""
+	})
+}
+
+// lists sends something about each folder that isn't inside another, whenever the
+// folders change.
+func lists[T any](chosen <-chan folders.Status, about func(user string, folder folders.Folder) (T, bool)) <-chan []T {
+	out := make(chan []T)
 	go func() {
 		defer close(out)
 		for status := range chosen {
-			var list []syncengine.Folder
+			var list []T
 			for _, folder := range status.Roots() {
-				list = append(list, syncengine.Folder(folder))
+				if one, ok := about(status.User, folder); ok {
+					list = append(list, one)
+				}
 			}
 			out <- list
 		}

@@ -1,4 +1,4 @@
-// The folders that sync on this computer.
+// The folders that sync on this computer, for whoever is signed in.
 //
 // Add fields and calls freely, but never reuse or renumber them: an app and a
 // daemon of different ages have to understand each other.
@@ -15,7 +15,7 @@ service FolderService {
   rpc CheckFolder(CheckFolderRequest) returns (CheckFolderResponse);
 
   // Replaces the folders, and syncs the new ones from now on. None at all is a
-  // choice too.
+  // choice too. Somebody has to be signed in.
   rpc SetFolders(SetFoldersRequest) returns (SetFoldersResponse);
 
   // Sends the folders, then sends them again on each change.
@@ -44,7 +44,10 @@ message SetFoldersResponse {
 message WatchFoldersRequest {}
 
 message WatchFoldersResponse {
+  // Of whoever is signed in.
   repeated string paths = 1;
-  // Somebody has set the folders on this computer, even if to none.
+  // They have set their folders on this computer, even if to none.
   bool chosen = 2;
+  // Whose folders these are. Empty if nobody is signed in. An older daemon leaves it out.
+  optional string user_id = 3;
 }

@@ -1,4 +1,4 @@
-// The folders that sync on this computer.
+// The folders that sync on this computer, for whoever is signed in.
 //
 // Add fields and calls freely, but never reuse or renumber them: an app and a
 // daemon of different ages have to understand each other.
@@ -37,7 +37,7 @@ type FolderServiceClient interface {
 	// can open it says little, because the system lets each program in by itself.
 	CheckFolder(ctx context.Context, in *CheckFolderRequest, opts ...grpc.CallOption) (*CheckFolderResponse, error)
 	// Replaces the folders, and syncs the new ones from now on. None at all is a
-	// choice too.
+	// choice too. Somebody has to be signed in.
 	SetFolders(ctx context.Context, in *SetFoldersRequest, opts ...grpc.CallOption) (*SetFoldersResponse, error)
 	// Sends the folders, then sends them again on each change.
 	WatchFolders(ctx context.Context, in *WatchFoldersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchFoldersResponse], error)
@@ -98,7 +98,7 @@ type FolderServiceServer interface {
 	// can open it says little, because the system lets each program in by itself.
 	CheckFolder(context.Context, *CheckFolderRequest) (*CheckFolderResponse, error)
 	// Replaces the folders, and syncs the new ones from now on. None at all is a
-	// choice too.
+	// choice too. Somebody has to be signed in.
 	SetFolders(context.Context, *SetFoldersRequest) (*SetFoldersResponse, error)
 	// Sends the folders, then sends them again on each change.
 	WatchFolders(*WatchFoldersRequest, grpc.ServerStreamingServer[WatchFoldersResponse]) error

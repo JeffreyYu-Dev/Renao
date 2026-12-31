@@ -6,14 +6,25 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"daemon/internal/api/daemonv1"
 	"daemon/internal/folders"
 )
 
 type fakeFolders struct {
-	set    []string
-	err    error
-	status folders.Status
+	set       []string
+	connected string
+	err       error
+	status    folders.Status
+}
+
+func (f *fakeFolders) Current() folders.Status { return f.status }
+
+func (f *fakeFolders) Connect(library, name, path string) (string, error) {
+	f.connected = library + " " + name + " " + path
+	return path, f.err
 }
 
 func (f *fakeFolders) Check(string) error { return f.err }
@@ -41,6 +52,17 @@ func TestFolders(t *testing.T) {
 		t.Errorf("got %v, %v", got, err)
 	}
 
+	for _, user := range []string{"ada", ""} {
+		fake.status.User = user
+		stream, err := client.WatchFolders(t.Context(), &daemonv1.WatchFoldersRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := stream.Recv(); err != nil || got.UserId == nil || got.GetUserId() != user {
+			t.Errorf("for %q: got %v, %v", user, got, err)
+		}
+	}
+
 	check := func(canOpen bool, cantOpen string) {
 		t.Helper()
 		if got, err := client.CheckFolder(t.Context(), &daemonv1.CheckFolderRequest{Path: "/b"}); err != nil || got.GetCanOpen() != canOpen {
@@ -54,6 +76,11 @@ func TestFolders(t *testing.T) {
 	check(true, "")
 	fake.err = &folders.CantOpenError{Path: "/b", Err: errors.New("no")}
 	check(false, "/b")
+
+	fake.err = folders.ErrNobody
+	if _, err := client.SetFolders(t.Context(), &daemonv1.SetFoldersRequest{}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("nobody is signed in: got %v", err)
+	}
 
 	fake.err = errors.New("secret-token")
 	_, err = client.SetFolders(t.Context(), &daemonv1.SetFoldersRequest{})

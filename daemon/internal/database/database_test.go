@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -121,5 +122,69 @@ func TestFromANewerVersion(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(file + "*"); len(left) == 0 || left[0] != file {
 		t.Errorf("only %q is left", left)
+	}
+}
+
+// Building the table of folders anew mustn't take the files along.
+func TestFoldersSurviveAccounts(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "renao.db")
+	before := fstest.MapFS{}
+	for _, name := range []string{"0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql"} {
+		data, err := fs.ReadFile(migrations, "migrations/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before["migrations/"+name] = &fstest.MapFile{Data: data}
+	}
+	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := migrate(t.Context(), db, before); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, db, `
+		INSERT INTO folders (id, path, position, marker) VALUES (3, '/a', 1, 'ma'), (5, '/b', 0, 'mb'), (9, '/gone', 2, 'mg');
+		DELETE FROM folders WHERE id = 9;
+		INSERT INTO files (id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from) VALUES
+			(1, 3, '', 'x', 10, 11, 12, 0, 'none', ''),
+			(4, 3, 'd', 'y', 20, 21, 22, 1, 'moved', 'old/y'),
+			(7, 5, '', 'z', 30, 31, 32, 0, 'deleted', '');
+		INSERT INTO settings (name, value) VALUES ('folders_chosen', 1)`)
+	const (
+		allFolders = `SELECT group_concat(id || path || position || marker, ' ' ORDER BY id) FROM folders`
+		allFiles   = `SELECT group_concat(concat_ws('|', id, folder_id, dir, name, size, modified_ns, inode, executable, change, moved_from), ' ' ORDER BY id) FROM files`
+	)
+	folders, files := value[string](t, db, allFolders), value[string](t, db, allFiles)
+	db.Close()
+
+	db = mustOpen(t, file)
+	if got := value[string](t, db, allFolders); got != folders {
+		t.Errorf("folders: got %q, want %q", got, folders)
+	}
+	if got := value[string](t, db, allFiles); got != files {
+		t.Errorf("files: got %q, want %q", got, files)
+	}
+	if got := value[int](t, db, `SELECT count(*) FROM folders WHERE user_id = '' AND library_id IS NULL AND on_server = 0`); got != 2 {
+		t.Errorf("%d folders belong to nobody, want 2", got)
+	}
+	if got := value[int](t, db, `SELECT count(*) FROM settings WHERE name = 'folders_chosen'`); got != 1 {
+		t.Error("nobody knows any more that folders were chosen")
+	}
+	for _, index := range []string{"files_changed", "files_added"} {
+		if got := value[int](t, db, `SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = '`+index+`'`); got != 1 {
+			t.Errorf("%s is gone", index)
+		}
+	}
+	if got := value[int](t, db, `INSERT INTO folders (path, position) VALUES ('/new', 2) RETURNING id`); got != 10 {
+		t.Errorf("a new folder got id %d, want 10", got)
+	}
+	exec(t, db, `DELETE FROM folders WHERE id = 3`)
+	if got := value[string](t, db, `SELECT group_concat(id) FROM files`); got != "7" {
+		t.Errorf("files %s are left without their folder, want 7", got)
+	}
+	if got := value[int](t, db, `SELECT count(*) FROM pragma_foreign_key_check`); got != 0 {
+		t.Errorf("%d broken references", got)
 	}
 }

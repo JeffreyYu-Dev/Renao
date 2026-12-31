@@ -73,12 +73,15 @@ pub struct Session {
     pub failure: Option<Failure>,
 }
 
-/// What syncs on this computer.
+/// What syncs on this computer, for whoever is signed in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Folders {
     pub paths: Vec<PathBuf>,
-    /// Somebody has chosen, even if it was nothing.
+    /// They have chosen, even if it was nothing.
     pub chosen: bool,
+    /// The id of whose folders these are, or empty for nobody. An older daemon
+    /// doesn't say.
+    pub user: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,13 +278,13 @@ async fn follow_folders(
                 let mut messages = response.into_inner();
                 while let Ok(Some(message)) = messages.message().await {
                     let paths = message.paths.into_iter().map(PathBuf::from).collect();
-                    tell(folders, Folders { paths, chosen: message.chosen });
+                    tell(folders, Folders { paths, chosen: message.chosen, user: message.user_id });
                     wait = first_retry;
                 }
             }
             // An older daemon, with nothing to choose.
             Err(status) if status.code() == Code::Unimplemented => {
-                tell(folders, Folders { paths: Vec::new(), chosen: true });
+                tell(folders, Folders { paths: Vec::new(), chosen: true, user: None });
             }
             Err(_) => {}
         }
@@ -477,7 +480,8 @@ pub mod tests {
             self.user.lock().unwrap().folders = Some(paths.clone());
             let watchers = self.folder_watchers.lock().unwrap().clone();
             for watcher in watchers {
-                _ = watcher.send(Ok(WatchFoldersResponse { paths: paths.clone(), chosen: true })).await;
+                let user_id = Some(proto_ada().id);
+                _ = watcher.send(Ok(WatchFoldersResponse { paths: paths.clone(), chosen: true, user_id })).await;
             }
             Ok(Response::new(SetFoldersResponse::default()))
         }
@@ -487,7 +491,8 @@ pub mod tests {
             _: Request<WatchFoldersRequest>,
         ) -> Result<Response<Self::WatchFoldersStream>, Status> {
             let (sender, receiver) = mpsc::channel(1);
-            sender.try_send(Ok(WatchFoldersResponse { paths: Vec::new(), chosen: !self.new_here })).unwrap();
+            let user_id = Some(proto_ada().id);
+            sender.try_send(Ok(WatchFoldersResponse { paths: Vec::new(), chosen: !self.new_here, user_id })).unwrap();
             self.folder_watchers.lock().unwrap().push(sender);
             Ok(Response::new(ReceiverStream::new(receiver)))
         }
@@ -671,14 +676,14 @@ pub mod tests {
 
         let mut folders = daemon.watch_folders();
         gpui::block_on(folders.changed()).unwrap();
-        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: Vec::new(), chosen: false }));
+        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: Vec::new(), chosen: false, user: Some("1".into()) }));
         let (fine, locked) = (PathBuf::from("/a/Projects"), PathBuf::from("/a/Locked"));
         assert_eq!(gpui::block_on(daemon.can_open(&fine)), Ok(true));
         assert_eq!(gpui::block_on(daemon.can_open(&locked)), Ok(false));
         assert_eq!(gpui::block_on(daemon.set_folders(&[fine.clone(), locked.clone()])), Ok(Some(locked)));
         assert_eq!(gpui::block_on(daemon.set_folders(std::slice::from_ref(&fine))), Ok(None));
         gpui::block_on(folders.changed()).unwrap();
-        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: vec![fine], chosen: true }));
+        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: vec![fine], chosen: true, user: Some("1".into()) }));
     }
 
     #[test]
@@ -688,7 +693,7 @@ pub mod tests {
         let daemon = folder.daemon();
         let mut folders = daemon.watch_folders();
         gpui::block_on(folders.changed()).unwrap();
-        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: Vec::new(), chosen: true }));
+        assert_eq!(*folders.borrow_and_update(), Some(Folders { paths: Vec::new(), chosen: true, user: None }));
     }
 
     #[test]

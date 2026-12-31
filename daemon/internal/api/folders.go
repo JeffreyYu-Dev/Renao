@@ -6,6 +6,8 @@ import (
 	"log/slog"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"daemon/internal/api/daemonv1"
 	"daemon/internal/folders"
@@ -15,6 +17,8 @@ import (
 type Folders interface {
 	Check(path string) error
 	Set(paths []string) error
+	Connect(library, name, path string) (folder string, err error)
+	Current() folders.Status
 	Watch(ctx context.Context) <-chan folders.Status
 }
 
@@ -33,6 +37,9 @@ func (s *folderService) CheckFolder(_ context.Context, req *daemonv1.CheckFolder
 
 func (s *folderService) SetFolders(_ context.Context, req *daemonv1.SetFoldersRequest) (*daemonv1.SetFoldersResponse, error) {
 	folder, err := cantOpen(s.folders.Set(req.GetPaths()))
+	if errors.Is(err, folders.ErrNobody) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +51,7 @@ func (s *folderService) SetFolders(_ context.Context, req *daemonv1.SetFoldersRe
 
 func (s *folderService) WatchFolders(_ *daemonv1.WatchFoldersRequest, stream grpc.ServerStreamingServer[daemonv1.WatchFoldersResponse]) error {
 	for current := range s.folders.Watch(stream.Context()) {
-		if err := stream.Send(&daemonv1.WatchFoldersResponse{Paths: current.Paths(), Chosen: current.Chosen}); err != nil {
+		if err := stream.Send(&daemonv1.WatchFoldersResponse{Paths: current.Paths(), Chosen: current.Chosen, UserId: &current.User}); err != nil {
 			return err
 		}
 	}

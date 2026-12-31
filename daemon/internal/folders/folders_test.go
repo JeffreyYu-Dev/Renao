@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"uuid"
 
 	"daemon/internal/database"
 )
@@ -22,13 +23,49 @@ func newDatabase(t *testing.T) *sql.DB {
 	return db
 }
 
+// open is for Ada, unless somebody else was there last.
 func open(t *testing.T, db *sql.DB, first ...string) *Folders {
 	t.Helper()
-	f, err := Open(t.Context(), db, first...)
+	f := openAsLast(t, db, first...)
+	if current, _ := f.current(); current.User == "" {
+		setUser(t, f, "ada")
+	}
+	return f
+}
+
+func openAsLast(t *testing.T, db *sql.DB, first ...string) *Folders {
+	t.Helper()
+	f, err := Open(t.Context(), db, filepath.Join(t.TempDir(), "Renao"), first...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+func setUser(t *testing.T, f *Folders, id string) {
+	t.Helper()
+	if err := f.SetUser(id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func set(t *testing.T, f *Folders, paths ...string) {
+	t.Helper()
+	if err := f.Set(paths); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func current(f *Folders) Status {
+	status, _ := f.current()
+	return status
+}
+
+func expectNow(t *testing.T, f *Folders, user string, chosen bool, paths ...string) {
+	t.Helper()
+	if got := current(f); got.User != user || got.Chosen != chosen || !slices.Equal(got.Paths(), paths) {
+		t.Fatalf("got %+v, want %s %t %q", got, user, chosen, paths)
+	}
 }
 
 // expect reads the next status and compares it.
@@ -227,4 +264,150 @@ func TestReadOnlyFolder(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	expect(t, f.Watch(t.Context()), true, good)
+}
+
+func TestTwoAccounts(t *testing.T) {
+	db := newDatabase(t)
+	a, b := t.TempDir(), t.TempDir()
+	f := open(t, db)
+	statuses := f.Watch(t.Context())
+	expect(t, statuses, false)
+	set(t, f, a)
+	expect(t, statuses, true, a)
+	before := current(f)
+
+	setUser(t, f, "bo")
+	expect(t, statuses, false)
+	expectNow(t, f, "bo", false)
+	set(t, f, b, a)
+	expectNow(t, f, "bo", true, b, a)
+	for _, folder := range current(f).Folders {
+		if folder.ID == before.Folders[0].ID || folder.Library == before.Folders[0].Library {
+			t.Errorf("Bo has %+v, and Ada %+v", folder, before.Folders[0])
+		}
+	}
+
+	setUser(t, f, "ada")
+	if got := current(f); got.User != "ada" || !got.Chosen || !slices.Equal(got.Folders, before.Folders) {
+		t.Errorf("Ada has %+v, want %+v", got, before)
+	}
+	set(t, f)
+	setUser(t, f, "bo")
+	expectNow(t, f, "bo", true, b, a)
+}
+
+func oldFolders(t *testing.T, db *sql.DB, path string) {
+	t.Helper()
+	if _, err := db.Exec(`
+		INSERT INTO folders (path, position, marker) VALUES (?, 0, 'm');
+		INSERT INTO settings (name, value) VALUES ('folders_chosen', 1)`, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFirstAccountGetsOldFolders(t *testing.T) {
+	db := newDatabase(t)
+	oldFolders(t, db, "/old")
+	f := openAsLast(t, db)
+	expectNow(t, f, "", false)
+	setUser(t, f, "ada")
+	expectNow(t, f, "ada", true, "/old")
+	if got := current(f).Folders[0]; got.ID != 1 || got.Marker != "m" || got.Library == "" {
+		t.Errorf("got %+v", got)
+	}
+	setUser(t, f, "bo")
+	expectNow(t, f, "bo", false)
+}
+
+func TestNobody(t *testing.T) {
+	db := newDatabase(t)
+	a := t.TempDir()
+	f := open(t, db, "/first")
+	set(t, f, a)
+	setUser(t, f, "")
+	for _, f := range []*Folders{f, openAsLast(t, db, "/first")} {
+		expectNow(t, f, "", false)
+		if err := f.Set([]string{a}); !errors.Is(err, ErrNobody) {
+			t.Errorf("Set: got %v", err)
+		}
+		expectNow(t, f, "", false)
+	}
+	setUser(t, f, "ada")
+	expectNow(t, f, "ada", true, a)
+}
+
+// Without the server there's no telling who is signed in, but it's still them.
+func TestLastUserAfterRestart(t *testing.T) {
+	db := newDatabase(t)
+	a := t.TempDir()
+	set(t, open(t, db), a)
+	expectNow(t, openAsLast(t, db), "ada", true, a)
+}
+
+func TestCantSaveUser(t *testing.T) {
+	db := newDatabase(t)
+	f := open(t, db)
+	set(t, f, t.TempDir())
+	db.Close()
+	if err := f.SetUser("bo"); err == nil {
+		t.Error("it was saved")
+	}
+	expectNow(t, f, "", false)
+}
+
+func TestLibraryIDs(t *testing.T) {
+	db := newDatabase(t)
+	outer, other := t.TempDir(), t.TempDir()
+	inner := filepath.Join(outer, "inner")
+	if err := os.Mkdir(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, db)
+	library := func(path string) string { return current(f).at(path).Library }
+
+	set(t, f, outer, inner)
+	first := library(outer)
+	if _, err := uuid.Parse(first); err != nil || library(inner) != "" {
+		t.Fatalf("got %+v", current(f))
+	}
+	set(t, f, other, outer, inner)
+	if library(outer) != first || library(other) == "" || library(other) == first {
+		t.Errorf("after adding one: got %+v, want %s for %s", current(f), first, outer)
+	}
+
+	if err := f.MadeLibrary(first); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*Folders{f, openAsLast(t, db)} {
+		if got := current(f); !got.at(outer).OnServer || got.at(other).OnServer || got.at(outer).Library != first {
+			t.Errorf("got %+v", got)
+		}
+	}
+
+	set(t, f, inner)
+	own := library(inner)
+	if own == "" || own == first {
+		t.Errorf("without the outer one: got %q", own)
+	}
+	set(t, f, inner, outer)
+	if library(inner) != own || library(outer) == first || library(outer) == "" {
+		t.Errorf("the outer one is back: got %+v", current(f))
+	}
+}
+
+func TestNoLibraryWithoutMarker(t *testing.T) {
+	f := open(t, newDatabase(t), "/missing")
+	if got := current(f).Folders; len(got) != 1 || got[0].Marker != "" || got[0].Library != "" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestName(t *testing.T) {
+	for path, want := range map[string]string{
+		"/a/Documents": "Documents", "/a/b\nc": "b c", "/a/bad\xff": "bad\uFFFD", "/a/ b ": "b", "/a/\t": "Files", "/": "Files",
+	} {
+		if got := (Folder{Path: path}).Name(); got != want {
+			t.Errorf("%q is called %q, want %q", path, got, want)
+		}
+	}
 }

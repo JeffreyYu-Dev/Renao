@@ -1,11 +1,16 @@
 # Server
 
-Users, sign-in and sessions, on Postgres.
+Users, sign-in, sessions and libraries, on Postgres.
 
 ## Run it
 
     cp .env.example .env    # then fill it in
     docker compose up -d --build
+
+`MASTER_KEY` protects the keys that people's files are encrypted with. **If it's lost or
+changed, nobody can read their files again.** Keep a copy, but not with the database's
+backups: whoever has both can read everything. The server doesn't start with another one
+than before.
 
 This starts the server on http://localhost:8080, and Postgres. The server creates
 and updates its tables when it starts.
@@ -44,12 +49,21 @@ Each test makes its own schema and removes it, so your data is safe. Without
 | `GET /pictures/:id`            |           | A picture somebody chose                        |
 | `GET /sessions`                | yes       | The devices they're signed in on                |
 | `DELETE /sessions/:id`         | yes       | Signs one of them out                           |
+| `GET /libraries`               | yes       | Their libraries                                 |
+| `POST /libraries`              | yes       | Makes one, with `{"id", "user_id", "name"}`     |
+| `PATCH /libraries/:id`         | yes       | Renames it, with `{"name": "..."}`              |
+| `GET /libraries/:id/key`       | yes       | Its key, in base64. Never log it                |
 
 Browsers use cookies. Apps send `Authorization: Bearer <access token>`, and put
 `{"refresh_token": "..."}` in the body of refresh and logout.
 
 A user's `avatar_url` is their provider's picture until they choose or remove one.
 After that, signing in leaves it alone. The same goes for their name.
+
+A library is a folder that syncs. The daemon picks its id, so making it twice gives one
+library. It also sends the id of the user it's for, and gets a 409 if somebody else has
+signed in since. Somebody else's library is a 404 everywhere. Who may use one is decided in
+one place, `mayUse` in `internal/libraries`.
 
 To protect a new route, add it to the `protected` group in
 `internal/httpapi/httpapi.go`. Its handler gets the user from `identity(c)`.
@@ -58,6 +72,10 @@ To protect a new route, add it to the `protected` group in
 
 - `cmd/server`: starts everything
 - `internal/auth`: users, sessions, tokens and providers
+- `internal/libraries`: libraries, and who may use them
+- `internal/keys`: makes library keys, and encrypts them with the master key. In production,
+  a key service has to do that before real people's files go in. It only needs another
+  `Wrapper`
 - `internal/httpapi`: routes, cookies and middleware
 - `internal/database`: the connection and migrations. To change the schema, add a
   file to `migrations/`. Never edit one that has run

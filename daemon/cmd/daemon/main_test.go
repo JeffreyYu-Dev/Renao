@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"daemon/internal/api/daemonv1"
 	"daemon/internal/config"
@@ -47,11 +49,45 @@ func startDaemon(t *testing.T) (path string, stop context.CancelFunc, stopped <-
 	return path, cancel, done
 }
 
+// tokenStore is a keychain with one token.
+type tokenStore struct {
+	mu    sync.Mutex
+	token string
+}
+
+func (s *tokenStore) Load() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.token == "" {
+		return "", session.ErrSignedOut
+	}
+	return s.token, nil
+}
+
+func (s *tokenStore) Save(token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.token = token
+	return nil
+}
+
+func (s *tokenStore) Delete() error { return s.Save("") }
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never happened: ", what)
+		}
+	}
+}
+
 func testConfig(dir string) config.Config {
 	return config.Config{
 		ServerURL:  &url.URL{Scheme: "http", Host: "127.0.0.1:1"},
 		SyncFolder: filepath.Join(dir, "missing"),
 		Database:   filepath.Join(dir, "renao.db"),
+		Base:       filepath.Join(dir, "Renao"),
 	}
 }
 
@@ -96,16 +132,22 @@ func TestRemembersChosenFolders(t *testing.T) {
 	}
 	defer conn.Close()
 	client := daemonv1.NewFolderServiceClient(conn)
+	cfg, store := testConfig(dir), &tokenStore{token: tokenOf("ada")}
+	cfg.ServerURL = newServer(t).url
 
 	for _, starts := range []string{"first", "second"} {
 		ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 		stopped := make(chan error, 1)
-		go func() { stopped <- run(ctx, testConfig(dir), emptyStore{}, path) }()
+		go func() { stopped <- run(ctx, cfg, store, path) }()
 
 		if starts == "first" {
-			if _, err := client.SetFolders(ctx, &daemonv1.SetFoldersRequest{Paths: []string{folder}}, grpc.WaitForReady(true)); err != nil {
-				t.Fatal(err)
-			}
+			eventually(t, "Ada can choose", func() bool {
+				_, err := client.SetFolders(ctx, &daemonv1.SetFoldersRequest{Paths: []string{folder}}, grpc.WaitForReady(true))
+				if err != nil && status.Code(err) != codes.FailedPrecondition {
+					t.Fatal(err)
+				}
+				return err == nil
+			})
 		}
 		stream, err := client.WatchFolders(ctx, &daemonv1.WatchFoldersRequest{}, grpc.WaitForReady(true))
 		if err != nil {
@@ -131,7 +173,7 @@ func TestSyncsChosenFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	chosen, err := folders.Open(t.Context(), db)
+	chosen, err := folders.Open(t.Context(), db, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,13 +194,24 @@ func TestSyncsChosenFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, step := range []struct{ set, want []string }{
-		{[]string{a, inner}, []string{a + "/file", inner + "/file"}},
-		{[]string{b}, []string{b + "/file"}},
-		{nil, nil},
+	for _, step := range []struct {
+		user      string
+		set, want []string
+	}{
+		{"ada", []string{a, inner}, []string{a + "/file", inner + "/file"}},
+		{"ada", []string{b}, []string{b + "/file"}},
+		{user: "bo"},
+		{user: "ada", want: []string{b + "/file"}},
+		{user: ""},
+		{"ada", []string{}, nil},
 	} {
-		if err := chosen.Set(step.set); err != nil {
+		if err := chosen.SetUser(step.user); err != nil {
 			t.Fatal(err)
+		}
+		if step.set != nil {
+			if err := chosen.Set(step.set); err != nil {
+				t.Fatal(err)
+			}
 		}
 		var got []string
 		for range 200 {
@@ -177,7 +230,7 @@ func TestSyncsChosenFolders(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		if !slices.Equal(got, step.want) {
-			t.Errorf("chose %q: got %q, want %q", step.set, got, step.want)
+			t.Errorf("%q chose %q: got %q, want %q", step.user, step.set, got, step.want)
 		}
 	}
 }
@@ -205,5 +258,30 @@ func TestAlreadyRunning(t *testing.T) {
 	err := run(t.Context(), testConfig(t.TempDir()), emptyStore{}, path)
 	if !errors.Is(err, socket.ErrInUse) {
 		t.Errorf("a second daemon: got %v, want ErrInUse", err)
+	}
+}
+
+func TestFollow(t *testing.T) {
+	ada := session.User{ID: "ada"}
+	statuses := make(chan session.Status, 20)
+	for _, status := range []session.Status{
+		{State: session.Unavailable},
+		{State: session.SignedIn, User: ada},
+		{State: session.Unavailable, User: ada},
+		{State: session.SigningIn},
+		{State: session.SignedIn, User: session.User{ID: "bo"}},
+		{State: session.SignedOut},
+		{State: session.SigningIn},
+	} {
+		statuses <- status
+	}
+	close(statuses)
+	var got []string
+	follow(statuses, func(id string) error {
+		got = append(got, id)
+		return errors.New("a failure doesn't stop it")
+	})
+	if want := []string{"ada", "bo", ""}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
