@@ -392,6 +392,10 @@ func TestStorageFull(t *testing.T) {
 	eventually(t, "the others go", func() bool {
 		return maps.Equal(server.contents(), map[string]string{"a": "one", "moved": "two", "copy": "two"})
 	})
+	eventually(t, "B has them, and its own waits", func() bool {
+		has, err := readDisk(b.folder.Path)
+		return err == nil && maps.Equal(has, map[string]string{"a": "from elsewhere", "moved": "two", "copy": "two"}) && b.state().Failing == 1
+	})
 	expectQuiet(t, server) // it doesn't try all the time
 
 	server.mu.Lock()
