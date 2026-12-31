@@ -2,6 +2,8 @@ package files
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +15,7 @@ type Change struct {
 	BasedOn uuid.UUID `json:"based_on"` // the version it was made from
 	Path    string    `json:"path"`     // where it is now. Empty if it's deleted
 	Deleted bool      `json:"deleted"`
+	Branch  uuid.UUID `json:"branch"` // the side branch that a deleted file was on, or none
 }
 
 func validChanges(changes []Change) bool {
@@ -34,7 +37,8 @@ func validChanges(changes []Change) bool {
 
 // Apply moves and deletes files, all at once, and answers for each. It's safe to try again.
 // Deletes come first, so that their names are free. A move doesn't care about edits made
-// elsewhere, but a delete does.
+// elsewhere, but a delete does: if there are side branches, the oldest one takes the place of
+// what's deleted. Deleting a file that's on a side branch only gives up that one.
 func (s *Service) Apply(ctx context.Context, by Author, library uuid.UUID, changes []Change) ([]Outcome, error) {
 	if !validChanges(changes) {
 		return nil, ErrInvalid
@@ -52,18 +56,30 @@ func (s *Service) Apply(ctx context.Context, by Author, library uuid.UUID, chang
 		if err != nil {
 			return err
 		}
+		branches, err := branchesOf(ctx, tx, ids...)
+		if err != nil {
+			return err
+		}
 		outcomes = make([]Outcome, len(changes))
 		var deletes, moves []move
 		for i, change := range changes {
 			file := files[change.FileID]
 			switch {
-			case file == nil,
-				change.Deleted && !file.deleted && file.version != change.BasedOn,
-				!change.Deleted && file.deleted:
+			case file == nil, !change.Deleted && file.deleted:
 				outcomes[i].Result = Outdated
 				continue
 			case change.Deleted && !file.deleted:
-				deletes = append(deletes, move{file: file.id, nth: i})
+				gone, result, err := file.giveUp(ctx, tx, library, change, branches[file.id])
+				if err != nil {
+					return err
+				}
+				if result != Committed {
+					outcomes[i].Result = result
+					continue
+				}
+				if gone {
+					deletes = append(deletes, move{file: file.id, nth: i})
+				}
 			case !change.Deleted && file.path != change.Path:
 				moves = append(moves, move{file: file.id, nth: i, path: change.Path, key: pathKey(change.Path)})
 			}
@@ -85,6 +101,35 @@ func (s *Service) Apply(ctx context.Context, by Author, library uuid.UUID, chang
 		return nil, wrap("move and delete files", err)
 	}
 	return outcomes, nil
+}
+
+// giveUp works out what a delete does to a file that's there. gone says whether to delete it.
+func (f *fileRow) giveUp(ctx context.Context, tx pgx.Tx, library uuid.UUID, change Change, branches []sideBranch) (gone bool, result Result, err error) {
+	based, known, err := f.knows(ctx, tx, change.BasedOn)
+	if err != nil {
+		return false, "", err
+	}
+	if known && f.same(based) {
+		if len(branches) == 0 {
+			return true, Committed, nil
+		}
+		// An edit is worth more than a delete.
+		oldest := branches[0]
+		return false, Outdated, errors.Join(f.merge(ctx, tx, oldest.author, oldest, oldest.version), f.touch(ctx, tx, library))
+	}
+	if change.Branch == uuid.Nil() {
+		return false, Outdated, nil
+	}
+	at := slices.IndexFunc(branches, func(b sideBranch) bool { return b.id == change.Branch })
+	if at < 0 {
+		return false, Committed, nil // it's settled already
+	}
+	if branches[at].version == change.BasedOn {
+		if err := endBranch(ctx, tx, branches[at]); err != nil {
+			return false, "", err
+		}
+	}
+	return false, Committed, f.touch(ctx, tx, library) // so that the device hears of the main line
 }
 
 // number puts the change numbers of files in their answers. The last one has last.

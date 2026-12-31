@@ -1,13 +1,11 @@
 package files
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
-	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -20,15 +18,18 @@ const (
 	Committed Result = "committed"
 	Outdated  Result = "outdated"   // the file was changed by somebody else first
 	NameTaken Result = "name_taken" // another file has that name
+	Branched  Result = "branched"   // the file was changed by somebody else first, so it's on a side branch
 )
 
-// Outcome is the answer to a change. Without Committed, nothing changed, and it has no ids.
+// Outcome is the answer to a change. If it's Outdated or NameTaken, nothing changed. Then it has no ids, but
+// for a new file whose exact path is taken: FileID and Change say by which one.
 type Outcome struct {
 	Result    Result    `json:"result"`
 	FileID    uuid.UUID `json:"file_id"`
-	VersionID uuid.UUID `json:"version_id"` // the newest
+	VersionID uuid.UUID `json:"version_id"` // the newest, on its side branch if it's Branched. An old one if somebody joins with that
 	Number    int       `json:"number"`     // of that version
 	Change    int64     `json:"change"`     // the library's number when the file last changed. 0 in old answers
+	Branch    uuid.UUID `json:"branch"`     // the side branch, if it's Branched
 }
 
 // Author is who changes something, and where.
@@ -51,9 +52,8 @@ type fileRow struct {
 	change      int64
 	path        string
 	key         []byte
-	contentID   []byte
-	executable  bool
-	deleted     bool
+	contents
+	deleted bool
 }
 
 const selectFile = `
@@ -61,7 +61,7 @@ const selectFile = `
 	FROM files JOIN versions ON versions.id = version_id `
 
 func (f *fileRow) fields() []any {
-	return []any{&f.id, &f.version, &f.number, &f.change, &f.path, &f.key, &f.contentID, &f.executable, &f.deleted}
+	return []any{&f.id, &f.version, &f.number, &f.change, &f.path, &f.key, &f.contents.id, &f.executable, &f.deleted}
 }
 
 func (f *fileRow) outcome() Outcome {
@@ -109,7 +109,7 @@ func (s *Service) Finish(ctx context.Context, by Author, upload uuid.UUID) (Fini
 		if _, err := tx.Exec(ctx, `UPDATE uploads SET result = $2 WHERE id = $1`, upload, result); err != nil {
 			return err
 		}
-		if slices.ContainsFunc(finished.Files, func(o Outcome) bool { return o.Result != Committed }) {
+		if slices.ContainsFunc(finished.Files, func(o Outcome) bool { return o.Result != Committed && o.Result != Branched }) {
 			return nil // the upload keeps the chunks of refused edits, until it runs out
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM upload_chunks WHERE upload_id = $1`, upload)
@@ -118,7 +118,8 @@ func (s *Service) Finish(ctx context.Context, by Author, upload uuid.UUID) (Fini
 	return finished, wrap("finish an upload", err)
 }
 
-// commit makes one new version, if nobody else was first. The library has to be locked.
+// commit makes one new version. If somebody else was first, that's on a side branch, or there's none. The
+// library has to be locked.
 func commit(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID, file NewVersion) (Outcome, error) {
 	var old fileRow
 	isNew := file.FileID == uuid.Nil()
@@ -130,74 +131,166 @@ func commit(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID
 		err = tx.QueryRow(ctx, selectFile+`WHERE library_id = $1 AND files.id = $2`, library, file.FileID).Scan(old.fields()...)
 	}
 	found := !errors.Is(err, pgx.ErrNoRows)
-	if err != nil && found {
+	switch {
+	case err != nil && found:
+		return Outcome{}, err
+	case found && isNew:
+		return joins(ctx, tx, &old, file)
+	case found && old.deleted:
+		return bringBack(ctx, tx, by, library, upload, &old, file)
+	case found:
+		return edit(ctx, tx, by, library, upload, &old, file)
+	case !isNew:
+		return Outcome{Result: Outdated}, nil // it was deleted so long ago that it's gone
+	}
+	next := fileRow{id: uuid.New()}
+	if _, err := tx.Exec(ctx, `INSERT INTO files (id, library_id, path, path_key, last_change) VALUES ($1, $2, $3, $4, 0)`,
+		next.id, library, file.Path, pathKey(file.Path)); err != nil {
 		return Outcome{}, err
 	}
-	same := found && bytes.Equal(old.contentID, file.ContentID) && old.executable == file.Executable
-	switch {
-	case isNew && found:
-		if same && samePath(old.path, file.Path) {
-			return old.outcome(), nil // the same file, from another computer
-		}
-		return Outcome{Result: NameTaken}, nil
-	case !isNew && !found:
-		return Outcome{Result: Outdated}, nil // it was deleted so long ago that it's gone
-	case same && !old.deleted:
-		return old.outcome(), nil
-	case !isNew && !same && old.version != file.BasedOn:
-		return Outcome{Result: Outdated}, nil
-	case old.deleted: // the edit wins, and the file comes back
-		var taken bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM files WHERE library_id = $1 AND path_key = $2 AND deleted_at IS NULL)`,
-			library, old.key).Scan(&taken); err != nil {
-			return Outcome{}, err
-		}
-		if taken {
-			return Outcome{Result: NameTaken}, nil
-		}
-	}
+	return next.advance(ctx, tx, by, library, upload, file)
+}
 
-	change, err := count(ctx, tx, library, 1)
+// joins answers for a new file whose name one has here. If that's the same file from another computer, or was
+// once, nothing has to be made.
+func joins(ctx context.Context, tx pgx.Tx, old *fileRow, file NewVersion) (Outcome, error) {
+	if !samePath(old.path, file.Path) {
+		return Outcome{Result: NameTaken}, nil
+	}
+	if old.same(file.contents()) {
+		return old.outcome(), nil
+	}
+	branches, err := branchesOf(ctx, tx, old.id)
 	if err != nil {
 		return Outcome{}, err
 	}
+	if o, known, err := old.has(ctx, tx, branches[old.id], file.contents()); known || err != nil {
+		return o, err
+	}
+	return Outcome{Result: NameTaken, FileID: old.id, Change: old.change}, nil
+}
+
+// has returns the answer for somebody who doesn't know any version of the file, but has these contents: the
+// side branch that ends with them, or the version that had them.
+func (f *fileRow) has(ctx context.Context, tx pgx.Tx, branches []sideBranch, c contents) (o Outcome, known bool, err error) {
+	if at := slices.IndexFunc(branches, func(b sideBranch) bool { return b.same(c) }); at >= 0 {
+		return branches[at].branched(f), true, nil
+	}
+	return f.earlier(ctx, tx, c)
+}
+
+// bringBack is for an edit of a file that was deleted. The edit wins.
+func bringBack(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID, old *fileRow, file NewVersion) (Outcome, error) {
+	same := old.same(file.contents())
+	if !same && old.version != file.BasedOn {
+		return Outcome{Result: Outdated}, nil
+	}
+	var taken bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM files WHERE library_id = $1 AND path_key = $2 AND deleted_at IS NULL)`,
+		library, old.key).Scan(&taken); err != nil {
+		return Outcome{}, err
+	}
+	if taken {
+		return Outcome{Result: NameTaken}, nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE files SET deleted_at = NULL WHERE id = $1`, old.id); err != nil {
+		return Outcome{}, err
+	}
 	if same {
-		old.change = change
-		_, err := tx.Exec(ctx, `UPDATE files SET deleted_at = NULL, last_change = $2 WHERE id = $1`, old.id, change)
+		err := old.touch(ctx, tx, library)
 		return old.outcome(), err
 	}
-	next := fileRow{id: old.id, version: uuid.New(), number: old.number + 1, change: change}
-	var parent *uuid.UUID
-	if isNew {
-		next.id = uuid.New()
-		if _, err := tx.Exec(ctx, `INSERT INTO files (id, library_id, path, path_key, last_change) VALUES ($1, $2, $3, $4, $5)`,
-			next.id, library, file.Path, pathKey(file.Path), change); err != nil {
-			return Outcome{}, err
-		}
-	} else {
-		parent = &old.version
-		if _, err := tx.Exec(ctx, `UPDATE versions SET replaced_at = now() WHERE id = $1`, old.version); err != nil {
-			return Outcome{}, err
-		}
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO versions (id, file_id, size, content_id, modified_at, executable, user_id, device_name, number, parent_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		next.version, next.id, file.Size, file.ContentID, time.Unix(0, file.ModifiedNS), file.Executable,
-		by.User, by.Device, next.number, parent); err != nil {
+	return old.advance(ctx, tx, by, library, upload, file)
+}
+
+// edit is for a file that's there.
+func edit(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID, old *fileRow, file NewVersion) (Outcome, error) {
+	all, err := branchesOf(ctx, tx, old.id)
+	if err != nil {
 		return Outcome{}, err
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO version_chunks (version_id, position, library_id, chunk)
-		SELECT $1, wanted.nth - 1, library_id, chunk
-		FROM unnest($3::integer[]) WITH ORDINALITY AS wanted (position, nth)
-		JOIN upload_chunks ON upload_id = $2 AND upload_chunks.position = wanted.position`,
-		next.version, upload, file.Chunks); err != nil {
+	branches, now := all[old.id], file.contents()
+	on := slices.IndexFunc(branches, func(b sideBranch) bool { return b.version == file.BasedOn })
+	switch {
+	case old.same(now) && on < 0:
+		return old.outcome(), nil
+	case old.same(now): // so there's nothing left to settle
+		err := errors.Join(endBranch(ctx, tx, branches[on]), old.touch(ctx, tx, library))
+		return old.outcome(), err
+	case on >= 0 && branches[on].same(now):
+		return branches[on].branched(old), nil
+	case on >= 0:
+		b := branches[on]
+		if err := replaced(ctx, tx, b.version); err != nil {
+			return Outcome{}, err
+		}
+		if b.version, b.number, err = (newVersion{file: old.id, parent: b.version, by: by}).upload(ctx, tx, upload, file); err != nil {
+			return Outcome{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE side_branches SET version_id = $2 WHERE id = $1`, b.id, b.version); err != nil {
+			return Outcome{}, err
+		}
+		err := old.touch(ctx, tx, library)
+		return b.branched(old), err
+	}
+
+	based, known, err := old.knows(ctx, tx, file.BasedOn)
+	if err != nil {
 		return Outcome{}, err
 	}
-	_, err = tx.Exec(ctx, `UPDATE files SET version_id = $2, deleted_at = NULL, last_change = $3 WHERE id = $1`, next.id, next.version, change)
-	return next.outcome(), err
+	if known && old.same(based) {
+		for _, b := range branches {
+			if b.same(now) { // both sides agree now
+				if err := endBranch(ctx, tx, b); err != nil {
+					return Outcome{}, err
+				}
+			}
+		}
+		return old.advance(ctx, tx, by, library, upload, file)
+	}
+	if !file.Side {
+		return Outcome{Result: Outdated}, nil
+	}
+	if at := slices.IndexFunc(branches, func(b sideBranch) bool { return b.same(now) }); at >= 0 {
+		return branches[at].branched(old), nil
+	}
+	if file.BasedOn == uuid.Nil() {
+		if o, known, err := old.earlier(ctx, tx, now); known || err != nil {
+			return o, err
+		}
+	}
+	next := newVersion{file: old.id, by: by}
+	if known {
+		next.parent = file.BasedOn
+	}
+	b := sideBranch{id: uuid.New()}
+	if b.version, b.number, err = next.upload(ctx, tx, upload, file); err != nil {
+		return Outcome{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO side_branches (id, file_id, version_id, device_name) VALUES ($1, $2, $3, $4)`,
+		b.id, old.id, b.version, by.Device); err != nil {
+		return Outcome{}, err
+	}
+	err = old.touch(ctx, tx, library)
+	return b.branched(old), err
+}
+
+// advance makes an upload the newest version on the main line.
+func (f *fileRow) advance(ctx context.Context, tx pgx.Tx, by Author, library, upload uuid.UUID, file NewVersion) (Outcome, error) {
+	next, number, err := newVersion{file: f.id, parent: f.version, by: by}.upload(ctx, tx, upload, file)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err := replaced(ctx, tx, f.version); err != nil {
+		return Outcome{}, err
+	}
+	f.version, f.number = next, number
+	if _, err := tx.Exec(ctx, `UPDATE files SET version_id = $2 WHERE id = $1`, f.id, next); err != nil {
+		return Outcome{}, err
+	}
+	err = f.touch(ctx, tx, library)
+	return f.outcome(), err
 }
 
 // count takes the library's next n change numbers, and returns the last of them. Whoever

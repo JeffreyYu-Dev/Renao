@@ -49,7 +49,8 @@ func TestChanges(t *testing.T) {
 	w.expectChanges(t, 4, "5 -second")
 	w.expectChanges(t, 5)
 	want := File{ID: first.FileID, VersionID: edit.VersionID, Path: "first", Size: 1000, ContentID: nameOf("d"),
-		ModifiedNS: 1_798_588_800_000_000_000, Executable: true, Change: 4}
+		ModifiedNS: 1_798_588_800_000_000_000, Executable: true, Change: 4,
+		Device: "MacBook Pro", Branches: []Branch{}}
 	if got := w.changes(t, 3)[0]; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

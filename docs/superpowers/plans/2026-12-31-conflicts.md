@@ -186,7 +186,7 @@ or has the same contents as that: settling makes a version with old contents, an
 - Everything that begins, extends or ends a side branch gives the file a new change number. A deleted file never has side branches.
 - `Changes` reads files and branches in one query, so they always belong together.
 
-- [ ] **Write the tests:**
+- [x] **Write the tests:**
   - `TestSideBranch`: each row of the first table, with the answer, `parent_id`, the number and what `Changes` says. Without `side`, the
     answers of piece 4.
   - `TestDeleteWithBranches`: each row of the second, and each sent twice: the second answer is the same or `outdated`, and nothing more changes.
@@ -195,8 +195,8 @@ or has the same contents as that: settling makes a version with old contents, an
   - `TestSameContentsLater`: V5 becomes V7 with V5's contents. An edit based on V5 is `committed`. The main line reaches a side
     branch's contents: it ends.
   - `TestUploadInvalid`: an edit without `based_on` and without `side` is `ErrInvalid`.
-- [ ] **Run them.** They fail. **Write the code.** They pass, and so do those of piece 4.
-- [ ] **Commit:** `Keep an edit that came second as a side branch`
+- [x] **Run them.** They fail. **Write the code.** They pass, and so do those of piece 4.
+- [x] **Commit:** `Keep an edit that came second as a side branch`
 
 ### Task 3: The server settles
 

@@ -24,7 +24,9 @@ type File struct {
 	ModifiedNS int64     `json:"modified_ns"`
 	Executable bool      `json:"executable"`
 	Deleted    bool      `json:"deleted"`
-	Change     int64     `json:"change"` // the library's number when it last changed
+	Change     int64     `json:"change"`   // the library's number when it last changed
+	Device     string    `json:"device"`   // where its newest version was made
+	Branches   []Branch  `json:"branches"` // the oldest first. A deleted file has none
 }
 
 // Changes returns the files that changed after a number, the oldest change first. Each is
@@ -37,7 +39,9 @@ func (s *Service) Changes(ctx context.Context, user, library uuid.UUID, after in
 		return nil, wrap("list changes", err)
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT files.id, version_id, coalesce(path, ''), size, content_id, modified_at, executable, deleted_at IS NOT NULL, last_change
+		SELECT files.id, version_id, coalesce(path, ''), size, content_id, modified_at, executable, deleted_at IS NOT NULL, last_change, device_name,
+			(SELECT coalesce(json_agg(json_build_object('id', b.id, 'version_id', b.version_id, 'device', b.device_name) ORDER BY b.created_at, b.id), '[]')
+				FROM side_branches b WHERE b.file_id = files.id)
 		FROM files JOIN versions ON versions.id = version_id
 		WHERE library_id = $1 AND last_change > $2 ORDER BY last_change LIMIT $3`, library, after, maxListed)
 	if err != nil {
@@ -46,7 +50,7 @@ func (s *Service) Changes(ctx context.Context, user, library uuid.UUID, after in
 	files, err := pgx.AppendRows([]File{}, rows, func(row pgx.CollectableRow) (File, error) {
 		var file File
 		var modified time.Time
-		err := row.Scan(&file.ID, &file.VersionID, &file.Path, &file.Size, &file.ContentID, &modified, &file.Executable, &file.Deleted, &file.Change)
+		err := row.Scan(&file.ID, &file.VersionID, &file.Path, &file.Size, &file.ContentID, &modified, &file.Executable, &file.Deleted, &file.Change, &file.Device, &file.Branches)
 		file.ModifiedNS = modified.UnixNano()
 		return file, err
 	})

@@ -30,7 +30,12 @@ type NewVersion struct {
 	ModifiedNS int64     `json:"modified_ns"`
 	Executable bool      `json:"executable"`
 	Chunks     []int     `json:"chunks"` // positions in the upload's chunks
+	// Side makes it a side branch if it's outdated. Only then can an edit do without BasedOn: somebody has another
+	// file at the same path, and doesn't know any version of this one.
+	Side bool `json:"side"`
 }
+
+func (v NewVersion) contents() contents { return contents{v.ContentID, v.Executable} }
 
 // Upload is one large file, or many small ones.
 type Upload struct {
@@ -59,7 +64,7 @@ func (u Upload) valid() bool {
 	}
 	for _, file := range u.Files {
 		isNew := file.FileID == uuid.Nil()
-		if isNew != (file.BasedOn == uuid.Nil()) || isNew != (file.Path != "") || isNew && !validPath(file.Path) {
+		if isNew && file.BasedOn != uuid.Nil() || !isNew && !file.Side && file.BasedOn == uuid.Nil() || isNew != (file.Path != "") || isNew && !validPath(file.Path) {
 			return false
 		}
 		var size int64
