@@ -222,6 +222,7 @@ func large(n int) Upload {
 // It has to be done well within the 2 minutes that a request may take. Most of the time
 // goes to Postgres making sure that chunks in use can't be deleted.
 func TestLargestFile(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	u, began := large(80_000), time.Now()
 	if missing := w.start(t, u); len(missing) != 80_000 {

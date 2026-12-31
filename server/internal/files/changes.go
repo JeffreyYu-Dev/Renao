@@ -1,0 +1,203 @@
+package files
+
+import (
+	"context"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Change moves or deletes a file.
+type Change struct {
+	FileID  uuid.UUID `json:"file_id"`
+	BasedOn uuid.UUID `json:"based_on"` // the version it was made from
+	Path    string    `json:"path"`     // where it is now. Empty if it's deleted
+	Deleted bool      `json:"deleted"`
+}
+
+func validChanges(changes []Change) bool {
+	if len(changes) == 0 || len(changes) > maxChanges {
+		return false
+	}
+	seen := make(map[uuid.UUID]bool, len(changes))
+	for _, change := range changes {
+		if change.FileID == uuid.Nil() || change.BasedOn == uuid.Nil() || seen[change.FileID] {
+			return false
+		}
+		if change.Deleted != (change.Path == "") || !change.Deleted && !validPath(change.Path) {
+			return false
+		}
+		seen[change.FileID] = true
+	}
+	return true
+}
+
+// Apply moves and deletes files, all at once, and answers for each. It's safe to try again.
+// Deletes come first, so that their names are free. A move doesn't care about edits made
+// elsewhere, but a delete does.
+func (s *Service) Apply(ctx context.Context, by Author, library uuid.UUID, changes []Change) ([]Outcome, error) {
+	if !validChanges(changes) {
+		return nil, ErrInvalid
+	}
+	var outcomes []Outcome
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lock(ctx, tx, by.User, library); err != nil {
+			return err
+		}
+		ids := make([]uuid.UUID, len(changes))
+		for i, change := range changes {
+			ids[i] = change.FileID
+		}
+		files, err := filesByID(ctx, tx, library, ids)
+		if err != nil {
+			return err
+		}
+		outcomes = make([]Outcome, len(changes))
+		var deletes []uuid.UUID
+		var moves []move
+		for i, change := range changes {
+			file := files[change.FileID]
+			switch {
+			case file == nil,
+				change.Deleted && !file.deleted && file.version != change.BasedOn,
+				!change.Deleted && file.deleted:
+				outcomes[i].Result = Outdated
+				continue
+			case change.Deleted && !file.deleted:
+				deletes = append(deletes, file.id)
+			case !change.Deleted && file.path != change.Path:
+				moves = append(moves, move{file: file.id, nth: i, path: change.Path, key: pathKey(change.Path)})
+			}
+			outcomes[i] = file.outcome()
+		}
+		if err := deleteAll(ctx, tx, library, deletes); err != nil {
+			return err
+		}
+		refused, err := moveAll(ctx, tx, library, moves)
+		for _, one := range refused {
+			outcomes[one.nth] = Outcome{Result: NameTaken}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, wrap("move and delete files", err)
+	}
+	return outcomes, nil
+}
+
+func filesByID(ctx context.Context, tx pgx.Tx, library uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*fileRow, error) {
+	rows, err := tx.Query(ctx, selectFile+`WHERE library_id = $1 AND files.id = ANY ($2)`, library, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := make(map[uuid.UUID]*fileRow, len(ids))
+	for rows.Next() {
+		file := &fileRow{}
+		if err := rows.Scan(file.fields()...); err != nil {
+			return nil, err
+		}
+		files[file.id] = file
+	}
+	return files, rows.Err()
+}
+
+func deleteAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, files []uuid.UUID) error {
+	if len(files) == 0 {
+		return nil
+	}
+	last, err := count(ctx, tx, library, len(files))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE files SET deleted_at = now(), last_change = $1 + nth
+		FROM unnest($2::uuid[]) WITH ORDINALITY AS gone (id, nth) WHERE files.id = gone.id`, last-int64(len(files)), files)
+	return err
+}
+
+// move is a file that gets another path.
+type move struct {
+	file uuid.UUID
+	nth  int // among the changes
+	path string
+	key  []byte
+}
+
+// moveAll moves files, also if they take each other's names, and returns those that can't.
+func moveAll(ctx context.Context, tx pgx.Tx, library uuid.UUID, moves []move) (refused []move, err error) {
+	if len(moves) == 0 {
+		return nil, nil
+	}
+	keys := make([][]byte, len(moves))
+	for i, one := range moves {
+		keys[i] = one.key
+	}
+	rows, err := tx.Query(ctx, `SELECT path_key, id FROM files WHERE library_id = $1 AND path_key = ANY ($2) AND deleted_at IS NULL`,
+		library, keys)
+	if err != nil {
+		return nil, err
+	}
+	holders := map[string]uuid.UUID{}
+	var key []byte
+	var holder uuid.UUID
+	if _, err := pgx.ForEachRow(rows, []any{&key, &holder}, func() error {
+		holders[string(key)] = holder
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	moves, refused = possible(moves, holders)
+	if len(moves) == 0 {
+		return refused, nil
+	}
+	last, err := count(ctx, tx, library, len(moves))
+	if err != nil {
+		return nil, err
+	}
+	var (
+		files []uuid.UUID
+		paths []string
+	)
+	keys = nil
+	for _, one := range moves {
+		files, paths, keys = append(files, one.file), append(paths, one.path), append(keys, one.key)
+	}
+	// First they all let go of their names, because one may take another's.
+	if _, err := tx.Exec(ctx, `UPDATE files SET path_key = NULL WHERE id = ANY ($1)`, files); err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE files SET path = moved.path, path_key = moved.key, last_change = $1 + nth
+		FROM unnest($2::uuid[], $3::text[], $4::bytea[]) WITH ORDINALITY AS moved (id, path, key, nth)
+		WHERE files.id = moved.id`, last-int64(len(moves)), files, paths, keys)
+	return refused, err
+}
+
+// possible splits moves into those that work and those that don't. holders are the files
+// that have the names that are wanted. A name is free if its holder moves away. If that
+// one is refused, it isn't, so it looks again until nothing changes.
+func possible(moves []move, holders map[string]uuid.UUID) (fine, refused []move) {
+	fine = moves
+	for {
+		moving, taken := map[uuid.UUID]bool{}, map[string]bool{}
+		for _, one := range fine {
+			moving[one.file] = true
+		}
+		var next []move
+		for _, one := range fine {
+			holder, held := holders[string(one.key)]
+			if taken[string(one.key)] || held && !moving[holder] {
+				refused = append(refused, one)
+				continue
+			}
+			taken[string(one.key)] = true
+			next = append(next, one)
+		}
+		if len(next) == len(fine) {
+			return fine, refused
+		}
+		fine = next
+	}
+}
