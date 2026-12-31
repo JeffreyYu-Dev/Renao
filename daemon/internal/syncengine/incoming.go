@@ -3,7 +3,9 @@ package syncengine
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path"
+	"time"
 )
 
 const (
@@ -25,7 +27,34 @@ const (
 	releaseFile   = letGo + `server_file = ? AND ` + waitsForUs
 	releaseBehind = letGo + `behind <> 0 AND behind = ? AND ` + waitsForUs
 	releaseEach   = letGo + waitsForUs
+	releaseDue    = letGo + `waiting <> '' AND retry_at > 0 AND retry_at <= ?`
+
+	selectNewsDeleted = `waiting = '' AND deleted = 1 ORDER BY id LIMIT ?`
+	// About files that are here, or were.
+	selectNewsKnown = `waiting = '' AND deleted = 0 AND id > ? AND EXISTS (
+		SELECT 1 FROM files WHERE files.folder_id = incoming.folder_id AND files.server_file <> '' AND files.server_file = incoming.server_file
+	) ORDER BY id LIMIT ?`
+	selectNewsRetryAt = `SELECT coalesce(min(retry_at), 0) FROM incoming WHERE folder_id = ? AND waiting <> '' AND retry_at > 0`
+
+	selectNewsReady = `SELECT count(*), coalesce(sum(size), 0) FROM incoming WHERE folder_id = ? AND waiting = '' AND deleted = 0`
+	selectNewsStuck = `SELECT count(*) FROM incoming WHERE folder_id = ? AND waiting <> ''
+		AND waiting IN ('name_taken', 'no_room', 'unwritable', 'failing')`
+
+	// A file here that couldn't have its name on the server, once the one that has it there
+	// goes to another place.
+	freeName = `UPDATE files SET waiting = '', retry_at = 0 WHERE +folder_id = ? AND waiting = 'name_taken' AND id IN (
+		SELECT behind FROM incoming WHERE folder_id = ? AND server_file = ? AND change < ? AND behind <> 0 AND (? OR dir <> ? OR name <> ?))`
 )
+
+// toDownload is the condition for the news about files of this lane. As with toUpload, the
+// size is in it because of the index. So is the +, or SQLite would take the other one.
+func (l *lane) toDownload() string {
+	which := fmt.Sprintf("deleted = 0 AND size <= %d", l.limit)
+	if l.large {
+		which = fmt.Sprintf("+deleted = 0 AND size > %d", l.limit)
+	}
+	return `waiting = '' AND ` + which + ` AND id > ? ORDER BY id LIMIT ?`
+}
 
 // incoming returns the news for which condition is true.
 func (x index) incoming(ctx context.Context, db executor, condition string, args ...any) ([]incoming, error) {
@@ -74,6 +103,10 @@ func (x index) hear(ctx context.Context, list []Remote, answered map[string]int6
 			last = max(last, r.Change)
 			if r.Change < answered[r.FileID] {
 				continue
+			}
+			dir, name := split(r.Path)
+			if _, err := tx.ExecContext(ctx, freeName, x.folder, x.folder, r.FileID, r.Change, r.Deleted, dir, name); err != nil {
+				return err
 			}
 			mine, err := x.first(ctx, tx, isOnServer, r.FileID)
 			if err != nil {
@@ -192,6 +225,35 @@ func (x index) releaseAll(ctx context.Context) error {
 	return err
 }
 
+// releaseDue lets the news go on that waited long enough.
+func (x index) releaseDue(ctx context.Context, now time.Time) (any bool, err error) {
+	result, err := x.db.ExecContext(ctx, releaseDue, x.folder, now.Unix())
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// newsRetryAt returns when news is next worth another try, in seconds, or 0.
+func (x index) newsRetryAt(ctx context.Context) (at int64, err error) {
+	err = x.db.QueryRowContext(ctx, selectNewsRetryAt, x.folder).Scan(&at)
+	return at, err
+}
+
+// countNews adds to a state what isn't here yet.
+func (e *engine) countNews(ctx context.Context, s *State) error {
+	x := e.index
+	if err := x.db.QueryRowContext(ctx, selectNewsReady, x.folder).Scan(&s.ToDownload, &s.ToDownloadBytes); err != nil {
+		return err
+	}
+	for d := range e.underWay {
+		s.ToDownloadBytes -= d.arrived.Load()
+	}
+	s.ToDownloadBytes = max(s.ToDownloadBytes, 0)
+	return x.db.QueryRowContext(ctx, selectNewsStuck, x.folder).Scan(&s.NotDownloaded)
+}
+
 // hear asks the server what's new, and says whether there may be more.
 func (e *engine) hear(ctx context.Context, server Server, library string) (more bool, err error) {
 	e.table.Lock()
@@ -211,6 +273,7 @@ func (e *engine) hear(ctx context.Context, server Server, library string) (more 
 	if err != nil {
 		return false, err
 	}
+	e.stale = e.stale || len(list) > 0
 	return len(list) == maxListed, e.index.hear(ctx, list, answered)
 }
 

@@ -42,6 +42,5 @@ CREATE INDEX incoming_waiting ON incoming (folder_id, waiting) WHERE waiting <> 
 CREATE INDEX incoming_behind ON incoming (folder_id, behind) WHERE behind <> 0;
 CREATE INDEX incoming_doing ON incoming (folder_id) WHERE doing <> '';
 -- What's ready: first deletes, then the rest, large files on their own.
-CREATE INDEX incoming_deleted ON incoming (folder_id, id) WHERE waiting = '' AND deleted;
-CREATE INDEX incoming_ready ON incoming (folder_id, id) WHERE waiting = '';
+CREATE INDEX incoming_ready ON incoming (folder_id, deleted, id) WHERE waiting = '';
 CREATE INDEX incoming_large ON incoming (folder_id, id) WHERE waiting = '' AND size > 8388608;

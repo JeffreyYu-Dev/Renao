@@ -21,7 +21,7 @@ type Keys func(ctx context.Context, library string) (chunks.Keys, error)
 
 // Limits is how much the engine may do at once.
 type Limits struct {
-	AtOnce int // chunks that are being sent, in all folders
+	AtOnce int // chunks that are being sent, and as many that are being fetched, in all folders
 }
 
 // uploads is what all folders share to upload their files.
@@ -31,24 +31,28 @@ type uploads struct {
 	lanes  [2]*lane
 }
 
-// newUploads makes two lanes, so that a large file never holds up small ones.
 func newUploads(server Server, keys Keys, limits Limits) *uploads {
+	return &uploads{server: server, keys: keys, lanes: newLanes(limits)}
+}
+
+// newLanes makes two lanes, so that a large file never holds up small ones.
+func newLanes(limits Limits) [2]*lane {
 	atOnce := max(limits.AtOnce, 1)
 	sending := make(chan struct{}, atOnce)
 	small, large := newLane(sending), newLane(sending)
 	large.large = true
 	// One is left for small files, even if the network is slow or stuck.
 	large.most = make(chan struct{}, max(atOnce-1, 1))
-	return &uploads{server: server, keys: keys, lanes: [2]*lane{small, large}}
+	return [2]*lane{small, large}
 }
 
 // lane is for large files or for small ones, of all folders. They take turns: one folder at
-// a time splits files or sends a batch.
+// a time splits files, or sends or fetches a batch.
 type lane struct {
 	large   bool
 	limit   int64         // files over this size are large ones
 	turn    chan *tools   // whoever has the tools has the turn
-	most    chan struct{} // has room for the chunks that this lane may send at once
+	most    chan struct{} // has room for the chunks that this lane may send or fetch at once
 	sending chan struct{} // the same for all lanes together
 }
 
@@ -89,7 +93,7 @@ func (l *lane) rest() {
 	}
 }
 
-// enter waits until one more chunk may be sent. Call leave afterwards, unless it fails.
+// enter waits until one more chunk may be sent or fetched. Call leave afterwards, unless it fails.
 func (l *lane) enter(ctx context.Context) error {
 	for _, room := range []chan struct{}{l.most, l.sending} {
 		select {
@@ -109,28 +113,19 @@ func (l *lane) leave() { <-l.sending; <-l.most }
 // sender uploads what changes in one folder, large files or small ones.
 type sender struct {
 	*uploader
-	wake chan struct{}
+	wake <-chan struct{}
 	seen int // the looks when it last claimed files
 }
 
-// start uploads what changes in a folder until ctx ends, and wait returns once that's
-// done. Call wake after each look.
-func (u *uploads) start(ctx context.Context, e *engine) (wake, wait func()) {
-	senders := [2]*sender{}
-	wake = func() {
-		for _, s := range senders {
-			select {
-			case s.wake <- struct{}{}:
-			default:
-			}
-		}
-	}
-	library, badID := uuid.Parse(e.folder.Library)
-	for i, lane := range u.lanes {
-		senders[i] = &sender{uploader: newUploader(e, u.server, library, chunks.Keys{}, lane), wake: make(chan struct{}, 1)}
-		senders[i].more = wake
-	}
+// start uploads what changes in a folder until ctx ends, and wait returns once that's done.
+func (u *uploads) start(ctx context.Context, e *engine) (wait func()) {
 	var running sync.WaitGroup
+	library, badID := uuid.Parse(e.folder.Library)
+	senders := [2]*sender{}
+	for i, lane := range u.lanes {
+		senders[i] = &sender{uploader: newUploader(e, u.server, library, chunks.Keys{}, lane), wake: e.workers.add()}
+		senders[i].more = e.workers.tell
+	}
 	running.Go(func() {
 		keys, err := u.keys(ctx, e.folder.Library)
 		if err = errors.Join(badID, err); err != nil {
@@ -144,44 +139,17 @@ func (u *uploads) start(ctx context.Context, e *engine) (wake, wait func()) {
 			running.Go(func() { s.run(ctx) })
 		}
 	})
-	return wake, running.Wait
+	return running.Wait
 }
 
 // run uploads whatever there is, whenever it's woken, until ctx ends.
 func (s *sender) run(ctx context.Context) {
-	trouble := time.Duration(0)
-	for {
-		s.progress = false
-		err := s.everything(ctx)
-		s.lane.rest()
-		if ctx.Err() != nil {
-			return
-		}
-		var again <-chan time.Time
-		wake := s.wake
-		if err != nil {
-			if trouble == 0 || s.progress {
-				slog.Warn("can't upload for now", "folder", s.folder.Path, "err", err)
-				trouble = s.times.retry
-			} else {
-				trouble = min(2*trouble, s.times.longestRetry)
-			}
-			// More to send wouldn't help.
-			wake, again = nil, time.After(trouble)
-		} else {
-			trouble = 0
-			if at, err := s.index.retryAt(ctx); err == nil && at > 0 {
-				// Not at once, because it may be for the other sender.
-				again = time.After(max(time.Until(time.Unix(at, 0)), s.times.retry))
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-wake:
-		case <-again:
-		}
-	}
+	s.work(ctx, job{what: "upload", lane: s.lane, wake: s.wake, retryAt: s.index.retryAt,
+		everything: func(ctx context.Context) (bool, error) {
+			s.progress = false
+			err := s.everything(ctx)
+			return s.progress, err
+		}})
 }
 
 // everything uploads until there's nothing left, or something fails.

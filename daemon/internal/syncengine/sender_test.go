@@ -55,7 +55,11 @@ func arrives(t *testing.T, server *memoryServer, db *sql.DB, folders ...Folder) 
 		}
 		want := map[string]string{}
 		for _, folder := range folders {
-			maps.Copy(want, disk(t, folder.Path))
+			files, err := readDisk(folder.Path)
+			if err != nil {
+				return false
+			}
+			maps.Copy(want, files)
 		}
 		return maps.Equal(server.contents(), want)
 	})

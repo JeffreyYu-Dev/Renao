@@ -33,6 +33,9 @@ type downloader struct {
 	keys    chunks.Keys
 	lane    *lane
 	arrived atomic.Int64 // bytes of the files that are under way
+
+	progress bool      // whether anything arrived, since somebody set it to false
+	counted  time.Time // when what arrived was last told
 }
 
 func newDownloader(e *engine, server Server, library uuid.UUID, keys chunks.Keys, lane *lane) *downloader {
@@ -485,24 +488,25 @@ func (d *download) needs(names []chunks.Name) bool {
 // it or its link, and err what's wrong with the network or the folder.
 func (d *downloader) fetchAll(ctx context.Context, g *ground, sealer *chunks.Sealer, files map[*download]*os.File, names []chunks.Name,
 	links []Link, sizes map[chunks.Name]int) (errs []error, err error) {
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	errs = make([]error, len(names))
 	var (
 		running sync.WaitGroup
 		mu      sync.Mutex // for sealer, for what's written, and for err
 	)
-	broken := func(why error) {
+	broken := func(why error) { // no more begin, but the others may still arrive
 		if err == nil {
 			err = why
-			stop()
 		}
 	}
 	for i, name := range names {
-		if ctx.Err() != nil {
+		if d.lane.enter(ctx) != nil {
 			break
 		}
-		if d.lane.enter(ctx) != nil {
+		mu.Lock()
+		enough := err != nil
+		mu.Unlock()
+		if enough {
+			d.lane.leave()
 			break
 		}
 		running.Go(func() {
@@ -532,6 +536,16 @@ func (d *downloader) fetchAll(ctx context.Context, g *ground, sealer *chunks.Sea
 						broken(why)
 						return
 					}
+				}
+			}
+			d.progress = true
+			if time.Since(d.counted) > tellEvery && d.table.TryLock() { // it's not worth waiting for
+				d.counted, d.stale = time.Now(), true
+				why := d.tell(ctx, false)
+				d.table.Unlock()
+				if why != nil {
+					broken(why)
+					return
 				}
 			}
 			d.step("arrived")

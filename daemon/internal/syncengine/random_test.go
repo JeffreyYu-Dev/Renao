@@ -20,6 +20,15 @@ import (
 // disk lists the files in root with their contents.
 func disk(t *testing.T, root string) map[string]string {
 	t.Helper()
+	files, err := readDisk(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// readDisk fails if something changes at that moment.
+func readDisk(root string) (map[string]string, error) {
 	files := map[string]string{}
 	err := fs.WalkDir(os.DirFS(root), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -35,10 +44,7 @@ func disk(t *testing.T, root string) map[string]string {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return files
+	return files, err
 }
 
 // After any changes, looked at whenever, the table equals the folder. And what it says

@@ -1,4 +1,5 @@
-// Package syncengine notices what changes in the chosen folders.
+// Package syncengine notices what changes in the chosen folders, uploads that, and downloads
+// what changes elsewhere.
 //
 // It remembers what every file looked like, and compares that with what's there.
 // Events only say where to look, because they get lost, and none come while the
@@ -25,7 +26,7 @@ type Folder struct {
 	ID     int64
 	Path   string
 	Marker string // see MakeMarker
-	// Library is where its files go on the server. Without one they aren't uploaded.
+	// Library is what it is on the server. Without one, nothing is uploaded or downloaded.
 	Library string
 }
 
@@ -50,6 +51,10 @@ type State struct {
 	Outdated  int // the file was changed on another computer first
 	NameTaken int // another file has that name on the server
 	Failing   int // the file can't be read, is too large, or its upload fails
+
+	ToDownload      int   // files that the server has and this computer doesn't
+	ToDownloadBytes int64 // what's left of them
+	NotDownloaded   int   // files that can't be downloaded for now
 }
 
 // timing is how long an engine waits for things.
@@ -60,7 +65,7 @@ type timing struct {
 	everything time.Duration // between looks at everything
 	unwatched  time.Duration // the same, if there are no events
 
-	retry        time.Duration // after an upload failed. Then twice as long each time
+	retry        time.Duration // after an upload or a download failed. Then twice as long each time
 	longestRetry time.Duration
 }
 
@@ -74,7 +79,7 @@ var usual = timing{
 	longestRetry: 5 * time.Minute,
 }
 
-// tellEvery is the least time between two counts of what's left while uploading. With
+// tellEvery is the least time between two counts of what's left while there's work. With
 // many files, counting takes a while.
 const tellEvery = time.Second
 
@@ -92,9 +97,11 @@ type engine struct {
 	batch  int
 	gone   <-chan struct{} // closed when the folder goes away. Nil without a watcher
 	looked func()          // for tests, whenever what was found is about to be used
-	step   func(string)    // for tests, after each step of an upload
+	step   func(string)    // for tests, after each step of an upload or a download
 
-	uploads *uploads // nil if nothing is uploaded
+	uploads   *uploads   // nil if nothing is uploaded
+	downloads *downloads // nil if nothing is downloaded
+	workers   *workers   // of both
 
 	// swap and free, but for tests.
 	swapFiles func(from, to *os.File, old, new string) error
@@ -108,7 +115,7 @@ type engine struct {
 	leftOut leftOut
 	looks   int       // that have ended
 	told    time.Time // when the state was last counted
-	stale   bool      // and whether something was uploaded since
+	stale   bool      // and whether something was uploaded or downloaded since
 	// While the server is asked what's new: what it answered meanwhile about files, by their id there.
 	answered map[string]int64
 	// Something that a download did on disk may not be finished, so that comes first.
@@ -139,6 +146,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 		freeSpace: free,
 		fileMode:  0o644,
 		underWay:  map[*downloader][]string{},
+		workers:   &workers{},
 		unsettled: true,
 
 		looker:  looker{root: folder.Path, quiet: times.quiet},
@@ -193,7 +201,8 @@ func (e *engine) sync(ctx context.Context) {
 	everything := time.Now()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	started, uploading := false, func() {} // tells the senders that there may be more
+	started := false
+	e.workers = &workers{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -232,17 +241,24 @@ func (e *engine) sync(ctx context.Context) {
 			}
 			e.queue.finish(again, time.Now())
 			if err == nil {
-				if !started && e.uploads != nil && e.folder.Library != "" {
+				if !started && e.folder.Library != "" {
 					// Only now, because before the first look the table may be long out of date.
 					started = true
-					wake, wait := e.uploads.start(ctx, e)
+					var waits []func()
+					if e.uploads != nil {
+						waits = append(waits, e.uploads.start(ctx, e))
+					}
+					if e.downloads != nil {
+						waits = append(waits, e.downloads.start(ctx, e))
+					}
 					defer func() {
 						stop()
-						wait()
+						for _, wait := range waits {
+							wait()
+						}
 					}()
-					uploading = wake
 				}
-				uploading()
+				e.workers.tell()
 			}
 		}
 		next := everything
@@ -355,6 +371,9 @@ func (e *engine) update(ctx context.Context) error {
 	}
 	next.Outdated, next.NameTaken = waiting[Outdated], waiting[NameTaken]
 	next.Failing = waiting[Unreadable] + waiting[TooLarge] + waiting[Failing]
+	if err := e.countNews(ctx, &next); err != nil {
+		return err
+	}
 	e.told, e.stale = time.Now(), false
 	if next != e.state {
 		e.state = next
@@ -363,7 +382,7 @@ func (e *engine) update(ctx context.Context) error {
 	return nil
 }
 
-// tell updates the state after something was uploaded, but not too often unless it's the
+// tell updates the state after something was uploaded or downloaded, but not too often unless it's the
 // last time.
 func (e *engine) tell(ctx context.Context, last bool) error {
 	if !e.stale || !last && time.Since(e.told) < tellEvery {

@@ -17,27 +17,37 @@ const (
 
 // Group syncs all chosen folders. It's safe for concurrent use.
 type Group struct {
-	db      *sql.DB
-	uploads *uploads
-	times   timing
+	db        *sql.DB
+	uploads   *uploads
+	downloads *downloads
+	times     timing
 
 	mu      sync.Mutex
 	states  []State       // nil until the folders are known
 	changed chan struct{} // closed and replaced at every change
 }
 
-// NewGroup returns a Group that remembers files in db, and uploads them to server. Without
-// a server it only notices what changes.
+// NewGroup returns a Group that remembers files in db, and keeps them the same as on server.
+// Without a server it only notices what changes.
 func NewGroup(db *sql.DB, server Server, keys Keys, limits Limits) *Group {
 	g := &Group{db: db, times: usual, changed: make(chan struct{})}
 	if server != nil {
-		g.uploads = newUploads(server, keys, limits)
+		g.uploads, g.downloads = newUploads(server, keys, limits), newDownloads(server, keys, limits)
 	}
 	return g
 }
 
 // Run syncs whichever folders came last, until the channel closes.
 func (g *Group) Run(ctx context.Context, folders <-chan []Folder) {
+	if g.downloads != nil {
+		listening, stop := context.WithCancel(ctx)
+		var done sync.WaitGroup
+		done.Go(func() { g.downloads.news.run(listening, g.times) })
+		defer func() {
+			stop()
+			done.Wait()
+		}()
+	}
 	running := map[Folder]func(){} // and how to stop them
 	for list := range folders {
 		for folder, stop := range running {
@@ -65,7 +75,7 @@ func (g *Group) start(ctx context.Context, folder Folder) (stop func()) {
 	go func() {
 		defer close(done)
 		e := newEngine(g.db, folder, g.times, g.report)
-		e.uploads = g.uploads
+		e.uploads, e.downloads = g.uploads, g.downloads
 		e.run(ctx)
 	}()
 	return func() {

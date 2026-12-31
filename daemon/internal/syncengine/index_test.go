@@ -246,7 +246,18 @@ func TestLookingUpIsQuick(t *testing.T) {
 		"let go, by file": {releaseFile, []any{1, "f"}, []string{"SEARCH incoming USING INDEX sqlite_autoindex_incoming_1 (folder_id=? AND server_file=?)"}},
 		"let go, behind":  {releaseBehind, []any{1, 2}, []string{"SEARCH incoming USING INDEX incoming_behind (folder_id=? AND behind=?)"}},
 		"let go, all":     {releaseEach, []any{1}, []string{"SEARCH incoming USING INDEX incoming_waiting (folder_id=? AND waiting=?)"}},
-		"waiting ones":    {selectWaiting, []any{1}, []string{"SEARCH files USING COVERING INDEX files_waiting (folder_id=?)"}},
+		"news that goes":  {releaseDue, []any{1, 2}, []string{"SEARCH incoming USING INDEX incoming_waiting (folder_id=?)"}},
+		"deleted ones":    {selectIncoming + selectNewsDeleted, []any{1, 5}, []string{"SEARCH incoming USING INDEX incoming_ready (folder_id=? AND deleted=?)"}},
+		"known ones": {selectIncoming + selectNewsKnown, []any{1, 0, 5}, []string{"SEARCH incoming USING INDEX incoming_ready (folder_id=? AND deleted=? AND id>?)",
+			"SEARCH files EXISTS USING COVERING INDEX files_on_server (folder_id=? AND server_file=?)"}},
+		"large news ones": {selectIncoming + lanes[1].toDownload(), []any{1, 0, 5}, []string{"SEARCH incoming USING INDEX incoming_large (folder_id=? AND id>?)"}},
+		"small news ones": {selectIncoming + lanes[0].toDownload(), []any{1, 0, 5}, []string{"SEARCH incoming USING INDEX incoming_ready (folder_id=? AND deleted=? AND id>?)"}},
+		"next try, news":  {selectNewsRetryAt, []any{1}, []string{"SEARCH incoming USING INDEX incoming_waiting (folder_id=?)"}},
+		"ready":           {selectNewsReady, []any{1}, []string{"SEARCH incoming USING INDEX incoming_ready (folder_id=? AND deleted=?)"}},
+		"stuck":           {selectNewsStuck, []any{1}, []string{"SEARCH incoming USING COVERING INDEX incoming_waiting (folder_id=? AND waiting=?)"}},
+		"a free name": {freeName, []any{1, 1, "f", 9, false, "d", "a"}, []string{"SEARCH files USING INTEGER PRIMARY KEY (rowid=?)",
+			"SEARCH incoming USING INDEX sqlite_autoindex_incoming_1 (folder_id=? AND server_file=?)"}},
+		"waiting ones": {selectWaiting, []any{1}, []string{"SEARCH files USING COVERING INDEX files_waiting (folder_id=?)"}},
 	} {
 		steps := plan(t, db, test.query, test.args...)
 		for _, want := range test.want {

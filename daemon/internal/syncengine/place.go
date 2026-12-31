@@ -219,15 +219,19 @@ func (p *placer) compare(ctx context.Context, g *ground, j *putJob) (err error) 
 		return nil
 	}
 	j.path = path.Join(j.at.path, j.name)
-	return p.isFree(ctx, j.path, found, j.mine)
+	return p.isFree(ctx, j.at, j.path, found, j.mine)
 }
 
-// isFree returns an error if something is at p: found, or a row that isn't mine.
-func (p *placer) isFree(ctx context.Context, at string, found fs.FileInfo, mine *row) error {
+// isFree returns an error if something is at a path in the folder to: found, or a row that isn't
+// mine.
+func (p *placer) isFree(ctx context.Context, to *spot, at string, found fs.FileInfo, mine *row) error {
+	dir, name := split(at)
 	if found != nil {
+		if listed, err := to.listed(name); err == nil {
+			at = path.Join(dir, listed)
+		}
 		return &blockedError{NameTaken, at, found.Mode().IsRegular()}
 	}
-	dir, name := split(at)
 	there, err := p.index.first(ctx, p.index.db, isAt, dir, name)
 	if err == nil && there != nil && (mine == nil || there.ID != mine.ID) {
 		err = &blockedError{NameTaken, at, true}
@@ -550,7 +554,7 @@ func (p *placer) moveOne(ctx context.Context, g *ground, m moving, with *row) er
 			err = &blockedError{NameTaken, target, found.Mode().IsRegular()}
 		}
 		if err == nil {
-			err = p.isFree(ctx, target, nil, &m.mine)
+			err = p.isFree(ctx, to, target, nil, &m.mine)
 		}
 		if err == nil {
 			if err = renameNew(from, to, old, new); errors.Is(err, fs.ErrExist) {

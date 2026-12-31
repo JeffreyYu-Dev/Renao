@@ -107,11 +107,17 @@ func (s *spot) enter(name string) (*spot, error) {
 	return next, nil
 }
 
-// spelled returns name as this folder lists it, once there's something with that name.
+// spelled returns name as this folder lists it, once there's something with that name. It
+// leaves capitals alone.
 func (s *spot) spelled(name string) (string, error) {
 	if !spellings(name) {
 		return name, nil
 	}
+	return s.listed(name)
+}
+
+// listed returns name as this folder lists it, in whichever capitals.
+func (s *spot) listed(name string) (string, error) {
 	if s.names == nil {
 		var err error
 		if s.names, err = namesIn(s.root); err != nil {

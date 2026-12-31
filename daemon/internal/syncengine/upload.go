@@ -50,7 +50,7 @@ type uploader struct {
 	library uuid.UUID
 	keys    chunks.Keys
 	lane    *lane
-	more    func() // is called when there may be more to send, for another uploader too
+	more    func() // is called when there may be more to do, here or for others
 
 	tries    map[string]int // without any progress, by upload
 	progress bool           // since somebody set it to false
@@ -467,7 +467,6 @@ func (u *uploader) seal(tools *tools, p *parcel, positions []int) (bodies [][]by
 func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, why func(file int) Reason) error {
 	u.table.Lock()
 	defer u.table.Unlock()
-	more := false
 	err := u.index.atOnce(ctx, func(tx *sql.Tx) error {
 		for i, file := range p.files {
 			now, there, err := u.index.row(ctx, tx, file.File.ID)
@@ -510,7 +509,6 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 			if err != nil {
 				return err
 			}
-			more = more || next.ID != 0 && next.Change != None && next.Waiting == ""
 		}
 		return u.index.removeUpload(ctx, tx, p.ID)
 	})
@@ -518,9 +516,7 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 		return err
 	}
 	u.progress, u.stale = true, true
-	if more {
-		u.more()
-	}
+	u.more() // also to download, because news may have waited for the answer
 	return u.tell(ctx, false)
 }
 

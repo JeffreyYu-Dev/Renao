@@ -49,12 +49,15 @@ type memoryServer struct {
 	fetched  map[chunks.Name]int    // how often each chunk was fetched
 	damaged  map[chunks.Name]bool   // comes back with a byte changed
 	bytesOut int64                  // of all chunks that were fetched
+	all      int                    // calls of any kind
 
 	// before is called before each call, with its name. An error is the answer. after is
 	// the same, once it's done, so the answer gets lost.
 	before, after func(call string) error
 	// sending is called before each chunk is taken.
 	sending func(ctx context.Context, sealed []byte) error
+	// fetching is called before a chunk of up to most bytes is given out.
+	fetching func(ctx context.Context, most int) error
 }
 
 type memoryFile struct {
@@ -82,7 +85,8 @@ func newMemoryServer(t testing.TB) *memoryServer {
 	return &memoryServer{t: t, files: map[string]*memoryFile{}, uploads: map[string]*memoryUpload{},
 		bucket: map[chunks.Name][]byte{}, sent: map[chunks.Name]int{}, before: nothing, after: nothing,
 		news: map[chan struct{}]bool{}, fetched: map[chunks.Name]int{}, damaged: map[chunks.Name]bool{},
-		sending: func(context.Context, []byte) error { return nil }}
+		sending:  func(context.Context, []byte) error { return nil },
+		fetching: func(context.Context, int) error { return nil }}
 }
 
 // call runs do as one request.
@@ -91,6 +95,7 @@ func (s *memoryServer) call(ctx context.Context, name string, do func() error) e
 		return err
 	}
 	s.mu.Lock()
+	s.all++
 	if slices.Contains([]string{"start", "finish", "changes"}, name) {
 		s.calls = append(s.calls, name)
 	}
@@ -436,6 +441,12 @@ func (s *memoryServer) Downloads(ctx context.Context, library string, names []ch
 }
 
 func (s *memoryServer) Fetch(ctx context.Context, link Link, most int) (sealed []byte, err error) {
+	s.mu.Lock()
+	fetching := s.fetching
+	s.mu.Unlock()
+	if err := fetching(ctx, most); err != nil {
+		return nil, err
+	}
 	return sealed, s.call(ctx, "fetch", func() error {
 		var id []byte
 		if _, err := fmt.Sscanf(link.URL, "get %x", &id); err != nil {
@@ -484,6 +495,13 @@ func (s *memoryServer) Listen(ctx context.Context, libraries []string, news func
 	}
 }
 
+// onFetch sets fetching while others may be fetching.
+func (s *memoryServer) onFetch(do func(ctx context.Context, most int) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fetching = do
+}
+
 // mustHave returns the file that's at path now.
 func (s *memoryServer) mustHave(t testing.TB, path string) (id string, f *memoryFile) {
 	t.Helper()
@@ -499,17 +517,32 @@ func (s *memoryServer) mustHave(t testing.TB, path string) (id string, f *memory
 // edit is an edit on another computer.
 func (s *memoryServer) edit(t testing.TB, path, content string) {
 	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, f := s.mustHave(t, path)
+	s.write(t, f, content)
+}
+
+// create is a new file on another computer.
+func (s *memoryServer) create(t testing.TB, path, content string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := &memoryFile{path: path}
+	s.files[uuid.New().String()] = f
+	s.write(t, f, content)
+}
+
+func (s *memoryServer) write(t testing.TB, f *memoryFile, content string) {
+	t.Helper()
 	sealer, err := chunks.NewSealer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, f := s.mustHave(t, path)
 	name := testKeys(t).Name([]byte(content))
 	s.bucket[name] = sealer.Seal(testKeys(t), uuid.MustParse(testLibrary), name, []byte(content))
 	s.versions++
-	f.history = append(f.history, memoryVersion{id: fmt.Sprint("elsewhere ", s.versions), content: []byte(content),
+	f.history = append(f.history, memoryVersion{id: fmt.Sprint("elsewhere-", s.versions), content: []byte(content),
 		chunks: []chunks.Chunk{{Name: name, Size: len(content)}}})
 	s.changed(f)
 }
@@ -561,6 +594,13 @@ func (s *memoryServer) answered() (calls []string, refused int) {
 	calls, refused = s.calls, s.refused
 	s.calls, s.refused = nil, 0
 	return calls, refused
+}
+
+// asked returns how many calls there were, of any kind.
+func (s *memoryServer) asked() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.all
 }
 
 func (s *memoryServer) versionCount() int {
