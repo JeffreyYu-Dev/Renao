@@ -70,6 +70,10 @@ skipped, and without `TEST_BUCKET_URL` those that need a bucket.
 | `GET /libraries/:id/changes?after=41` | yes | Files that changed since then, oldest first, 1,000 at a time |
 | `POST /libraries/:id/versions` | yes       | The chunk lists of up to 100 versions           |
 | `POST /libraries/:id/links`    | yes       | Signed links to get up to 100 chunks. Never log them |
+| `GET /files/:id/versions?before=41` | yes  | A file's versions, newest first, 1,000 at a time. See [History](#history) |
+| `POST /files/:id/restore`      | yes       | Makes a version the newest, with `{"version_id": "..."}`, or brings a deleted file back |
+| `PATCH /versions/:id`          | yes       | Gives a version a title or a tag, with `{"title": "...", "tag": "..."}` |
+| `GET /libraries/:id/deleted?before=41` | yes | Deleted files that can still be brought back, the last one first, 1,000 at a time |
 | `GET /events?library=<id>`     | yes       | Stays open, and says when a library changed. See [Downloads](#downloads) |
 
 Browsers use cookies. Apps send `Authorization: Bearer <access token>`, and put
@@ -110,10 +114,12 @@ Each file gets its own answer, in `finish` and in `changes`:
 | `outdated`   | Somebody changed it since the version it's based on. Nothing changed |
 | `branched`   | The same, but it was sent with `side`, so it's on a side branch now. `branch` says which |
 | `name_taken` | Another file has that name, apart from capitals and accents. Nothing changed |
+| `gone`       | The file was deleted so long ago that nothing is left of it. It has to go up as a new one |
 
-An upload that isn't finished runs out 30 days after its last chunk. Nothing removes it yet,
-nor chunks that no version uses. That's
-[piece 6](../docs/superpowers/specs/2026-12-30-file-sync/6-cleanup.md).
+An upload that isn't finished runs out 30 days after its last chunk. See [Cleanup](#cleanup).
+
+Each person may store `STORAGE_LIMIT_GB`, old versions included. If starting an upload would go over that, the answer
+is a 507 with `{"missing_bytes": 1234}`. Chunks that were already sent are kept.
 
 ## Two edits
 
@@ -135,6 +141,39 @@ one with exactly that path becomes a side branch of that one. If only capitals o
 `keep` is the version that wins. With `separate` there's none, and each side branch becomes a file beside it. `seen` is
 what somebody chose from: the newest version of the main line and of each side branch. If there's anything newer by
 now, the answer is `outdated`, and nothing changes. All versions stay in the history, whatever was chosen.
+
+## History
+
+Restoring adds a version with the chunks of the old one, so nothing is sent and nothing is lost. If another file has
+the name of a deleted one by now, the answer is `name_taken`, and nothing changes.
+
+| What                               | How long it's kept                                             |
+| ---------------------------------- | -------------------------------------------------------------- |
+| The newest version, and that of each side branch | Always                                           |
+| Versions with a title or a tag     | As long as the file                                            |
+| Older versions                     | 30 days after they were replaced, and then the last one of each day (UTC) |
+| Deleted files, with their history  | 30 days. Then only the id stays, for computers that were off   |
+| Unfinished uploads                 | 30 days after the last chunk                                   |
+
+## Cleanup
+
+It runs when the server starts and then each hour, in `internal/files/cleanup.go`. A Postgres lock lets only one server
+do it at a time. It can be stopped at any moment, and the next run goes on.
+
+1. It removes uploads, then versions and files, as in the table above.
+2. Chunks that nothing uses go from `chunks` to `bucket_trash`.
+3. Seven days later the objects are deleted from the bucket. So a backup of the database from up to 7 days ago still works.
+
+Only this job deletes from the bucket, with `BUCKET_CLEANUP_KEY` and `BUCKET_CLEANUP_SECRET`. Without them, the objects
+wait in `bucket_trash`.
+
+**It counts first.** If a run would remove over 1,000 chunks of a library and over 20% of them, it logs an error and
+leaves that library alone. If that's right, such as after somebody deleted a lot, confirm it for the next run:
+
+    docker compose exec postgres psql -U renao -c "UPDATE libraries SET cleanup_confirmed = true WHERE id = '<id>'"
+
+**Backups, before real use.** The bucket is worthless without the database, and both are without `MASTER_KEY`. So back up
+Postgres each day to somewhere else, keep the master key safe in a second place, and try once to bring everything back.
 
 ## Downloads
 

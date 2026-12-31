@@ -13,7 +13,7 @@ merged before the next one starts.
 | [3. Upload](3-upload.md) | Files reach the bucket encrypted, and uploads resume | Built 2026-12-30. Before production: [test R2](3-upload.md#the-bucket) |
 | [4. Download](4-download.md) | A second computer gets the files, and downloads resume | Built 2026-12-31. Before production: [test R2](3-upload.md#the-bucket) |
 | [5. Conflicts and clashes](5-conflicts.md) | Two edits to one file never lose either | Built 2026-12-31. Before production: [test R2](3-upload.md#the-bucket) |
-| [6. History and cleanup](6-cleanup.md) | Deleted files can be restored for 30 days, then the space is freed | Changed: check |
+| [6. History and cleanup](6-cleanup.md) | Deleted files can be restored for 30 days, then the space is freed | Built 2026-12-31. Before production: [test R2](3-upload.md#the-bucket) and [backups](6-cleanup.md#backups) |
 | [7. Show it in the app](7-app.md) | The app shows real syncing. Needs Figma designs first | A list, no design yet |
 
 Before building a piece, write its plan in `docs/superpowers/plans`. When it's done,

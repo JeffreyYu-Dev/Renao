@@ -1,6 +1,6 @@
 # 6. History and cleanup
 
-Draft, changed on 2026-12-30 so that history works like git. Part of [file sync](README.md). Needs piece 3. Best after 5.
+Built 2026-12-31, but for the backups. Changed on 2026-12-30 so that history works like git. Part of [file sync](README.md). Needs piece 3. Best after 5.
 
 **Done when** a deleted file can be brought back for 30 days, and space is freed after that without
 ever removing a chunk that's still used.
@@ -51,7 +51,7 @@ It works in this order, in small batches:
 4. Delete objects that have been in `bucket_trash` for 7 days, then their rows.
 
 The table is there since piece 3. The server also puts an object in it if its size is impossible, and the
-chunk then gets a new object. Nothing empties it yet.
+chunk then gets a new object.
 
 ```sql
 CREATE TABLE bucket_trash (
@@ -83,7 +83,7 @@ Each user has a storage limit, and `libraries.stored_bytes` counts what's used, 
 changes in the same transaction as the chunks. When starting an upload would pass the limit, the server
 says how much is missing, and the file needs attention. Chunks that were already sent are kept.
 
-The number for the limit isn't decided. The app's sample shows 500 GB. It's one setting.
+The number for the limit isn't decided. It's one setting, `STORAGE_LIMIT_GB`, and 500 if it's empty, as in the app's sample.
 
 ## Backups
 
