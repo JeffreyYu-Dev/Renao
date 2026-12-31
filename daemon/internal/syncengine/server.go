@@ -1,0 +1,86 @@
+package syncengine
+
+import (
+	"context"
+	"errors"
+
+	"daemon/internal/chunks"
+)
+
+var (
+	// ErrNotThere means the server has no such upload or library. An upload runs out.
+	ErrNotThere = errors.New("the server doesn't have it")
+	// ErrInvalid means the server will never accept what was sent.
+	ErrInvalid = errors.New("the server doesn't accept this")
+	// ErrLinkEnded means that the bucket doesn't accept a link, or not anymore.
+	ErrLinkEnded = errors.New("the bucket doesn't accept the link")
+	// ErrRefused means that the bucket doesn't accept a chunk.
+	ErrRefused = errors.New("the bucket doesn't accept the chunk")
+)
+
+// Upload is one large file, or many small ones.
+type Upload struct {
+	ID     string
+	Chunks []chunks.Chunk // each one once
+	Files  []NewVersion
+}
+
+// NewVersion is what a file should become.
+type NewVersion struct {
+	FileID, BasedOn string // empty for a new file
+	Path            string // only for a new file
+	Size            int64
+	ContentID       chunks.Name
+	ModifiedNS      int64
+	Executable      bool
+	Chunks          []int // positions in the upload's chunks
+}
+
+// Sealed says what an encrypted chunk is like.
+type Sealed struct {
+	Chunk  int // its position in the upload
+	Size   int64
+	SHA256 [32]byte
+}
+
+// Link is where one sealed chunk can be sent to. Never log it.
+type Link struct {
+	URL     string
+	Headers map[string]string
+}
+
+// FileChange moves or deletes a file.
+type FileChange struct {
+	FileID, BasedOn string
+	Path            string // where it is now. Empty if it's deleted
+	Deleted         bool
+}
+
+// What the server says about a change.
+const (
+	committed = "committed"
+	outdated  = "outdated"   // the file was changed on another computer first
+	nameTaken = "name_taken" // another file has that name
+)
+
+// Outcome is the server's answer to a change.
+type Outcome struct {
+	Result            string
+	FileID, VersionID string // the newest version
+	Number            int
+}
+
+// Server is what the engine needs from it. cloud.Client is one.
+type Server interface {
+	// StartUpload returns the positions of the chunks that have to be sent. It's safe to
+	// try again with the same id.
+	StartUpload(ctx context.Context, library string, u Upload) (missing []int, err error)
+	Missing(ctx context.Context, upload string) ([]int, error)
+	Links(ctx context.Context, upload string, chunks []Sealed) ([]Link, error)
+	Send(ctx context.Context, link Link, sealed []byte) error
+	// Stored makes the server look for these chunks, and returns those that aren't there.
+	Stored(ctx context.Context, upload string, chunks []int) (missing []int, err error)
+	// FinishUpload returns what became of each file, or the chunks that are missing.
+	FinishUpload(ctx context.Context, upload string) (files []Outcome, missing []int, err error)
+	SendChanges(ctx context.Context, library string, changes []FileChange) ([]Outcome, error)
+}

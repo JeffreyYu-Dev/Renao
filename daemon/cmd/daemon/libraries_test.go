@@ -213,7 +213,7 @@ func newComputer(t *testing.T, server *fakeServer, user string) *computer {
 		t.Fatal(err)
 	}
 	c.switchTo(t, user)
-	c.keeper = cloud.NewKeeper(cloud.New(server.url, c))
+	c.keeper = cloud.NewKeeper(cloud.New(server.url, c, 0))
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

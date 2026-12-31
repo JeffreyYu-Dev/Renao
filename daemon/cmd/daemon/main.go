@@ -89,7 +89,7 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	account := session.NewAccount(session.New(cfg.ServerURL, store))
 	defer account.Close()
 	syncing.Go(func() { follow(account.Watch(ctx), chosen.SetUser) })
-	server := cloud.New(cfg.ServerURL, account)
+	server := cloud.New(cfg.ServerURL, account, 0)
 	keeper := cloud.NewKeeper(server)
 	syncing.Go(func() { keeper.Run(ctx, wanted(chosen.Watch(ctx)), chosen.MadeLibrary) })
 	srv := api.NewServer(account, chosen, group, server)

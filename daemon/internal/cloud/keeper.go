@@ -30,11 +30,12 @@ type Keeper struct {
 
 	mu   sync.Mutex
 	keys map[string]chunks.Keys // by library
+	more chan struct{}          // closed and replaced whenever there are more
 }
 
 // NewKeeper returns a Keeper that asks client.
 func NewKeeper(client *Client) *Keeper {
-	return &Keeper{client: client, firstRetry: firstRetry, keys: map[string]chunks.Keys{}}
+	return &Keeper{client: client, firstRetry: firstRetry, keys: map[string]chunks.Keys{}, more: make(chan struct{})}
 }
 
 // Keys returns a library's keys, if they're here yet.
@@ -43,6 +44,24 @@ func (k *Keeper) Keys(library string) (chunks.Keys, bool) {
 	defer k.mu.Unlock()
 	keys, ok := k.keys[library]
 	return keys, ok
+}
+
+// WaitForKeys returns a library's keys once they're here, or an error if ctx ends first.
+func (k *Keeper) WaitForKeys(ctx context.Context, library string) (chunks.Keys, error) {
+	for {
+		k.mu.Lock()
+		keys, ok := k.keys[library]
+		more := k.more
+		k.mu.Unlock()
+		if ok {
+			return keys, nil
+		}
+		select {
+		case <-ctx.Done():
+			return chunks.Keys{}, ctx.Err()
+		case <-more:
+		}
+	}
 }
 
 // Run gets whichever libraries came last ready, until the channel closes. It tells made
@@ -133,5 +152,7 @@ func (k *Keeper) try(ctx context.Context, one *Wanted, made func(library string)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.keys[one.Library.ID] = keys
+	close(k.more)
+	k.more = make(chan struct{})
 	return nil
 }
