@@ -257,3 +257,25 @@ func TestDownloadsMigration(t *testing.T) {
 		t.Errorf("%d are left without their folder", got)
 	}
 }
+
+func TestConflictsMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "renao.db")
+	db := openBefore(t, file, "0001_folders.sql", "0002_files.sql", "0003_files_by_inode.sql", "0004_accounts.sql", "0005_uploads.sql", "0006_downloads.sql")
+	exec(t, db, `
+		INSERT INTO folders (id, user_id, path, position, marker, library_id, on_server, heard) VALUES (3, 'ada', '/a', 0, 'ma', 'l', 1, 57);
+		INSERT INTO files (id, folder_id, dir, name, size, modified_ns, inode, executable, change, server_file, server_version)
+			SELECT value ->> 0, 3, 'd', value ->> 1, 1, 1, 1, 0, 'none', 'f' || (value ->> 0), 'v' FROM json_each('[
+				[1, "a.txt"], [2, ".DS_Store"], [3, "Desktop.ini"], [4, "thumbs.db"], [5, "._a.txt"], [6, "xya.txt"], [7, ".gitignore"], [8, ".DS_Store.txt"]]');
+		INSERT INTO incoming (id, folder_id, server_file, version, change, dir, name, size, modified_ns, executable, content_id, deleted, doing)
+			SELECT value ->> 0, 3, 'g' || (value ->> 0), 'w', value ->> 0, 'd', value ->> 1, 1, 1, 0, x'03', 0, value ->> 2 FROM json_each('[
+				[1, "b.txt", ""], [2, ".DS_Store", ""], [3, "._b", ""], [4, "._c", "put"]]')`)
+	db.Close()
+
+	db = mustOpen(t, file)
+	if got := value[string](t, db, `SELECT group_concat(name, ' ' ORDER BY id) FROM files`); got != "a.txt xya.txt .gitignore .DS_Store.txt" {
+		t.Errorf("files: %s", got)
+	}
+	if got := value[string](t, db, `SELECT group_concat(name, ' ' ORDER BY id) FROM incoming`); got != "b.txt ._c" {
+		t.Errorf("incoming: %s", got)
+	}
+}

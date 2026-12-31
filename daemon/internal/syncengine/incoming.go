@@ -114,8 +114,8 @@ func (x index) hear(ctx context.Context, list []Remote, answered map[string]int6
 			if err != nil {
 				return err
 			}
-			forget := false
-			if do, _, _ := decide(incoming{Remote: r}, mine, nil); do == toForget {
+			forget := mine == nil && isClutter(name)
+			if do, _, _ := decide(incoming{Remote: r}, mine, nil); do == toForget && !forget {
 				maybe := false
 				if mine == nil {
 					if maybe, err = x.mayBeOurs(ctx, tx); err != nil {

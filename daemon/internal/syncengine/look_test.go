@@ -102,7 +102,7 @@ func expectFound(t *testing.T, l look, err error, want ...string) {
 
 func TestLookAll(t *testing.T) {
 	root := t.TempDir()
-	write(t, root, "a.txt", ".DS_Store", ".git/config", "d/e/b.txt", ".renao/x", "d/.renao/x", ".Trashes/x")
+	write(t, root, "a.txt", "b.txt", ".DS_Store", "d/Thumbs.db", "d/._x", ".git/config", "d/e/b.txt", ".renao/x", "d/.renao/x", ".Trashes/x", "._folder/a.txt")
 	if err := os.Mkdir(filepath.Join(root, "empty"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -111,8 +111,8 @@ func TestLookAll(t *testing.T) {
 	}
 	l, err := lookAll(t, looker{root: root})
 	expectFound(t, l, err,
-		":", ":a.txt", ":.DS_Store", ":.git/", ":d/", ":empty/", ":.Trashes/", "empty:",
-		".git:", ".git:config", "d:", "d:e/", "d/e:", "d/e:b.txt", ".Trashes:", ".Trashes:x")
+		":", ":a.txt", ":b.txt", ":.git/", ":d/", ":empty/", ":.Trashes/", "empty:",
+		".git:", ".git:config", "d:", "d:e/", "d/e:", "d/e:b.txt", ".Trashes:", ".Trashes:x", ":._folder/", "._folder:", "._folder:a.txt")
 	if len(l.skipped) > 0 || len(l.unreadable) > 0 {
 		t.Errorf("skipped %v, unreadable %v", l.skipped, l.unreadable)
 	}
@@ -125,7 +125,7 @@ func TestLookAll(t *testing.T) {
 	if got.Size != 5 || got.ModifiedNS != info.ModTime().UnixNano() || got.Inode == 0 || !got.Executable {
 		t.Errorf("got %+v", got)
 	}
-	if l.dirs[""][".DS_Store"].stat.Executable {
+	if l.dirs[""]["b.txt"].stat.Executable {
 		t.Error("an ordinary file is executable")
 	}
 }

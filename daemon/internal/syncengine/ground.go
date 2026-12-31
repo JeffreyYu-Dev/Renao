@@ -311,7 +311,8 @@ func (g *ground) removeEmpty(dir string) {
 			return
 		}
 		// Never a file, even if one took its place just now.
-		if unix.Unlinkat(int(above.dir.Fd()), path.Base(dir), unix.AT_REMOVEDIR) != nil {
+		remove := func() error { return unix.Unlinkat(int(above.dir.Fd()), path.Base(dir), unix.AT_REMOVEDIR) }
+		if remove() != nil && (!g.removeFinderFile(dir) || remove() != nil) {
 			return
 		}
 		above.names = nil
@@ -322,6 +323,21 @@ func (g *ground) removeEmpty(dir string) {
 			}
 		}
 	}
+}
+
+// removeFinderFile removes the .DS_Store of a folder with nothing else in it, and says whether it did.
+// Other clutter stays, because somebody could have made it.
+func (g *ground) removeFinderFile(dir string) bool {
+	at, err := g.reach(dir, false)
+	if err != nil {
+		return false
+	}
+	names, err := namesIn(at.root)
+	if err != nil || len(names) != 1 || names[0] != finderFile {
+		return false
+	}
+	info, err := at.find(finderFile)
+	return err == nil && info != nil && info.Mode().IsRegular() && at.root.Remove(finderFile) == nil
 }
 
 // flush makes sure that what was renamed or made in these folders survives a power failure.

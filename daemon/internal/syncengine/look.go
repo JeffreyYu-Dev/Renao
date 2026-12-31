@@ -213,6 +213,7 @@ func (w *walk) read(dir string) (l listing, folders []string, err error) {
 			} else {
 				folders = append(folders, name)
 			}
+		case info.Mode().IsRegular() && isClutter(name):
 		case info.Mode().IsRegular():
 			l.entries[name] = w.file(info)
 		default:

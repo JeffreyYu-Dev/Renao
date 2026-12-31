@@ -120,9 +120,11 @@ swapped into place from the same drive.
 
 ### What isn't synced
 
-Nothing is left out as junk, `.DS_Store`, `.git` and temporary files included. What stays
-behind are things that aren't files, or aren't the person's:
+`.git` and temporary files sync like any others. What stays behind are things that aren't files, or
+aren't the person's:
 
+- `.DS_Store`, `desktop.ini`, `Thumbs.db` and names that start with `._`. macOS and Windows make these by
+  themselves, and `renao status` doesn't count them. They did sync until piece 5.
 - `.renao`, which belongs to this computer.
 - `.Trashes`, `.Spotlight-V100` and `.fseventsd` at the top of a drive, when somebody syncs a
   whole drive. macOS keeps its trash and search index there, and refuses access.

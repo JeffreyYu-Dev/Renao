@@ -1,7 +1,7 @@
 # File sync
 
 Approved 2026-12-30, with two changes: nothing is skipped as junk, and history works like
-git, as the app shows it. The pieces that changed because of that are marked below.
+git, as the app shows it. On 2026-12-31 the first was changed again: `.DS_Store` and such don't sync. The pieces that changed because of that are marked below.
 
 This is the overview. Each piece has its own document, and can be built, tried and
 merged before the next one starts.
@@ -98,7 +98,8 @@ contents never pass through our server, so it stays small.
 - The server holds the keys.
 - A scheduled job does the cleanup.
 - Each folder you choose to sync is one library.
-- Everything in a folder syncs. Nothing is left out as junk.
+- Everything in a folder syncs, `.git` and temporary files too. Only `.DS_Store`, `._*`, `desktop.ini` and
+  `Thumbs.db` are left out, because systems make them by themselves. Each computer keeps its own.
 - History works like git, as the app already shows it: side branches, merging, names for
   versions, and going back.
 - Chunk sizes get tuned later, by testing.

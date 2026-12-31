@@ -56,9 +56,9 @@ later, first for plain text.
 
 ### Files the system writes by itself
 
-macOS and Windows keep rewriting `.DS_Store`, `._*`, `desktop.ini` and `Thumbs.db`. They sync, but
-asking somebody to merge them would be a nuisance. For these the last edit wins without a question, and
-the others are in the history.
+macOS and Windows keep rewriting `.DS_Store`, `._*`, `desktop.ini` and `Thumbs.db`. They don't sync, so
+nobody is asked about them. Those that were uploaded before stay on the server until piece 6, and on each
+computer. If a sync empties a folder but for its `.DS_Store`, that goes with the folder.
 
 ### Deletes
 
@@ -140,7 +140,7 @@ its side branches change.
 - Each choice, made on either computer: both end up with the same file, and both edits are in the history.
 - More edits on both sides before it's settled.
 - The same edit on both: no side branch.
-- `.DS_Store` changed on both: no question, and both in the history.
+- `.DS_Store` changed on both: no question, and each keeps its own.
 - Joining folders: empty, the same, and partly different.
 - A lost daemon database: no files change, and nothing is sent.
 - Names that differ in capitals or accents, from Linux to a Mac.
