@@ -198,6 +198,9 @@ func TestApplied(t *testing.T) {
 		"back, asked to move":               {File{Path: "a", Stat: stat, Change: None}, Moved, committed, File{Path: "a", Stat: stat, Change: None}, row{File: File{ID: 1, Path: "a", Stat: stat, Change: None}, ContentID: id}},
 		"back, not deleted":                 {File{Path: "a", Stat: later, Change: Edited}, Deleted, committed, File{Path: "a", Stat: later, Change: Edited}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Edited}, ContentID: id}},
 		"back, but deleted":                 {File{Path: "a", Stat: later, Change: Edited}, Deleted, outdated, File{Path: "a", Stat: later, Change: Edited}, row{File: File{ID: 1, Path: "a", Stat: later, Change: Added}}},
+		"moved, but deleted elsewhere":      {moved, "", outdated, moved, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Added}}},
+		"moved and edited, but deleted":     {edited, Moved, outdated, edited, row{File: File{ID: 1, Path: "b", Stat: stat, Change: Added}}},
+		"moved, deleted on both sides":      {moved, "", outdated, File{Path: "b", Stat: stat, Change: Deleted, MovedFrom: "a"}, row{}},
 		"back, but deleted, and gone again": {File{Path: "a", Stat: later, Change: Edited}, Deleted, outdated, File{Path: "a", Stat: later, Change: Deleted}, row{}},
 	} {
 		test.sent.ID, test.now.ID = 1, 1

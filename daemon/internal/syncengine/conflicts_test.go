@@ -458,6 +458,30 @@ func TestDeleteTwoEdits(t *testing.T) {
 	}
 }
 
+// It was edited here and deleted elsewhere. If it's also moved before the edit is sent, it's still the edit
+// that wins.
+func TestMovedAfterItWasDeletedElsewhere(t *testing.T) {
+	t.Parallel()
+	r := newReceiving(t)
+	up := r.sender()
+	r.server.create(t, "file", "o")
+	r.pass()
+	r.see()
+	was := rowAt(t, r.index, "file")
+	if got := r.server.apply(t, FileChange{FileID: was.ServerFile, BasedOn: was.ServerVersion, Deleted: true}); got.Result != committed {
+		t.Fatalf("got %+v", got)
+	}
+	writeBytes(t, r.folder, "file", []byte("edited"))
+	r.see()
+	r.pass() // so it knows
+	rename(t, r.folder.Path, "file", "moved")
+	r.agreeApart(up)
+	r.expect(map[string]string{"moved": "edited"})
+	if got := r.server.contents(); !maps.Equal(got, map[string]string{"moved": "edited"}) {
+		t.Errorf("the server has %q", got)
+	}
+}
+
 func TestMoveOnSideBranch(t *testing.T) {
 	for i, where := range []string{"the main line", "the side branch"} {
 		t.Run(where, func(t *testing.T) {

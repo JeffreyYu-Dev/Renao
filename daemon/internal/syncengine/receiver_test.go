@@ -1078,3 +1078,38 @@ func TestOnlyTouchedReleases(t *testing.T) {
 	r.pass()
 	r.expect(map[string]string{"file": "second"})
 }
+
+// While a file is downloaded, its news goes away and news about another file comes. SQLite gives that the
+// same number, but it's still another file.
+func TestNewsGoesWhileDownloading(t *testing.T) {
+	t.Parallel()
+	r := newReceiving(t)
+	r.server.create(t, "first", "contents of the first")
+	r.hearNow()
+	before := arrivals(t, r.index)
+	happened := false
+	r.step = func(name string) {
+		if name == "complete" && !happened {
+			happened = true
+			if _, err := r.index.db.Exec(`DELETE FROM incoming`); err != nil {
+				t.Error(err)
+			}
+			r.server.create(t, "second", "the second")
+			id, _ := r.server.at("second")
+			if err := r.index.hear(t.Context(), []Remote{r.server.now(t, id)}, nil); err != nil {
+				t.Error(err)
+			}
+			if now := arrivals(t, r.index); len(now) != 1 || now[0].ID != before[0].ID || now[0].Path != "second" {
+				t.Errorf("it has another number: %+v, then %+v", before, now)
+			}
+		}
+		if got := disk(t, r.folder.Path)["second"]; got != "" && got != "the second" {
+			t.Errorf("after %s, the second file has %q", name, got)
+		}
+	}
+	r.pass()
+	if !happened {
+		t.Fatal("that step never came")
+	}
+	r.expect(map[string]string{"second": "the second"})
+}

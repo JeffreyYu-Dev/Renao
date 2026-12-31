@@ -128,9 +128,9 @@ func applied(sent row, o Outcome, retry int64, now row) row {
 	case o.Result == committed && sent.Change == Deleted && now.Change == Deleted:
 		return row{}
 	case o.Result == committed && sent.Change == Deleted,
-		o.Result == outdated && sent.Change != Deleted && sent.Asked == Deleted:
-		// The server deleted it, but it's back here. So it's a new one, as it would be a
-		// moment later.
+		o.Result == outdated && sent.Change != Deleted:
+		// The server has deleted it, or a move wouldn't be outdated, and it's still here or back. So
+		// it's a new one, as it would be a moment later.
 		if now.Change == Deleted {
 			return row{}
 		}

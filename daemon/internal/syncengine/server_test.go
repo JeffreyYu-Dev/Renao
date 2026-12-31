@@ -66,6 +66,7 @@ type memoryServer struct {
 
 type memoryFile struct {
 	path    string
+	paths   []string // all it ever had, if changed was told
 	deleted bool
 	change  int64 // the library's number when it last changed
 	// main is the newest version on the main line. Without one, that's the last in history.
@@ -277,6 +278,9 @@ func (f *memoryFile) outcome(id string) Outcome {
 
 // changed gives a file the library's next number.
 func (s *memoryServer) changed(f *memoryFile) {
+	if !slices.Contains(f.paths, f.path) {
+		f.paths = append(f.paths, f.path)
+	}
 	s.change++
 	f.change = s.change
 	for wake := range s.news {

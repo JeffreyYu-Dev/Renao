@@ -429,10 +429,10 @@ Without anything to settle: `Nothing to settle`. The command makes the path a fu
      the server has it.
   3. From each version, `parent` and `merged` lead back to the first, and no version is outside of that.
 
-- [ ] **Check the test first:** break each of these for a moment, and it has to fail: `Open` is always false, `Seen` isn't compared, the taken path is adopted
+- [x] **Check the test first:** break each of these for a moment, and it has to fail: `Open` is always false, `Seen` isn't compared, the taken path is adopted
   though another row has it, and `apply` keeps `server_file` after a move.
-- [ ] **Run it** with 5,000 seeds, and 20 times with `-race`.
-- [ ] **Commit:** `Test two edits at random on up to three computers`
+- [x] **Run it** with 5,000 seeds, and 20 times with `-race`.
+- [x] **Commit:** `Test two edits at random on up to three computers`
 
 ### Task 9: Try it for real
 

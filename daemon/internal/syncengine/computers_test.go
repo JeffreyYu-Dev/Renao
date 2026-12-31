@@ -16,9 +16,11 @@ import (
 	"testing"
 	"time"
 	"uuid"
+
+	"daemon/internal/chunks"
 )
 
-// randomComputer is one of two in TestRandomComputers.
+// randomComputer is one of two or three in TestRandomComputers.
 type randomComputer struct {
 	*world
 	name    string
@@ -49,6 +51,8 @@ type world struct {
 	written map[string]bool // all contents that the test wrote. Each is another one
 	calm    bool
 	stop    func()
+	// Of the server's versions: their contents, by id.
+	versions map[string]string
 }
 
 // crash is what a step panics with. The daemon is gone right there.
@@ -60,11 +64,14 @@ func (w *world) chance(of int) bool {
 	return !w.calm && w.r.IntN(of) == 0
 }
 
-func (w *world) any() *randomComputer {
+// pick returns a random number below n, also when it's calm.
+func (w *world) pick(n int) int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.computers[w.r.IntN(len(w.computers))]
+	return w.r.IntN(n)
 }
+
+func (w *world) any() *randomComputer { return w.computers[w.pick(len(w.computers))] }
 
 // scan returns what's on a disk, even if that's changing right now.
 func scan(root string) map[string]string {
@@ -155,6 +162,15 @@ func (c *randomComputer) edit(files map[string]string, held bool) bool {
 	if len(names) == 0 {
 		return false
 	}
+	if c.r.IntN(2) == 0 { // one that another computer has too, so that there are two edits
+		other := c.computers[c.r.IntN(len(c.computers))]
+		if shared := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+			info, err := os.Lstat(filepath.Join(other.folder.Path, name))
+			return err != nil || !info.Mode().IsRegular()
+		}); len(shared) > 0 {
+			names = shared
+		}
+	}
 	name := filepath.Join(c.folder.Path, names[c.r.IntN(len(names))])
 	if c.open == nil && c.r.IntN(3) > 0 {
 		if file, err := os.OpenFile(name, os.O_RDWR, 0); err == nil {
@@ -221,6 +237,8 @@ func (c *randomComputer) step(name string) {
 		if free && c.chance(2) {
 			c.look()
 		}
+	case free && c.chance(15):
+		c.settle() // it may crash too, so nothing comes after this
 	}
 }
 
@@ -257,9 +275,9 @@ func (c *randomComputer) start() {
 		library, keys := uuid.MustParse(testLibrary), testKeys(c.t)
 		for i := range 2 {
 			ups[i].limit, downs[i].limit = 10, 10
-			c.senders[i] = &sender{uploader: newUploader(c.engine, c.server, library, keys, ups[i]), wake: c.engine.workers.add()}
+			c.senders[i] = &sender{uploader: newUploader(c.engine, c.server.from(c.name), library, keys, ups[i]), wake: c.engine.workers.add()}
 			c.senders[i].more = c.engine.workers.tell
-			c.receivers[i] = &receiver{downloader: newDownloader(c.engine, c.server, library, keys, downs[i]), wake: c.engine.workers.add(),
+			c.receivers[i] = &receiver{downloader: newDownloader(c.engine, c.server.from(c.name), library, keys, downs[i]), wake: c.engine.workers.add(),
 				news: make(chan struct{}, 1)}
 		}
 		if survives(c.look) {
@@ -268,7 +286,7 @@ func (c *randomComputer) start() {
 	}
 }
 
-// run lets both computers upload and download until they've nothing to do, or something breaks.
+// run lets all computers upload and download until they've nothing to do, or something breaks.
 func (w *world) run() (err error) {
 	ctx, stop := context.WithCancel(w.t.Context())
 	defer stop()
@@ -329,12 +347,63 @@ func (c *randomComputer) check() {
 	for _, f := range c.server.files {
 		for _, version := range f.history {
 			safe[string(version.content)] = true
+			c.versions[version.id] = string(version.content)
+		}
+	}
+	rows, err := c.x.rows(c.t.Context(), `server_version <> ''`)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.checkBranches()
+	for _, r := range rows {
+		f := c.server.files[r.ServerFile]
+		if f == nil {
+			c.t.Errorf("%s: the server never had %+v", c.name, r)
+			continue
+		}
+		v, known := f.version(r.ServerVersion)
+		if known == 0 || r.ContentID != (chunks.Name{}) && r.ContentID != testKeys(c.t).Name(v.content) {
+			owner := ""
+			for id, f := range c.server.files {
+				if other, n := f.version(r.ServerVersion); n > 0 {
+					owner = fmt.Sprintf("version %d of %s %s, %q", n, id, f.path, other.content)
+				}
+			}
+			c.t.Errorf("%s: %+v isn't what the server has in that version: %d %q. It's %s. The server's file: %+v", c.name, r, known, v.content, owner, f)
 		}
 	}
 	for content := range c.seen {
 		if !now[content] && !c.removed[content] && !safe[content] {
 			c.t.Errorf("%s lost %q", c.name, content)
 			c.removed[content] = true // it's enough to say so once
+		}
+	}
+}
+
+// checkBranches looks at which file on the server each one here is, with the server's lock.
+func (c *randomComputer) checkBranches() {
+	rows, err := c.x.rows(c.t.Context(), `server_file <> ''`)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	here := map[string]row{}
+	for _, r := range rows {
+		if other, twice := here[r.ServerFile]; twice {
+			c.t.Errorf("%s: two files here are one on the server: %+v and %+v", c.name, other, r)
+		}
+		here[r.ServerFile] = r
+		f := c.server.files[r.ServerFile]
+		if f != nil && r.ServerVersion == "" && r.Change != Deleted && !r.Sending && !slices.ContainsFunc(f.paths, func(p string) bool { return spelling(p) == spelling(r.Path) }) {
+			c.t.Errorf("%s: %+v would be an edit of a file that was never at its path: %q", c.name, r, f.paths)
+		}
+	}
+	// Until somebody settles it, whoever made a side branch stays on it.
+	for id, f := range c.server.files {
+		for _, b := range f.branches {
+			r, there := here[id]
+			if b.device == c.name && there && !r.Sending && r.Asked == "" && r.Change != Deleted && r.ServerVersion != "" && r.Branch != b.id {
+				c.t.Errorf("%s: %+v left its side branch, which is still open: %+v", c.name, r, f.branches)
+			}
 		}
 	}
 }
@@ -347,11 +416,11 @@ func (c *randomComputer) later() {
 	}
 }
 
-// settleOne does what a person would about the first file that waits: it keeps the one that's
-// here under a new name.
-func (c *randomComputer) settleOne(nth int) bool {
+// rename does what a person would about the first name that's taken: it keeps the file that's here
+// under a new one. It returns false if there's none.
+func (c *randomComputer) rename(nth int) bool {
 	c.t.Helper()
-	rows, err := c.x.rows(c.t.Context(), `waiting IN ('outdated', 'name_taken') ORDER BY id`)
+	rows, err := c.x.rows(c.t.Context(), `waiting = 'name_taken' ORDER BY id`)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -360,7 +429,7 @@ func (c *randomComputer) settleOne(nth int) bool {
 		stuck = append(stuck, r.Path)
 	}
 	for _, in := range arrivals(c.t, c.x) {
-		if in.Waiting == NameTaken || in.Waiting == Outdated {
+		if in.Waiting == NameTaken {
 			stuck = append(stuck, in.Path)
 		}
 	}
@@ -384,52 +453,72 @@ func (c *randomComputer) settleOne(nth int) bool {
 			return true
 		}
 	}
-	return c.choose()
+	return false
 }
 
-// choose settles the first file with two edits: one of them wins, or all become files of their own.
-func (c *randomComputer) choose() bool {
-	c.t.Helper()
-	files, err := readEdits(c.t.Context(), c.x)
+// settle settles one file with two edits or all of them, as somebody would. It returns how many there
+// were, and what was left of those.
+func (c *randomComputer) settle() (settled int, left []Unsettled, err error) {
+	files, err := c.x.edited(c.t.Context(), "", maxSettled)
+	if err != nil || len(files) == 0 {
+		return 0, nil, err
+	}
+	s := settler{index: c.x, server: c.server.from(c.name), folder: c.folder}
+	s.choice = []Choice{Mine, Theirs, Both}[c.pick(3)]
+	if s.choice == Theirs && c.pick(3) > 0 {
+		s.computer = c.any().name
+	}
+	inside := ""
+	if c.pick(2) == 0 {
+		rows, err := c.x.rows(c.t.Context(), `server_file <> '' AND server_file = ?`, files[c.pick(len(files))])
+		if err != nil {
+			return 0, nil, err
+		}
+		if len(rows) > 0 {
+			inside = rows[0].Path
+		}
+	}
+	err = s.settle(c.t.Context(), inside, func(n int, files []Unsettled) error {
+		settled, left = settled+n, append(left, files...)
+		return nil
+	})
+	return settled, left, err
+}
+
+// decide does what somebody has to do once all computers have come to rest. It returns false if there's
+// nothing to do.
+func (w *world) decide(nth int) bool {
+	w.t.Helper()
+	first := w.pick(len(w.computers))
+	order := append(slices.Clone(w.computers[first:]), w.computers[:first]...)
+	for _, c := range order {
+		if c.rename(nth) {
+			return true
+		}
+	}
+	for _, c := range order {
+		settled, left, err := c.settle()
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		for _, f := range left {
+			if f.Why != Which { // everything has synced
+				w.t.Fatalf("%s can't settle %+v\nedits: %s\nrows: %+v", c.name, f, edits(w.t, c.x), c.all())
+			}
+		}
+		if settled+len(left) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *randomComputer) all() []row {
+	rows, err := c.x.rows(c.t.Context(), `true`)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	if len(files) == 0 {
-		return false
-	}
-	one := files[0]
-	c.mu.Lock()
-	if keep := c.r.IntN(len(one.Seen) + 1); keep < len(one.Seen) {
-		one.Keep = one.Seen[keep]
-	} else {
-		one.Separate = true
-	}
-	c.mu.Unlock()
-	if got, err := c.server.settleFrom(c.t.Context(), c.name, testLibrary, []Settling{one}); err != nil || got[0].Result != committed {
-		c.t.Fatalf("%s: %+v can't be settled: %+v, %v", c.name, one, got, err)
-	}
-	return true
-}
-
-// readEdits returns the files with two edits, and what there is to choose from.
-func readEdits(ctx context.Context, x index) (files []Settling, err error) {
-	rows, err := x.db.QueryContext(ctx, `SELECT server_file, version FROM edits WHERE folder_id = ? ORDER BY server_file, branch`, x.folder)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var file, version string
-		if err := rows.Scan(&file, &version); err != nil {
-			return nil, err
-		}
-		if len(files) == 0 || files[len(files)-1].FileID != file {
-			files = append(files, Settling{FileID: file})
-		}
-		last := &files[len(files)-1]
-		last.Seen = append(last.Seen, version)
-	}
-	return files, rows.Err()
+	return rows
 }
 
 func (w *world) isDone() bool {
@@ -462,8 +551,8 @@ func (w *world) calmRound(hourLater bool) {
 	}
 }
 
-// Whatever happens to the files on two computers, to their daemons and to the network, and
-// whenever: in the end both have the same, and nothing that a person made was lost.
+// Whatever happens to the files on two or three computers, to their daemons and to the network, and
+// whenever: in the end all have the same, and nothing that a person made was lost.
 func TestRandomComputers(t *testing.T) {
 	seeds := uint64(60) // it takes a while. SEEDS and SEED are for more of them
 	switch {
@@ -483,8 +572,12 @@ func TestRandomComputers(t *testing.T) {
 
 func testRandomComputers(t *testing.T, r *rand.Rand) {
 	server := newMemoryServer(t)
-	w := &world{t: t, server: server, r: r, written: map[string]bool{}, stop: func() {}}
-	for i := range 2 {
+	w := &world{t: t, server: server, r: r, written: map[string]bool{}, stop: func() {}, versions: map[string]string{}}
+	computers := 2
+	if r.IntN(3) == 0 {
+		computers = 3
+	}
+	for i := range computers {
 		db := newDatabase(t)
 		folder := newFolder(t, db)
 		folder.Library = testLibrary
@@ -524,6 +617,9 @@ func testRandomComputers(t *testing.T, r *rand.Rand) {
 			if w.chance(5) {
 				c.later()
 			}
+			if w.chance(3) && !survives(func() { c.settle() }) { // without an answer it's as with others
+				c.start()
+			}
 		}
 		w.run()
 	}
@@ -551,7 +647,7 @@ func testRandomComputers(t *testing.T, r *rand.Rand) {
 				}
 			}
 		}
-		if nth > 200 || !w.computers[0].settleOne(nth) && !w.computers[1].settleOne(nth) {
+		if nth > 300 || !w.decide(nth) {
 			for _, c := range w.computers {
 				rows, _ := c.x.rows(t.Context(), `change <> 'none'`)
 				t.Errorf("%s doesn't settle: %+v\nnews: %+v\ndisk: %q", c.name, rows, arrivals(t, c.x), scan(c.folder.Path))
@@ -569,7 +665,7 @@ func testRandomComputers(t *testing.T, r *rand.Rand) {
 			t.Fatal(err)
 		}
 		for _, f := range rows {
-			if there := server.files[f.ServerFile]; there == nil || there.deleted || there.path != f.Path || there.newest().id != f.ServerVersion || f.Sending || f.Asked != "" {
+			if there := server.files[f.ServerFile]; there == nil || there.deleted || there.path != f.Path || there.newest().id != f.ServerVersion || f.Sending || f.Asked != "" || f.Branch != "" {
 				t.Errorf("%s: %+v isn't what the server has: %+v", c.name, f, there)
 			}
 		}
@@ -577,6 +673,7 @@ func testRandomComputers(t *testing.T, r *rand.Rand) {
 			t.Errorf("%s: left over: %v, %v", c.name, left, err)
 		}
 	}
+	server.expectHistories(t, w.versions)
 	versions, change := server.versionCount(), server.change
 	for i := range 10 {
 		for _, c := range w.computers {
@@ -588,4 +685,36 @@ func testRandomComputers(t *testing.T, r *rand.Rand) {
 		t.Errorf("it doesn't come to rest: %d versions and change %d, then %d and %d", versions, change, server.versionCount(), server.change)
 	}
 	server.expectValid(t)
+}
+
+// expectHistories checks that no version got lost, and that each file has one line back to where it began.
+func (s *memoryServer) expectHistories(t *testing.T, seen map[string]string) {
+	t.Helper()
+	left := maps.Clone(seen)
+	for id, f := range s.files {
+		if len(f.branches) > 0 {
+			t.Errorf("%s still has side branches: %s", f.path, s.tree(id))
+		}
+		for i, v := range f.history {
+			if content, ok := left[v.id]; ok && content != string(v.content) {
+				t.Errorf("version %d of %s had %q, and now %q", i+1, f.path, content, v.content)
+			}
+			delete(left, v.id)
+			for _, before := range []string{v.parent, v.merged} {
+				if _, n := f.version(before); before != "" && (n == 0 || n > i) {
+					t.Errorf("version %d of %s comes from %d: %s", i+1, f.path, n, s.tree(id))
+				}
+			}
+		}
+		at := f.newest()
+		for at.parent != "" {
+			at, _ = f.version(at.parent)
+		}
+		if at.id != f.history[0].id {
+			t.Errorf("the newest version of %s doesn't lead back to the first: %s", f.path, s.tree(id))
+		}
+	}
+	if len(left) > 0 {
+		t.Errorf("versions are gone: %q", left)
+	}
 }

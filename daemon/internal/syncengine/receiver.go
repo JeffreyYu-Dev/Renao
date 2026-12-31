@@ -448,7 +448,8 @@ func (r *receiver) place(ctx context.Context, done []finished) error {
 	var ready []finished
 	if err := r.considerAll(ctx, func(tx *sql.Tx, g *ground) error {
 		for _, f := range done {
-			now, err := r.index.incoming(ctx, tx, `id = ?`, f.in.ID)
+			// Not by its number here. News about another file can have that by now.
+			now, err := r.index.incoming(ctx, tx, `server_file = ?`, f.in.FileID)
 			if err != nil {
 				return err
 			}
