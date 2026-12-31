@@ -194,3 +194,14 @@ func BenchmarkChunkSizes(b *testing.B) {
 		})
 	}
 }
+
+func TestNameOf(t *testing.T) {
+	keys := testKeys(t)
+	data := random(3 << 20)
+	if got, err := keys.NameOf(bytes.NewReader(data)); err != nil || got != keys.Name(data) {
+		t.Errorf("got %x, %v", got, err)
+	}
+	if _, err := keys.NameOf(iotest.ErrReader(io.ErrUnexpectedEOF)); err == nil {
+		t.Error("an error got lost")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -95,11 +96,13 @@ type engine struct {
 
 	uploads *uploads // nil if nothing is uploaded
 
-	swapFiles func(from, to *os.File, old, new string) error // swap, but for tests
+	// swap and free, but for tests.
+	swapFiles func(from, to *os.File, old, new string) error
+	freeSpace func(dir *os.File) (int64, error)
 
 	// table is held during a whole look, and while what the server said is read or saved.
 	// Until a look ends, a file that moved can be in the table as added. While files are
-	// uploaded, it also guards what's below up to loose.
+	// uploaded, it also guards what's below up to underWay.
 	table   sync.Mutex
 	state   State
 	leftOut leftOut
@@ -110,8 +113,11 @@ type engine struct {
 	answered map[string]int64
 	// Something that a download did on disk may not be finished, so that comes first.
 	unsettled bool
-	probed    bool // whether the next one is known
-	loose     bool // the drive can't swap files, and may not keep inodes either
+	probed    bool        // whether the next one is known
+	loose     bool        // the drive can't swap files, and may not keep inodes either
+	fileMode  fs.FileMode // what new files get here
+	// The versions that a download is putting together. The news may be about newer ones by now.
+	underWay map[*downloader][]string
 
 	looker looker
 	queue  *queue
@@ -130,6 +136,9 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 		step:   func(string) {},
 
 		swapFiles: swap,
+		freeSpace: free,
+		fileMode:  0o644,
+		underWay:  map[*downloader][]string{},
 		unsettled: true,
 
 		looker:  looker{root: folder.Path, quiet: times.quiet},
@@ -309,6 +318,14 @@ func (e *engine) here() error {
 		return errAway
 	}
 	return nil
+}
+
+// awayOr returns errAway if the folder isn't there, because that explains err.
+func (e *engine) awayOr(err error) error {
+	if !hasMarker(e.folder.Path, e.folder.Marker) {
+		return errAway
+	}
+	return err
 }
 
 // takeTired takes files as they are if they've been changing for too long to wait.

@@ -308,13 +308,6 @@ func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) erro
 	return u.settle(ctx, p, nil, func(int) Reason { return Failing })
 }
 
-func (u *uploader) awayOr(err error) error {
-	if !hasMarker(u.folder.Path, u.folder.Marker) {
-		return errAway
-	}
-	return err
-}
-
 func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 	var missing []int
 	var err error

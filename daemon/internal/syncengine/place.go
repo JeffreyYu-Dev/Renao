@@ -66,8 +66,13 @@ func (p *placer) open() (*ground, error) {
 		if err != nil {
 			return g, nil // it's asked again next time
 		}
-		file.Close()
 		defer g.incoming.root.Remove(name)
+		info, err := file.Stat()
+		file.Close()
+		if err != nil {
+			return g, nil
+		}
+		p.fileMode = info.Mode().Perm()
 	}
 	err = p.swapFiles(g.incoming.dir, g.incoming.dir, names[0], names[1])
 	p.probed, p.loose = err == nil || errors.Is(err, errNoSwap), err != nil
@@ -962,6 +967,11 @@ func (p *placer) clean(ctx context.Context, g *ground) error {
 	needed := map[string]bool{}
 	for _, in := range list {
 		needed[in.VersionID] = true
+	}
+	for _, versions := range p.underWay {
+		for _, version := range versions {
+			needed[version] = true
+		}
 	}
 	for _, name := range names {
 		if isVersion(name) && !needed[name] {

@@ -88,3 +88,20 @@ func TestDamaged(t *testing.T) {
 	}
 	refused("too large", keys, library, keys.Name(huge), encrypt(keys, library, keys.Name(huge), format, compressed, writer.EncodeAll(huge, nil)))
 }
+
+// Opening one after another uses the same memory, and none of one is left in the next.
+func TestOpenAgain(t *testing.T) {
+	s, keys := newSealer(t), testKeys(t)
+	for _, data := range [][]byte{random(100_000), []byte(strings.Repeat("text ", 10_000)), []byte("a"), random(50_000), []byte(strings.Repeat("b", 500))} {
+		name := keys.Name(data)
+		if opened, err := s.Open(keys, library, name, s.Seal(keys, library, name, data)); err != nil || !bytes.Equal(opened, data) {
+			t.Errorf("%d bytes: opened %d, %v", len(data), len(opened), err)
+		}
+	}
+	data := random(1 << 20)
+	name := keys.Name(data)
+	sealed := s.Seal(keys, library, name, data)
+	if n := testing.AllocsPerRun(10, func() { s.Open(keys, library, name, sealed) }); n > 15 {
+		t.Errorf("opening allocates %v times", n)
+	}
+}

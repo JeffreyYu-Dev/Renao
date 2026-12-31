@@ -89,3 +89,20 @@ func TestPutWhereNobodyLooks(t *testing.T) {
 		}
 	})
 }
+
+// The disk can fill up although there seemed to be room. Files that still fit go on.
+func TestDiskFillsUp(t *testing.T) {
+	db := newDatabase(t)
+	folder := folderOn(t, db, newDrive(t, "APFS"), "folder")
+	g := newGetting(t, folder, newPlacing(t, db, folder))
+	g.upload(map[string][]byte{"a": randomBytes(9, 40<<20), "b": []byte("fits")})
+	g.freeSpace = func(*os.File) (int64, error) { return 1 << 40, nil }
+	g.all()
+	if got := disk(t, g.folder.Path); len(got) != 1 || got["b"] != "fits" {
+		t.Errorf("the folder has %v", sizesOf(got))
+	}
+	if left := arrivals(t, g.index); len(left) != 1 || left[0].Waiting != NoRoom {
+		t.Errorf("still to do: %+v", left)
+	}
+	g.expectClean() // or the disk would stay full
+}

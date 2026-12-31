@@ -41,6 +41,15 @@ func (k Keys) Name(data []byte) Name {
 	return sum(h)
 }
 
+// NameOf returns the name of all that's in r, as Contents.ID.
+func (k Keys) NameOf(r io.Reader) (Name, error) {
+	h := k.hasher()
+	if _, err := io.Copy(h, r); err != nil {
+		return Name{}, err
+	}
+	return sum(h), nil
+}
+
 func (k Keys) hasher() *blake3.Hasher {
 	h, err := blake3.NewKeyed(k.Naming[:])
 	if err != nil {

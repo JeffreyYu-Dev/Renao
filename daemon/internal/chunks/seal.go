@@ -28,9 +28,11 @@ var ErrDamaged = errors.New("the chunk is damaged")
 // Sealer turns chunks into what's stored in the bucket, and back. It keeps some memory,
 // and isn't safe for concurrent use.
 type Sealer struct {
-	encoder *zstd.Encoder
-	decoder *zstd.Decoder
-	packed  []byte
+	encoder  *zstd.Encoder
+	decoder  *zstd.Decoder
+	packed   []byte
+	unsealed []byte
+	unpacked []byte
 }
 
 // NewSealer returns a Sealer.
@@ -55,23 +57,25 @@ func (s *Sealer) Seal(keys Keys, library uuid.UUID, name Name, data []byte) []by
 	return encrypt(keys, library, name, format, plain, data)
 }
 
-// Open returns what was sealed, or ErrDamaged.
+// Open returns what was sealed, or ErrDamaged. It's only good until the next Open.
 func (s *Sealer) Open(keys Keys, library uuid.UUID, name Name, sealed []byte) ([]byte, error) {
 	if len(sealed) < Overhead || sealed[0] != format {
 		return nil, ErrDamaged
 	}
 	head, nonce, rest := sealed[:headerSize], sealed[headerSize:headerSize+chacha20poly1305.NonceSizeX], sealed[headerSize+chacha20poly1305.NonceSizeX:]
 	aead, _ := chacha20poly1305.NewX(keys.Encryption[:]) // the key always has the right size
-	data, err := aead.Open(nil, nonce, rest, proven(head, library, name))
+	data, err := aead.Open(s.unsealed[:0], nonce, rest, proven(head, library, name))
 	if err != nil {
 		return nil, ErrDamaged
 	}
+	s.unsealed = data
 	switch head[1] {
 	case plain:
 	case compressed:
-		if data, err = s.decoder.DecodeAll(data, nil); err != nil {
+		if data, err = s.decoder.DecodeAll(data, s.unpacked[:0]); err != nil {
 			return nil, ErrDamaged
 		}
+		s.unpacked = data
 	default:
 		return nil, ErrDamaged
 	}
