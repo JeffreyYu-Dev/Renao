@@ -53,6 +53,7 @@ skipped, and without `TEST_BUCKET_URL` those that need a bucket.
 | `PATCH /me`                    | yes       | Changes their name, with `{"name": "..."}`      |
 | `PUT /me/picture`              | yes       | Changes their picture. The body is a PNG or JPEG |
 | `DELETE /me/picture`           | yes       | Removes their picture                           |
+| `GET /me/storage`              | yes       | `used_bytes` in all their libraries, and `limit_bytes` |
 | `GET /pictures/:id`            |           | A picture somebody chose                        |
 | `GET /sessions`                | yes       | The devices they're signed in on                |
 | `DELETE /sessions/:id`         | yes       | Signs one of them out                           |

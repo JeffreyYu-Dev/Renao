@@ -289,8 +289,18 @@ func TestSomebodyElsesFiles(t *testing.T) {
 	}
 }
 
+func TestStorageRoute(t *testing.T) {
+	ts := newTestServer(t)
+	ada, got := ts.signInAs(t, "ada@example.com"), map[string]int64{}
+	ts.call(t, request{method: "GET", path: "/me/storage", bearer: ada.token}, &got)
+	if used, there := got["used_bytes"]; !there || used != 0 || got["limit_bytes"] <= 0 {
+		t.Errorf("got %v", got)
+	}
+}
+
 func TestUploadsNeedSignIn(t *testing.T) {
 	ts := newTestServer(t)
+	ts.want(t, http.DefaultClient, request{method: "GET", path: "/me/storage"}, http.StatusUnauthorized)
 	for _, r := range everyFileRoute(person{}, "x", "x") {
 		ts.want(t, http.DefaultClient, r, http.StatusUnauthorized)
 	}

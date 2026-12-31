@@ -278,3 +278,20 @@ func TestStorageLimit(t *testing.T) {
 	w.exec(t, `DELETE FROM uploads`)
 	w.check(t)
 }
+
+func TestStorage(t *testing.T) {
+	w := newWorld(t)
+	w.limit = 5000
+	expect := func(what string, who uuid.UUID, used int64) {
+		t.Helper()
+		if got, err := w.Storage(t.Context(), who); err != nil || got != (Storage{Used: used, Limit: 5000}) {
+			t.Errorf("%s: got %+v, %v", what, got, err)
+		}
+	}
+	expect("nothing yet", w.ada, 0)
+	expect("nobody", uuid.New(), 0)
+	w.commit(t, upload("a", "b"))
+	w.exec(t, `UPDATE libraries SET stored_bytes = 100 WHERE id = $1`, w.newLibrary(t, w.ada))
+	expect("two libraries", w.ada, 2*1042+100)
+	expect("somebody else", w.bo, 0)
+}

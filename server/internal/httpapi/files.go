@@ -39,6 +39,11 @@ func takeTime(c *gin.Context) {
 	}
 }
 
+func (a *api) storage(c *gin.Context) {
+	stored, err := a.Files.Storage(c.Request.Context(), identity(c).User.ID)
+	send(c, stored, err)
+}
+
 func (a *api) startUpload(c *gin.Context) {
 	var upload files.Upload
 	library, ok := idAndBody(c, &upload)

@@ -76,6 +76,7 @@ func New(opts Options) (http.Handler, error) {
 	protected.PATCH("/me", a.changeMe)
 	protected.PUT(picturePath, a.setPicture)
 	protected.DELETE(picturePath, a.removePicture)
+	protected.GET("/me/storage", a.storage)
 	protected.GET("/sessions", a.listSessions)
 	protected.DELETE("/sessions/:id", a.endSession)
 	protected.POST("/auth/logout-all", a.logoutAll)

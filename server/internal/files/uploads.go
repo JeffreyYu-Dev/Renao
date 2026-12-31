@@ -184,6 +184,19 @@ func (s *Service) hasRoom(ctx context.Context, tx pgx.Tx, library, upload uuid.U
 	return nil
 }
 
+// Storage is how much somebody has stored, in all their libraries and with old versions.
+type Storage struct {
+	Used  int64 `json:"used_bytes"`
+	Limit int64 `json:"limit_bytes"`
+}
+
+// Storage returns that for user.
+func (s *Service) Storage(ctx context.Context, user uuid.UUID) (Storage, error) {
+	stored := Storage{Limit: s.limit}
+	err := s.db.QueryRow(ctx, `SELECT coalesce(sum(stored_bytes), 0)::bigint FROM libraries WHERE owner_id = $1`, user).Scan(&stored.Used)
+	return stored, wrap("add up what's stored", err)
+}
+
 // Missing returns the positions of the chunks that aren't stored yet.
 func (s *Service) Missing(ctx context.Context, user, upload uuid.UUID) ([]int, error) {
 	if _, err := find(ctx, s.db, user, upload); err != nil {
