@@ -1,6 +1,7 @@
 # 7. Show it in the app
 
-A list, not a design. Part of [file sync](README.md). Parts of it can start once piece 3 works.
+Part of [file sync](README.md). Mostly built on 2026-12-31. The designs are in Figma, in "Choosing libraries" and "Files
+that need you", and [`docs/ui-features.md`](../../../ui-features.md) says what each screen does now.
 
 **Done when** the app shows what the daemon is really doing, instead of sample data.
 
@@ -23,7 +24,26 @@ planning. The designs decide the rest.
 | Space used in the cloud | Yes | |
 
 The most important new one is choosing between a new library and an existing one, since it's how a second
-computer joins. Until then that's `renao connect`.
+computer joins.
+
+## What's left
+
+Designed, and built once the designs are approved:
+
+- The list of libraries can't load, and why each library can't connect
+- Home, when files have two edits
+- Syncing isn't running
+- Naming a version, and the way to the history of a file that isn't deleted
+
+Not designed: merging two edits by itself, and stopping an upload. The daemon can't do either yet.
+
+## Tried for real
+
+On 2026-12-31, with the server, Postgres, SeaweedFS, two daemons and the app on one of them, on one computer: setting up with
+a library of the other computer and a new folder, both ways of syncing, pausing, two edits settled each way, a name
+that's taken, a deleted file that's put back, going back a version, a folder that moved and was found, a library that
+moved, going offline and back, and `kill -9` during an upload, which went on. An edit was on the other
+computer after 2 to 4 seconds.
 
 ## The contract
 

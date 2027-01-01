@@ -1,7 +1,7 @@
 # Renao
 
-A file sync app. `client/` is the desktop app (Rust, GPUI). Signing in is real, and
-the rest runs on sample data for now. `daemon/` (Go) runs on each computer, with the
+A file sync app. `client/` is the desktop app (Rust, GPUI). Signing in and
+syncing are real, and the rest runs on sample data for now. `docs/ui-features.md` says which. `daemon/` (Go) runs on each computer, with the
 sync engine and this computer's session. `server/` (Go) has users, sign-in and
 sessions, on Postgres. See `server/README.md`.
 

@@ -1,13 +1,16 @@
 # What the app shows, and what's behind it
 
-Checked against the code on 2026-12-30, at commit `445bd11`.
+Checked against the code on 2026-12-30, at commit `445bd11`. File sync was checked again on
+2026-12-31, when it was connected.
 
 The whole interface of the desktop app is built, but most of it runs on sample data. This
 lists every feature in it, what works, and what's left to build. When you connect a
 feature, change its row here in the same commit.
 
-**In short:** signing in, the first steps after it, and choosing folders are real.
-Everything else is sample data, and changes to it are gone when the app quits.
+**In short:** signing in, the first steps after it, choosing libraries and folders, how syncing
+goes, and bringing files back are real. Everything else is sample data, and changes to it are gone
+when the app quits. The libraries in the sidebar and their files are sample data too, so a real
+file is only reached from Syncing and Recently deleted.
 
 | Word | Meaning |
 | ---- | ------- |
@@ -27,11 +30,11 @@ Contents: [Overview](#overview) · [Decide first](#decide-first) ·
 | ---- | --- | ------------------ |
 | [Signing in and setting up](#signing-in-and-setting-up) | Real | [Sign-in](superpowers/specs/2026-12-30-auth-design.md), [daemon API](superpowers/specs/2026-12-30-daemon-api-design.md) |
 | [Window, sidebar and menus](#window-sidebar-and-menus) | Partly | |
-| [Home](#home) | Sample | Only the sync card, [piece 7](superpowers/specs/2026-12-30-file-sync/7-app.md) |
+| [Home](#home) | Sample, but for the sync card | Only that card, [piece 7](superpowers/specs/2026-12-30-file-sync/7-app.md) |
 | [Libraries and files](#libraries-and-files) | Sample | [Pieces 1 to 4](superpowers/specs/2026-12-30-file-sync/README.md), but not the file commands |
 | [Adding files](#adding-files) | Sample | Name clashes, [piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md) |
-| [Syncing and offline](#syncing-and-offline) | Sample | [Pieces 3 to 5 and 7](superpowers/specs/2026-12-30-file-sync/README.md) |
-| [History and deleted files](#history-and-deleted-files) | Sample | [Piece 6](superpowers/specs/2026-12-30-file-sync/6-cleanup.md), but not comparing |
+| [Syncing and offline](#syncing-and-offline) | Real | [Pieces 3 to 5 and 7](superpowers/specs/2026-12-30-file-sync/README.md) |
+| [History and deleted files](#history-and-deleted-files) | Partly | [Piece 6](superpowers/specs/2026-12-30-file-sync/6-cleanup.md), but not comparing |
 | [Favourites, pins and labels](#favourites-pins-and-labels) | Sample | No |
 | [Search, Ask and the command palette](#search-ask-and-the-command-palette) | Sample | No |
 | [Team](#team) | Sample | No |
@@ -41,16 +44,20 @@ Contents: [Overview](#overview) · [Decide first](#decide-first) ·
 | [Devices](#devices) | Sample | The server can already list and end sessions |
 | [Settings](#settings) | Partly | Only a few rows |
 
-All the file sync specs are still drafts.
+The file sync specs are approved, and pieces 1 to 6 are built.
 
 ### What exists behind the app
 
 - **Daemon API** (`api/renao/daemon/v1`): `StartSignIn`, `SignOut`, `WatchSession`,
-  `SetName`, `SetPicture`, `GetPicture`, `CheckFolder`, `SetFolders`, `WatchFolders`.
-- **Server**: sign-in, the user's name and picture, and sessions. `GET /sessions`,
+  `SetName`, `SetPicture`, `GetPicture`, `CheckFolder`, `SetFolders`, `WatchFolders`,
+  `ListLibraries`, `ConnectLibrary`, `GetStorage`, `WatchSync`, `ListChanges`, `ListFinished`, `Settle`,
+  `TryNow`, `RenameFile`, `SetPaused`, `SetUploadLimit`, `ListVersions`, `ListDeleted`, `ListEdits`,
+  `OpenVersion`, `Restore`, and `NameVersion`, which the app doesn't use yet.
+- **Server**: sign-in, the user's name and picture, sessions, libraries, and the files in them with
+  their history. `GET /sessions`,
   `DELETE /sessions/:id` and `POST /auth/logout-all` work, but the app doesn't use them.
-- **Sync engine**: notices a changed file, splits it into chunks, logs how many, and stops.
-  Nothing is uploaded yet.
+- **Sync engine**: keeps folders the same on all computers, both ways. See
+  [`daemon/README.md`](../daemon/README.md).
 
 ## Decide first
 
@@ -60,8 +67,8 @@ one changes what gets built.
 | # | Question | Why it matters |
 | - | -------- | -------------- |
 | 1 | What does somebody who's signed in see in the parts that aren't built? | Today they see the sample team, its libraries and its files, with their own name on them. Before anyone else uses the app, each part has to be real, empty or hidden. Empty and hidden states need a design |
-| 2 | Is a library a folder you chose, or something you make? | [Piece 2](superpowers/specs/2026-12-30-file-sync/2-libraries-and-keys.md) says each chosen folder is a library. The New library dialog asks for a name and people, and never for a folder |
-| 3 | Do two edits become two files, or get merged? | **Decided and built, but not in the app.** They stay one file with a side branch, as the app shows it, until somebody keeps one or makes two files. Merging the contents by itself comes later. See [piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md) |
+| 2 | Is a library a folder you chose, or something you make? | [Piece 2](superpowers/specs/2026-12-30-file-sync/2-libraries-and-keys.md) says each chosen folder is a library, and setup and Settings work like that. The New library dialog, which is still a sample, asks for a name and people, and never for a folder |
+| 3 | Do two edits become two files, or get merged? | **Decided and built.** They stay one file with a side branch until somebody keeps one or makes two files. Merging the contents by itself comes later. See [piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md) |
 | 4 | Files that are only in the cloud: now or later? | The specs leave them for later. The app has them everywhere: Status, Keep on this computer, Cloud only, the space limit, and which libraries a device keeps |
 | 5 | Do empty folders sync? | The specs say no. The app has New folder in many places, and a new folder starts empty |
 | 6 | How does a device get connected? | Signing in already adds one. The app also has a code to type and devices waiting nearby, but the sign-in screen has nowhere to enter a code |
@@ -100,8 +107,9 @@ A suggestion. Each step is useful by itself.
 2. **Small things that need no sync**: keep settings and themes, remove a folder in
    Settings, change the name and picture after setup, open a file in its own app, Show in
    Finder.
-3. **File sync, pieces 1 to 4.** Real libraries and files, the sync status, and Syncing.
-4. **Conflicts, history and deleted files**, pieces 5 and 6.
+3. **Real libraries and files** in the sidebar and All files. How they sync, two edits, history and
+   deleted files are done, pieces 1 to 7.
+4. **Comparing versions** of documents and pictures.
 5. **Devices**, since the server already has sessions.
 6. **Favourites, pins and labels**, and searching by name.
 7. **Sharing and teams.** The first step with several people. Links come with it.
@@ -122,10 +130,10 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 | Sign in with GitHub or Google | Real | |
 | Waiting for the browser, open the page again, go back | Real | |
 | Messages: cancelled, email not verified, took too long, no server, no daemon | Real | |
-| Sign out | Real | The warning about unfinished uploads counts sample uploads |
+| Sign out | Real | |
 | Continue offline | Partly | Opens sample data. Should show the files on this computer |
 | Name and picture, step 1 of 2 | Real | |
-| Folders to sync, step 2 of 2: choose, drop, remove, skip | Real | Choosing a new or an existing library. Needs a design, see [piece 7](superpowers/specs/2026-12-30-file-sync/7-app.md) |
+| What to sync, step 2 of 2: libraries in the account, and folders to add, each as a new library or one that exists | Real | The list that can't load, and why each library can't connect. Designed, not approved yet |
 
 ### Window, sidebar and menus
 
@@ -135,12 +143,12 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 | ------- | --- | ------------- |
 | Back and forward, hiding the sidebar, icon rail, small window | Real | |
 | The user's name, email and picture | Real | |
-| Sync status: Offline, stuck, Paused, Synced, Syncing | Partly | Offline follows the session. The rest needs `WatchSync` |
+| Sync status: Offline, stuck, Paused, Synced, Syncing | Real | Says Offline if the daemon isn't running. Designed, not approved yet |
 | List of libraries and folders, with drag and drop | Sample | Libraries from the daemon |
 | Labels with counts | Sample | See [labels](#favourites-pins-and-labels) |
-| Space used on this computer and in the cloud | Sample | Bytes used, from the daemon and the server |
+| Space used on this computer and in the cloud | Partly | The cloud is real. Bytes used on this computer |
 | Switching between a team and Personal, New team | Nothing | Teams on the server |
-| Pause and resume syncing | Sample | A daemon call. It has to be remembered after a restart |
+| Pause and resume syncing | Real | |
 | Appear away | Sample | See [Team](#team) |
 | Help | Nothing | Decide where it goes |
 | Messages with Undo, for 8 seconds | Sample | Real undo, see above |
@@ -152,13 +160,13 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
 | Date at the top | Sample | Today's date |
-| Needs you: two edits of one file, Compare and Merge both | Sample | Conflicts, piece 5 |
+| Needs you: two edits of one file, Compare and Merge both | Sample | Hidden with a daemon. Real ones are on Syncing. For Home they're designed, not approved yet |
 | Needs you: files waiting for approval | Sample | Decide if it stays. There's no way to ask or approve |
 | Needs you: files without a label | Sample | Label suggestions |
 | Pick up where you left off | Sample | Remember which files were opened, and their pictures |
 | While you were away, Mark all as seen | Sample | Changes by others since the last visit, and what was seen |
 | Pinned folders: drag in, unpin | Sample | Keep the pins |
-| Sync card | Sample | `WatchSync` |
+| Sync card | Real | |
 
 ### Libraries and files
 
@@ -214,21 +222,19 @@ which files are being downloaded or locked.
 
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
-| Going up and down: percent, time left, checking | Sample | Piece 3, `sync.proto` |
-| Carrying on after a crash, with what was already sent | Sample | Piece 3 |
-| Changed while the app was closed | Sample | Pieces 1 and 3 |
-| Finished today | Sample | The daemon has to keep a list of what finished |
-| Couldn't finish: Free up space, Find it, Try now, Stop | Sample | "Needs attention" in piece 5 |
-| Find a file that moved | Sample | Piece 1 notices moves by itself. May not be needed |
+| Going up and down: percent, time left, checking | Real | |
+| Carrying on after a crash, with what was already sent | Real | Without the message that says so |
+| Changed while the app was closed | Sample | The daemon syncs them, but doesn't say which they were |
+| Finished today | Real | The daemon keeps the last 1,000 |
+| Needs a fix: each reason, with Rename, Choose, Try now, Free up space or Show in Finder | Real | "Free up space" only shows the account's storage. Calling it that is designed, not approved yet. Stop needs the daemon. The sample has it, and real files don't |
+| A folder that isn't there, such as on a drive: Find it | Real | Why the folder that was chosen can't be connected is a message. On the screen it's designed, not approved yet |
+| Find a file that moved | Sample | The daemon notices moves by itself. May not be needed |
 | Cloud is full: what to remove | Sample | Limits in piece 6, and how much each choice frees |
-| Two edits: Merge, or keep them separate | Sample | Decision 3. Merging needs to read the documents |
-| Offline: waiting to upload, ready to open | Sample | The daemon knows both |
+| Two edits: keep one, or both as separate files, for one file or all | Real | Merge both needs the daemon to read the documents. The sample has it, and real files don't |
+| Offline: waiting to upload | Real | |
+| Offline: ready to open | Sample | Hidden with a daemon |
 | Offline: needs a connection, Download later | Sample | Files only in the cloud |
-| Offline: Try again | Sample | Only hides the page. Should ask the daemon to connect |
-
-Reasons for being stuck that the app doesn't show yet are in
-[piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md#needs-attention). They
-need a design, and so does a folder on a drive that's unplugged.
+| Offline: Try again | Real | |
 
 ### History and deleted files
 
@@ -237,15 +243,16 @@ need a design, and so does a folder on a drive that's unplugged.
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
 | Library history: month chart, pick a day, filter by person | Sample | A list of changes in a library. Piece 6 only lists a file's versions. The month is fixed |
-| Versions of a file | Sample | `GET /files/:id/versions`, piece 6 |
+| Versions of a file, with side branches | Partly | Real for a deleted file. The way to those of a file that isn't deleted is designed, not approved yet |
 | Compare documents: inline or side by side | Sample | Read text out of both versions. Only the newest sample has changes |
-| Compare drawings: on top, side by side or a slider | Sample | Pictures of both versions. The buttons change nothing |
-| Go back to this version | Sample | Says it did, and changes nothing. `POST /files/:id/restore`, piece 6 |
-| Save as a new file | Sample | Download the old version under a new name |
-| Name this version | Nothing | A name for a version, on the server |
-| Recently deleted: from where, by whom, days left | Sample | `GET /libraries/:id/deleted`, piece 6. It doesn't say who |
-| Put back, Put back in… | Sample | Restoring. Another place means a move as well |
-| Delete for good, one or all | Sample | Not in piece 6, which only deletes after 30 days |
+| Compare drawings: on top, side by side or a slider | Sample | Pictures of both versions. The buttons change nothing. For real files the page says that it can't show what changed |
+| Go back to this version | Partly | Real for real files. For the sample it says it did, and changes nothing |
+| Save as a new file | Sample | Download the old version under a new name. Hidden for real files |
+| Name this version | Nothing | The daemon can do it with `NameVersion`. Designed, not approved yet |
+| Recently deleted: from where, when, days left | Real | The server doesn't say who deleted it |
+| Put back | Real | |
+| Put back in… | Sample | Another place means a move as well. Hidden for real files |
+| Delete for good, one or all | Sample | The server only deletes after 30 days. Hidden for real files |
 
 ### Favourites, pins and labels
 
@@ -378,17 +385,17 @@ Sessions on the server also include browsers, so the list needs a rule for those
 | ------- | --- | ------------- |
 | Themes: dark, light or automatic, accent, pattern | Partly | Work at once, but aren't saved |
 | Make your own theme, with a check that it's readable | Partly | Works, but isn't saved. Can't be changed or deleted afterwards |
-| Folders to sync: add, change, drop | Real | |
+| Folders to sync: add, change, drop, and libraries that only sync elsewhere | Real | As in setup: what's missing is designed, not approved yet |
 | Folders to sync: remove one | Missing | Only possible during setup. Needs a design. `SetFolders` can already do it |
 | Limit for this computer | Sample | Enforcing it. Needs files only in the cloud |
 | Keep favourites on this computer | Sample | The same |
 | Start when I log in | Sample | Setting it up with the system, for the daemon |
 | Pause on metered connections | Sample | Noticing one, in the daemon |
-| Upload speed | Sample | A limit in the daemon, piece 3 |
+| Upload speed | Real | |
 | Answers, and only from this computer | Sample | Come with Ask |
 | Account: name, email, sign out | Real | |
 | Account: change the name or picture | Missing | Only possible during setup. Needs a design. The daemon can already do it |
-| Account: team and its cloud space | Sample | Teams, limits in piece 6 |
+| Account: team and its cloud space | Partly | The space is the real one of the account. Teams |
 | Sign out everywhere | Missing | The server has `POST /auth/logout-all`. Needs a design |
 | Ask before a new device joins, let the team see my devices | Sample | Checks on the server |
 
@@ -410,7 +417,7 @@ menus work, not buttons.
 | Team name, Personal, New team | Team menu |
 | Ask | Ask page |
 
-These say they worked, but didn't: **Go back to this version**, **Add** on a label
+These say they worked, but didn't: **Go back to this version** for sample files, **Add** on a label
 suggestion, and every **Copy link**.
 
 ## Text that's fixed in the code

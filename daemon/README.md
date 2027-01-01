@@ -28,8 +28,16 @@ To get something back:
     go run ./cmd/renao restore <file>                # a deleted file
     go run ./cmd/renao history <file>                # its versions, also if it's deleted
     go run ./cmd/renao restore <file> <version>      # an old version becomes the newest
+    go run ./cmd/renao name <file> <version> <title> # to find it again. "" takes the title away
 
 See [History](#history).
+
+To stop for a while, or leave room for others:
+
+    go run ./cmd/renao pause             # no uploads or downloads, until resume
+    go run ./cmd/renao limit <KB>|off    # how much is uploaded in a second
+
+Both are kept after a restart, and so is what the app sets.
 
 To sync a folder with one on another computer:
 
@@ -44,7 +52,7 @@ Signing in needs the server. See `../server/README.md`.
 | `RENAO_SYNC_FOLDER` | A folder to sync, once signed in, until some are chosen in the app | Nothing |
 | `RENAO_SOCKET`      | The local socket  | See `internal/socket`      |
 | `RENAO_UPLOADS_AT_ONCE` | How many chunks are sent at once, 1 to 16. As many are fetched | 4 |
-| `RENAO_UPLOAD_LIMIT` | How fast all uploads together may be, in KB (1,000 bytes) a second | No limit |
+| `RENAO_UPLOAD_LIMIT` | How fast all uploads together may be, in KB (1,000 bytes) a second, until somebody chooses that in the app or with `renao limit` | No limit |
 
 The chosen folders are in the database. To see the steps after a first sign-in again,
 stop the daemon and delete `renao.db`, `renao.db-wal` and `renao.db-shm`. See
@@ -129,6 +137,9 @@ Tokens stay in the keychain, not here.
   already leaves the library it had, which stays on the server. It refuses a folder inside or
   around another chosen one. Without a folder it makes `~/Renao/<name>`, but never uses one
   with something in it, which could be somebody else's.
+- **A folder that moved** keeps its library: the app's "Find it" connects it at its new place, and only if the old
+  one isn't there. Its marker says that it's the same folder, so nothing is downloaded again. Without one, such as
+  in a copy, the folder is new, and its files are compared with the library's.
 - **Keys.** `cloud.Keeper` gets each library's key when the daemon starts, and makes two
   others from it. If the server is away it tries again, at least every 5 minutes. The
   texts in `chunks/keys.go` can never change, or nobody can read their files.
@@ -169,6 +180,25 @@ the daemon is off, so it also looks at everything when it starts and every 6 hou
   a folder but for its `.DS_Store`, that goes with the folder.
 - **Memory.** Never hold all files at once. Each folder that's listed is compared, saved
   and forgotten before the next one.
+
+## What the app is told
+
+The app follows one stream, `WatchSync`, with the numbers of each folder. It sends at most 4 times a second, and
+nothing while nothing changes. Lists are asked for, and only when `revision` is another one.
+
+| File in `syncengine` | What it does                                                    |
+| -------------------- | --------------------------------------------------------------- |
+| `group.go`           | How all folders are, for `WatchSync`                            |
+| `progress.go`        | What's on its way, how far, and how fast                        |
+| `waiting.go`         | What isn't uploaded or can't be downloaded, and why             |
+| `finished.go`        | The last 1,000 files that went up or down, in the `finished` table |
+| `settings.go`        | Pausing, and the upload speed, in the `settings` table          |
+| `rename.go`          | Gives a file whose name is taken another one. Never over another file |
+| `open.go`            | Downloads an old version to look at it                          |
+
+- **Pausing** and the upload speed are about this computer, whoever is signed in. What changes is still noticed.
+- **Versions that are opened** go in `Renao/versions` in the user's cache folder, and can only be read. They're
+  removed after a day, and when the daemon starts.
 
 ## Uploading
 
