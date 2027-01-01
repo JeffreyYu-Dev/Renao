@@ -643,6 +643,8 @@ pub mod tests {
         pub only_for: Option<&'static str>,
         /// Why nothing can be done for now.
         pub refuses: Option<tonic::Code>,
+        /// The server goes away as soon as a library should be connected.
+        pub leaves: bool,
         /// Every call that changes something, in words.
         pub asked: Vec<String>,
     }
@@ -929,6 +931,12 @@ pub mod tests {
         async fn connect_library(&self, request: Request<ConnectLibraryRequest>) -> Answer<ConnectLibraryResponse> {
             let request = request.into_inner();
             let instead = if request.instead { " instead" } else { "" };
+            {
+                let mut account = self.account.lock().unwrap();
+                if account.leaves {
+                    account.refuses = Some(tonic::Code::FailedPrecondition);
+                }
+            }
             self.ask(format!("connect {} {}{instead}", request.library_id, request.folder).trim())?;
             let (folder, was) = {
                 let mut account = self.account.lock().unwrap();

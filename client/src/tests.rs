@@ -1625,6 +1625,55 @@ fn a_file_goes_back_to_an_old_version() {
     assert_eq!(app.ui.change(|ui| ui.version), 0);
 }
 
+/// The list grows at the top, so the same place is another version then.
+#[test]
+fn going_back_means_the_version_that_was_chosen() {
+    let mut app = Syncs::new();
+    let at = "/a/Harbour Park/Bench detail.skp";
+    let versions = |from: i64| (1..=from).rev().map(|number| edit(number, "iMac", false)).collect::<Vec<_>>();
+    app.account(|account| account.versions(at, versions(3)));
+    app.update(|ui, cx| ui.open_history(at.into(), cx));
+    app.ui.until(|ui| ui.screen == Screen::Versions(at.into()));
+    app.ui.act(Act::GoBack(1));
+    app.account(|account| {
+        account.versions(at, versions(4));
+        account.stuck(Vec::new());
+    });
+    app.listed(|ui| ui.data.versions[at].versions.len() == 4);
+    assert_eq!(app.ui.change(|ui| ui.dialog.clone()), Some(Dialog::GoBack(at.into(), 2)));
+    app.ui.answer();
+    app.asked(&[&format!("restore {at} 2")]);
+
+    // The same for a menu, which closes if its version is gone.
+    app.ui.change(|ui| ui.open_menu_at(MenuKind::Version(2), 400., 300.));
+    for (now, want) in [(versions(5), Some(MenuKind::Version(3))), (versions(1), None)] {
+        let n = now.len();
+        app.account(|account| {
+            account.versions(at, now);
+            account.stuck(Vec::new());
+        });
+        app.listed(|ui| ui.data.versions[at].versions.len() == n);
+        assert!(app.ui.change(|ui| ui.menu.as_ref().map(|menu| menu.kind.clone())) == want);
+    }
+}
+
+#[test]
+fn files_are_forgotten_after_signing_out() {
+    let mut app = Syncs::new();
+    let at = "/a/Harbour Park/Bench detail.skp";
+    app.account(|account| {
+        account.syncs("/a/Harbour Park".as_ref(), false);
+        account.versions(at, vec![edit(1, "iMac", false)]);
+        account.deleted(vec![gone("Bench detail.skp")]);
+    });
+    in_deleted(&mut app, &[at.into()]);
+    app.ui.press("cmd-y");
+    app.ui.until(|ui| ui.screen == Screen::Versions(at.into()));
+    app.ui.change(|ui| ui.session_changed(Session { state: State::SignedOut, ..ui.sign_in.session.clone().unwrap() }));
+    assert!(app.ui.change(|ui| ui.screen == Screen::SignIn && ui.data.deleted.is_empty() && !ui.page.listed));
+    assert!(app.ui.change(|ui| !ui.data.versions.contains_key(at)));
+}
+
 #[test]
 fn a_synced_file_has_a_menu() {
     let things = Things::new("synced-menu");
@@ -1989,6 +2038,20 @@ fn a_library_that_cant_go_back_can_be_synced_again() {
     app.apart("projects", "Its folder has files in it already");
     assert!(app.folders().is_empty());
     app.ui.until(|ui| ui.elsewhere().iter().any(|library| library.name == "Projects"));
+}
+
+/// Its folder is off the list by then, and can't come back without the server either.
+#[test]
+fn a_library_says_so_if_the_server_goes_away_while_it_moves() {
+    let things = Things::new("leaves");
+    let (here, new) = (things.folder("Projects"), things.folder("New"));
+    let mut app = in_folder_settings(&here.display().to_string());
+    app.account(|account| account.leaves = true);
+    app.update(|ui, cx| ui.change_folder(0, new, cx));
+    app.apart("projects", "Can't reach the server");
+    assert!(app.folders().is_empty());
+    // It's in the list that says it, although that can't be asked for now.
+    assert!(app.ui.change(|ui| ui.elsewhere().iter().any(|library| library.name == "Projects")));
 }
 
 /// It would get a library of its own if the app didn't ask which one it has.

@@ -13,6 +13,7 @@ use crate::{
     },
     data::{self, Branch, File, FileHistory, Fix, Place},
     dialogs::{Dialog, labelled},
+    menus::{Menu, MenuKind},
     screens::note,
     setup::folder_name,
     sync::{day_and_time, size},
@@ -230,9 +231,23 @@ impl Renao {
         let deleted = self.data.deleted.iter().any(|d| d.at.as_deref() == Some(at));
         let new = history(at, &library, versions, deleted, &Zoned::now());
         if self.screen == Screen::Versions(key.clone()) {
-            let old = self.data.versions.get(&key).filter(|old| old.newest != self.version);
-            let chosen = old.and_then(|old| old.versions.get(self.version)).map(|v| v.number);
-            self.version = new.versions.iter().position(|v| Some(v.number) == chosen).unwrap_or(new.newest);
+            let old = self.data.versions.get(&key);
+            // Where a version is now. New ones come before it.
+            let now = |i: usize| {
+                let number = old?.versions.get(i)?.number;
+                new.versions.iter().position(|v| v.number == number)
+            };
+            let chosen = old.filter(|old| old.newest != self.version).and_then(|_| now(self.version));
+            self.version = chosen.unwrap_or(new.newest);
+            if let Some(Dialog::GoBack(_, i)) = self.dialog {
+                self.dialog = now(i).map(|i| Dialog::GoBack(key.clone(), i));
+            }
+            if let Some(Menu { kind: MenuKind::Version(i), .. }) = &mut self.menu {
+                match now(*i) {
+                    Some(now) => *i = now,
+                    None => self.menu = None,
+                }
+            }
         }
         self.data.versions.insert(key.clone(), new);
         key

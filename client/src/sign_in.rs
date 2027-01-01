@@ -270,6 +270,9 @@ impl Renao {
         self.sign_in.signed_in = false;
         // The next one may be someone else.
         self.libraries = Default::default();
+        self.page = Default::default();
+        self.data.deleted.retain(|file| file.at.is_none());
+        self.data.versions.retain(|_, history| history.at.is_none());
         self.sign_in.fetching = None;
         self.sign_in.picture.clear();
         self.you().picture = None;

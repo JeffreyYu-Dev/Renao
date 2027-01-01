@@ -404,10 +404,10 @@ impl Renao {
         let (name, from, wanted) = (folder_name(&was), was.clone(), to.clone());
         let call = async move |daemon: Rc<Daemon>| {
             if let Some(other) = paths.iter().find(|path| path.starts_with(&to) || to.starts_with(path)) {
-                return Ok(Some((Problem::Overlaps(to, other.clone()), None)));
+                return Ok(Some((Ok(Problem::Overlaps(to, other.clone())), None)));
             }
             if !daemon.can_open(&to).await? {
-                return Ok(Some((Problem::CantOpen(to), None)));
+                return Ok(Some((Ok(Problem::CantOpen(to)), None)));
             }
             // Connecting needs the server, so it has to be there before anything changes.
             let library = daemon.libraries().await?.into_iter().find(|library| library.folder.as_ref() == Some(&was));
@@ -415,27 +415,33 @@ impl Renao {
                 paths.insert(at, to.clone());
             }
             if let Some(path) = daemon.set_folders(&paths).await? {
-                return Ok(Some((Problem::CantOpen(path), None)));
+                return Ok(Some((Ok(Problem::CantOpen(path)), None)));
             }
             let Some(library) = library else { return Ok(None) };
-            let moved = daemon.connect_library(&library.id, Some(&to), false).await;
-            if let Ok(Ok(_)) = moved {
-                return Ok(None);
-            }
+            let why = match daemon.connect_library(&library.id, Some(&to), false).await {
+                Ok(Ok(_)) => return Ok(None),
+                Ok(Err(problem)) => Ok(problem),
+                Err(error) => Err(error),
+            };
             // Back to where it was.
             let back = daemon.connect_library(&library.id, Some(&was), false).await;
             let nowhere = (!matches!(back, Ok(Ok(_)))).then_some(library.id);
-            Ok(moved?.err().map(|problem| (problem, nowhere)))
+            Ok(Some((why, nowhere)))
         };
-        let done = move |this: &mut Self, answer: Result<Option<(Problem, Option<String>)>, Error>, _: &mut Context<Self>| {
+        let done = move |this: &mut Self, answer: Result<Option<(Why, Option<String>)>, Error>, _: &mut Context<Self>| {
             let (why, nowhere) = match answer {
                 Ok(None) => return,
-                Ok(Some((problem, nowhere))) => (Ok(problem), nowhere),
+                Ok(Some((why, nowhere))) => (why, nowhere),
                 Err(error) => (Err(error), None),
             };
             match nowhere {
                 // It's in the other list then.
-                Some(id) => this.library_apart(id, &name, why),
+                Some(id) => {
+                    // The daemon can't say so without the server.
+                    let list = this.libraries.list.iter_mut().flatten();
+                    list.filter(|library| library.id == id).for_each(|library| library.folder = None);
+                    this.library_apart(id, &name, why);
+                }
                 None if this.shows_folders() => _ = this.libraries.unmoved.insert(from, (wanted, why)),
                 None => this.say_apart(&name, why),
             }
