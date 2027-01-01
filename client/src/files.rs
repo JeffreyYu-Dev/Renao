@@ -48,6 +48,7 @@ fn recount(detail: &str, files: i64, size: f64) -> SharedString {
 pub fn counted(files: u32) -> String {
     match files {
         1 => "1 file".into(),
+        n if n >= 1_000_000 => format!("{},{:03},{:03} files", n / 1_000_000, n / 1000 % 1000, n % 1000),
         n if n >= 1000 => format!("{},{:03} files", n / 1000, n % 1000),
         n => format!("{n} files"),
     }

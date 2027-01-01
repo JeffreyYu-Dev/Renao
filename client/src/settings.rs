@@ -7,7 +7,7 @@ use gpui::{
     PathPromptOptions, Pixels, SharedString, Window, canvas, div, prelude::*, px, relative, rgba,
 };
 
-use crate::{MAC, Renao, Screen, data::SyncFolder, dialogs::Dialog, menus::Act, screens::note, ui::*};
+use crate::{MAC, Renao, Screen, data::{self, SyncFolder}, dialogs::Dialog, menus::Act, screens::note, ui::*};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tab {
@@ -616,10 +616,10 @@ impl Renao {
                     row()
                         .justify_between()
                         .child(name("Used by the team"))
-                        .child(format!("{} of {} GB", cloud.used, cloud.total)),
+                        .child(format!("{} of {} GB", data::gb(cloud.used), data::gb(cloud.total))),
                 )
-                .child(bar(10., &[(cloud.used as f32 / cloud.total as f32, ACCENT)]))
-                .child(note(format!("{} GB left", cloud.total - cloud.used))),
+                .child(bar(10., &[((cloud.used / cloud.total.max(1e-9)) as f32, ACCENT)]))
+                .child(note(format!("{} GB left", data::gb((cloud.total - cloud.used).max(0.))))),
         );
         col()
             .gap(px(20.))

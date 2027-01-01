@@ -1111,8 +1111,8 @@ impl Renao {
                 self.add_invitee();
             }
             Act::Settings => self.open(Dialog::Settings(Tab::Themes)),
-            Act::Pause => self.data.sync.paused ^= true,
-            Act::SignOut if self.data.sync.active.is_empty() => self.sign_out(cx),
+            Act::Pause => self.toggle_pause(cx),
+            Act::SignOut if self.data.sync.count() == 0 => self.sign_out(cx),
             Act::SignOut => self.open(Dialog::SignOut),
             Act::NewLabel => self.open(Dialog::NewLabel { inside: None, chosen: false }),
             Act::NewLabelFor => self.open(Dialog::NewLabel { inside: None, chosen: true }),
@@ -1226,7 +1226,7 @@ impl Renao {
                     self.fill("naming", &name, true);
                 }
             }
-            Act::PauseDevice(i) => self.pause_device(i),
+            Act::PauseDevice(i) => self.pause_device(i, cx),
             Act::Disconnect(i) => self.open(Dialog::Disconnect(i)),
             Act::Away => self.away ^= true,
         }

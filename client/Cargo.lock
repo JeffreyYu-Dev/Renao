@@ -938,6 +938,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_apple",
  "image",
+ "jiff",
  "objc2-app-kit 0.3.2",
  "prost",
  "serde",

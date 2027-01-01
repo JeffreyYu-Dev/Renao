@@ -13,15 +13,17 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use crate::{
     Assets, Naming, Renao, Screen, bind_keys,
     blocks::Line,
-    daemon::{self, Daemon, Failure, Folders, Provider, Session, State, User},
+    daemon::{self, Daemon, Failure, Folders, Provider, Session, State, User, sync::Reason},
     data::{self, BlockKind, Data, Sheet},
     dialogs::Dialog,
     files::Sort,
+    fixes::{Edits, Side},
     load_fonts,
     menus::{Act, Edit, MenuKind},
     picture,
     settings::Tab,
     setup::{Problem, Step},
+    sync,
     theme::{Mode, Token, contrast},
 };
 
@@ -83,6 +85,12 @@ impl Ui {
     /// Says yes to the open question.
     fn answer(&mut self) {
         self.window.update(&mut self.cx, |ui, _, cx| ui.answer(cx)).unwrap();
+        self.draw();
+    }
+
+    /// Presses the button next to a file that waits.
+    fn fix(&mut self, stuck: &data::Stuck) {
+        self.window.update(&mut self.cx, |ui, _, cx| ui.fix(stuck, cx)).unwrap();
         self.draw();
     }
 
@@ -501,14 +509,48 @@ fn small_palettes_draw() {
     every_palette(SMALL, "small");
 }
 
+/// As the daemon would have them, with a sample picture.
+fn two_edits(file: &str, pictures: bool) -> Edits {
+    let picture = || {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pictures/avenue.png");
+        pictures.then(|| picture::look(path.as_ref()).unwrap())
+    };
+    let here = Side {
+        version: 7,
+        detail: if pictures { "Today, 14:20, 4.1 MB" } else { "Today, 14:20, 31 MB" }.into(),
+        picture: picture(),
+        beside: Some(file.replace('.', " (MacBook Pro).")),
+        computer: None,
+    };
+    let there = Side {
+        version: 6,
+        detail: if pictures { "Today, 14:02, 3.8 MB" } else { "Today, 14:02, 29 MB" }.into(),
+        beside: None,
+        computer: Some("iMac".into()),
+        ..here.clone()
+    };
+    Edits { at: std::path::Path::new("/Users/priya/Harbour Park").join(file), sides: vec![here, there] }
+}
+
 #[test]
 fn moments_draw() {
     for (size, kind) in [(WIDE, "wide"), (SMALL, "small")] {
-        for moment in ["quiet", "after-a-crash", "stuck", "arriving"] {
+        for moment in ["quiet", "after-a-crash", "stuck", "needs-you", "not-connected", "arriving"] {
             let mut ui = Ui::with(size, data::load_moment(moment));
             ui.save(&format!("{kind}-{moment}-home"));
             ui.change(|ui| ui.go(Screen::Syncing));
             ui.save(&format!("{kind}-{moment}-syncing"));
+        }
+        let mut ui = Ui::with(size, data::load_moment("needs-you"));
+        ui.change(|ui| ui.go(Screen::Syncing));
+        let rename = ui.change(|ui| ui.data.sync.stuck[1].clone());
+        ui.fix(&rename);
+        ui.save(&format!("{kind}-rename"));
+        for file in ["Avenue.jpg", "Bench detail.skp"] {
+            let pictures = file == "Avenue.jpg";
+            ui.change(|ui| ui.edits = Some(two_edits(file, pictures)));
+            ui.change(|ui| ui.open(Dialog::Edits));
+            ui.save(&format!("{kind}-two-edits{}", if pictures { "" } else { "-no-picture" }));
         }
         let mut ui = Ui::with(size, data::load_moment("arriving"));
         ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Planting plan v6.dwg".into()));
@@ -1002,6 +1044,265 @@ fn signs_in_and_out_with_the_daemon() {
     ui.act(Act::SignOut);
     ui.until(|ui| ui.toast.is_some());
     assert!(ui.change(|ui| ui.screen == Screen::Home));
+}
+
+/// An app at Home with a daemon that the test decides about.
+struct Syncs {
+    ui: Ui,
+    fake: daemon::tests::Fake,
+    _folder: daemon::tests::Folder,
+    _server: tokio::runtime::Runtime,
+}
+
+impl Syncs {
+    fn new() -> Self {
+        let folder = daemon::tests::Folder::new();
+        let fake = daemon::tests::Fake::default();
+        let server = fake.serve(&folder.socket());
+        let mut ui = Ui::open(WIDE);
+        let daemon = folder.daemon();
+        ui.window.update(&mut ui.cx, |ui, _, cx| ui.connect(daemon, cx)).unwrap();
+        ui.until(|ui| ui.screen == Screen::Home && ui.news.how.is_some());
+        ui.change(|ui| ui.go(Screen::Syncing));
+        Self { ui, fake, _folder: folder, _server: server }
+    }
+
+    fn account<R>(&self, change: impl FnOnce(&mut daemon::sync::tests::Account) -> R) -> R {
+        change(&mut self.fake.account.lock().unwrap())
+    }
+
+    /// Waits until the daemon was asked for exactly these things since the last time.
+    fn asked(&mut self, want: &[&str]) {
+        let account = self.fake.account.clone();
+        self.ui.until(|_| account.lock().unwrap().asked.len() >= want.len());
+        assert_eq!(std::mem::take(&mut account.lock().unwrap().asked), want);
+    }
+
+    /// Lists what's stuck, and waits until it's on the screen.
+    fn stuck(&mut self, stuck: Vec<daemon::sync::Stuck>) {
+        let n = stuck.len();
+        self.account(|account| account.stuck(stuck));
+        self.listed(move |ui| ui.data.sync.stuck.len() == n);
+    }
+
+    /// The lists come with a little delay, by the clock of the app.
+    fn listed(&mut self, done: impl Fn(&Renao) -> bool) {
+        for _ in 0..500 {
+            self.ui.wait(600);
+            if self.ui.change(|ui| done(ui)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it was never listed");
+    }
+
+    /// Presses the button of the one with this name.
+    fn fix(&mut self, name: &str) {
+        let stuck = self.ui.change(|ui| ui.data.sync.stuck.iter().find(|s| s.name == name).cloned());
+        self.ui.fix(&stuck.expect("it isn't listed"));
+    }
+
+    fn toast(&mut self, title: &str, detail: &str) {
+        self.ui.until(|ui| ui.toast.is_some());
+        let toast = self.ui.change(|ui| ui.toast.take()).unwrap();
+        assert_eq!((toast.title.as_ref(), toast.detail.as_ref()), (title, detail));
+    }
+}
+
+fn waits(folder: &std::path::Path, path: &str, reason: Reason) -> daemon::sync::Stuck {
+    daemon::sync::Stuck {
+        folder: folder.into(),
+        path: path.into(),
+        what: daemon::sync::What::Upload,
+        reason,
+        computers: if reason == Reason::TwoEdits { vec!["iMac".into()] } else { Vec::new() },
+        size: 2_100_000_000,
+        kept: 0,
+        retry_at: None,
+        other: String::new(),
+    }
+}
+
+#[test]
+fn pausing_and_the_speed_are_up_to_the_daemon() {
+    let mut app = Syncs::new();
+    app.ui.act(Act::Pause);
+    app.ui.until(|ui| ui.data.sync.paused);
+    app.ui.act(Act::Pause);
+    app.ui.until(|ui| !ui.data.sync.paused);
+    app.asked(&["pause", "resume"]);
+    let speed = |ui: &mut Ui, label: &'static str| {
+        ui.window.update(&mut ui.cx, |ui, _, cx| ui.choose_option("speed".into(), label.into(), cx)).unwrap();
+    };
+    speed(&mut app.ui, "5 MB per second");
+    app.ui.until(|ui| ui.picked("speed", "") == "5 MB per second");
+    app.asked(&["limit 5000000"]);
+
+    // What didn't work stays as it was, and that's said.
+    app.account(|account| account.refuses = Some(tonic::Code::Internal));
+    app.ui.act(Act::Pause);
+    app.toast("Couldn't pause syncing", "Try again in a moment");
+    speed(&mut app.ui, "No limit");
+    app.toast("Couldn't change the upload speed", "Try again in a moment");
+    assert!(app.ui.change(|ui| !ui.data.sync.paused && ui.picked("speed", "") == "5 MB per second"));
+}
+
+#[test]
+fn files_that_wait_have_a_way_out() {
+    let things = Things::new("waiting");
+    let folder = things.folder("Projects");
+    std::fs::write(folder.join("photo.jpg"), "a").unwrap();
+    std::fs::write(folder.join("photo 2.jpg"), "b").unwrap();
+    let mut app = Syncs::new();
+    let taken = daemon::sync::Stuck { other: "Photo.jpg".into(), ..waits(&folder, "photo.jpg", Reason::NameTaken) };
+    app.stuck(vec![
+        taken,
+        waits(&folder, "slow.mov", Reason::Failing),
+        waits(&folder, "Archive/new/x.zip", Reason::Unwritable),
+        waits(&folder, "big.mov", Reason::StorageFull),
+        waits(&folder, "huge.dmg", Reason::TooLarge),
+    ]);
+
+    app.fix("slow.mov");
+    app.asked(&[&format!("try {}", folder.join("slow.mov").display())]);
+    // The closest folder that's there.
+    app.fix("x.zip");
+    assert_eq!(app.ui.change(|ui| std::mem::take(&mut ui.opened)), std::slice::from_ref(&folder));
+    app.fix("big.mov");
+    assert!(app.ui.change(|ui| ui.dialog == Some(Dialog::Settings(Tab::Account))));
+    app.ui.press("escape");
+    app.fix("huge.dmg");
+    assert!(app.ui.change(|ui| ui.dialog.is_none()));
+
+    // The next free name is filled in. One that's taken says so, and the dialog stays.
+    app.fix("photo.jpg");
+    assert_eq!(app.ui.change(|ui| ui.typed("new-name").to_string()), "photo 3.jpg");
+    let asked = format!("rename {} to photo 3.jpg", folder.join("photo.jpg").display());
+    for (code, problem) in [
+        (tonic::Code::AlreadyExists, "There's a file called photo 3.jpg already."),
+        (tonic::Code::InvalidArgument, "A file can't be called that."),
+    ] {
+        app.account(|account| account.refuses = Some(code));
+        app.ui.press("enter");
+        app.ui.until(|ui| ui.name_problem.as_deref() == Some(problem));
+        app.asked(&[&asked]);
+    }
+    app.account(|account| account.refuses = None);
+    app.ui.press("enter");
+    app.ui.until(|ui| ui.dialog.is_none());
+    app.asked(&[&asked]);
+    assert!(app.ui.change(|ui| ui.toast.is_none()));
+}
+
+fn edit(number: i64, computer: &str, here: bool) -> daemon::sync::Version {
+    let size = 1_000_000 * number as u64;
+    daemon::sync::Version { number, size, computer: computer.into(), here, other_edit: here, newest: !here, ..Default::default() }
+}
+
+#[test]
+fn one_of_two_edits_is_chosen() {
+    let things = Things::new("edits");
+    let folder = things.folder("Harbour Park");
+    std::fs::write(folder.join("Avenue.png"), picture::tests::sample(40, 30, 10, image::ImageFormat::Png)).unwrap();
+    let mut app = Syncs::new();
+    let at = |name: &str| folder.join(name).display().to_string();
+    app.account(|account| {
+        account.syncs(&folder, false);
+        account.versions(&at("Avenue.png"), vec![edit(7, "MacBook Pro", true), edit(6, "iMac", false)]);
+        account.versions(&at("b.txt"), vec![edit(3, "MacBook Pro", true), edit(2, "iMac", false)]);
+    });
+    let all = ["Avenue.png", "b.txt", "c.txt"].map(|name| waits(&folder, name, Reason::TwoEdits));
+    app.stuck(all.to_vec());
+
+    app.fix("Avenue.png");
+    app.ui.until(|ui| ui.edits.as_ref().is_some_and(|edits| edits.sides[0].picture.is_some()));
+    app.ui.change(|ui| {
+        let sides = &ui.edits.as_ref().unwrap().sides;
+        assert_eq!((sides[0].version, sides[0].beside.as_deref()), (7, Some("Avenue (MacBook Pro).png")));
+        assert_eq!((sides[1].computer.as_deref(), sides[1].beside.as_deref()), (Some("iMac"), None));
+        assert!(sides[1].detail.ends_with(", 6 MB"), "{}", sides[1].detail);
+        // Nothing can get lost unless somebody asks for it.
+        assert_eq!(ui.choice, 2);
+        // The daemon can't merge them.
+        let buttons: Vec<_> = ui.edits.as_ref().unwrap().choices().into_iter().map(|(_, _, button)| button).collect();
+        assert_eq!(buttons, [format!("Keep {}'s", sync::HERE).as_str(), "Keep iMac's", "Keep both"]);
+        assert!(ui.data.sync.conflict.is_none());
+    });
+    app.account(|account| account.asked.clear());
+    app.ui.press("escape");
+
+    let choose = |app: &mut Syncs, name: &str, choice: usize, all: bool| {
+        app.fix(name);
+        app.ui.change(|ui| (ui.choice, ui.ticks) = (choice, vec![all]));
+        app.ui.window.update(&mut app.ui.cx, |ui, _, cx| ui.settle_edits(cx)).unwrap();
+        assert!(app.ui.change(|ui| ui.dialog.is_none()));
+    };
+    choose(&mut app, "b.txt", 1, false);
+    app.asked(&[&format!("settle {} theirs iMac", at("b.txt"))]);
+    app.listed(|ui| ui.data.sync.stuck.len() == 2);
+    choose(&mut app, "c.txt", 0, false);
+    app.asked(&[&format!("settle {} mine", at("c.txt"))]);
+    // The pretend daemon knows no folder, so it says that it's still syncing.
+    app.stuck(all.to_vec());
+    choose(&mut app, "c.txt", 2, true);
+    app.asked(&[&format!("settle {} both", folder.display())]);
+    app.toast("Harbour Park is still syncing", "Try again in a moment");
+
+    app.account(|account| account.refuses = Some(tonic::Code::FailedPrecondition));
+    choose(&mut app, "c.txt", 2, false);
+    app.toast("Couldn't choose for c.txt", "Can't reach the server");
+}
+
+#[test]
+fn a_choice_settled_elsewhere_closes() {
+    let mut app = Syncs::new();
+    let folder = std::path::Path::new("/a");
+    app.account(|account| account.versions("/a/x.txt", vec![edit(7, "iMac", false)]));
+    app.stuck(vec![waits(folder, "x.txt", Reason::TwoEdits)]);
+    app.fix("x.txt");
+    assert!(app.ui.change(|ui| ui.edits.is_some()));
+    app.ui.until(|ui| ui.dialog.is_none());
+}
+
+#[test]
+fn a_folder_that_moved_is_found() {
+    let mut app = Syncs::new();
+    app.account(|account| {
+        let library = |id: &str, folder: Option<&str>| daemon::sync::Library { id: id.into(), name: id.into(), folder: folder.map(Into::into) };
+        account.libraries = vec![library("other", None), library("drawings", Some("/Volumes/Work/Drawings"))];
+        account.syncs("/Volumes/Work/Drawings".as_ref(), true);
+    });
+    app.ui.until(|ui| ui.data.sync.away.len() == 1);
+    let found = |app: &mut Syncs, was: &str| {
+        let away = data::SyncFolder::at(was.as_ref());
+        app.ui.window.update(&mut app.ui.cx, |ui, _, cx| ui.folder_found(away, "/b/Drawings".into(), cx)).unwrap();
+    };
+    found(&mut app, "/Volumes/Work/Drawings");
+    app.asked(&["connect drawings /b/Drawings instead"]);
+    found(&mut app, "/Volumes/Gone");
+    app.toast("Couldn't connect Gone", "Its library isn't in your account any more");
+}
+
+#[test]
+fn being_offline_shows_what_waits() {
+    let things = Things::new("offline");
+    things.file("plan.dwg", b"plan");
+    let mut app = Syncs::new();
+    let waiting = |path: &str, added| daemon::sync::Waiting { folder: things.0.clone(), path: path.into(), size: 48_000_000, added };
+    app.account(|account| {
+        account.waiting = vec![waiting("plan.dwg", false), waiting("gone.txt", true)];
+        account.now(|how| how.offline = true);
+    });
+    app.listed(|ui| !ui.data.online && ui.data.offline.waiting.len() == 2);
+    app.ui.change(|ui| {
+        let [plan, gone] = ui.data.offline.waiting.as_slice() else { panic!() };
+        assert_eq!((plan.name.as_ref(), plan.size.as_ref()), ("plan.dwg", "48 MB"));
+        assert!(plan.note.starts_with("Edited ") && gone.note.is_empty(), "{}", plan.note);
+    });
+    app.ui.save("wide-offline-with-a-daemon");
+    app.account(|account| account.now(|how| how.offline = false));
+    app.ui.until(|ui| ui.data.online);
 }
 
 fn nothing_chosen() -> Folders {

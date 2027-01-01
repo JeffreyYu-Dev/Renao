@@ -86,6 +86,81 @@
       ]
     }
   },
+  "needs-you": {
+    "quiet": true,
+    "cloud": 498,
+    "sync": {
+      "eta": "1 min",
+      "eta_long": "about 40 seconds left",
+      "stuck": [
+        {
+          "name": "Avenue.jpg",
+          "reason": "Changed on this Mac and on iMac",
+          "fix": "choose",
+          "at": "/Users/priya/Harbour Park/Avenue.jpg",
+          "computers": ["iMac"]
+        },
+        {
+          "name": "photo.jpg",
+          "reason": "Another file is already called Photo.jpg",
+          "fix": "rename",
+          "at": "/Users/priya/Projects/photo.jpg",
+          "other": "Photo.jpg"
+        },
+        {
+          "name": "Time-lapse video.mp4",
+          "reason": "There isn't enough cloud space",
+          "kept": "1.2 of 18.4 GB kept",
+          "progress": 7,
+          "fix": "space",
+          "at": "/Users/priya/Harbour Park/Time-lapse video.mp4"
+        },
+        {
+          "name": "Drone footage.mp4",
+          "reason": "This Mac is too full. It needs 2.1 GB",
+          "fix": "retry",
+          "at": "/Users/priya/Harbour Park/Drone footage.mp4"
+        },
+        {
+          "name": "Contracts",
+          "folder": true,
+          "reason": "Renao isn't allowed to open this folder",
+          "fix": "show",
+          "at": "/Users/priya/Harbour Park/Contracts"
+        },
+        {
+          "name": "Paving samples.zip",
+          "reason": "Renao isn't allowed to save in Archive",
+          "fix": "show",
+          "at": "/Users/priya/Archive/Paving samples.zip"
+        },
+        {
+          "name": "Fee proposal.xlsx",
+          "reason": "It keeps failing. Trying again at 16:10",
+          "fix": "retry",
+          "at": "/Users/priya/Harbour Park/Fee proposal.xlsx"
+        },
+        {
+          "name": "Old backup.dmg",
+          "reason": "Files over 100 GB can't sync",
+          "at": "/Users/priya/Archive/Old backup.dmg"
+        }
+      ],
+      "active": [{ "name": "Site survey 2026.pdf", "detail": "87 of 212 MB", "progress": 41, "time": "40 seconds" }],
+      "finished": [{ "name": "Planting plan v7.dwg", "up": true, "detail": "48 MB", "progress": 100, "time": "15:20" }]
+    }
+  },
+  "not-connected": {
+    "quiet": true,
+    "sync": {
+      "away": [{ "name": "Drawings", "path": "/Volumes/Work/Drawings" }],
+      "finished": [
+        { "name": "Planting plan v7.dwg", "up": true, "detail": "48 MB", "progress": 100, "time": "15:20" },
+        { "name": "Fee proposal.xlsx", "up": true, "detail": "88 KB", "progress": 100, "time": "15:14" },
+        { "name": "Tree schedule.xlsx", "detail": "112 KB", "progress": 100, "time": "14:26" }
+      ]
+    }
+  },
   "arriving": {
     "arriving": {
       "Planting plan v7.dwg": {

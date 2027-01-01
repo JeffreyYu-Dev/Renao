@@ -117,6 +117,16 @@ pub enum Reason {
     StorageFull,
 }
 
+/// A new or edited file that isn't on the server yet, and that nothing is wrong with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Waiting {
+    pub folder: PathBuf,
+    /// Inside the folder.
+    pub path: String,
+    pub size: u64,
+    pub added: bool,
+}
+
 /// A file that went up or down.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finished {
@@ -253,6 +263,17 @@ impl Daemon {
             let folder = PathBuf::from(part.folder);
             // An older daemon sends everything that changed.
             part.changes.into_iter().filter_map(|change| stuck(&folder, change)).collect()
+        })
+        .await
+    }
+
+    /// What's new or edited here, up to `MOST`.
+    pub async fn waiting(&self) -> Result<Vec<Waiting>, Error> {
+        let mut client = self.connection().sync.clone();
+        let call = async move { client.list_changes(proto::ListChangesRequest { stuck: false }).await };
+        self.gather(call, |part: proto::ListChangesResponse| {
+            let folder = PathBuf::from(part.folder);
+            part.changes.into_iter().filter_map(|change| waiting(&folder, change)).collect()
         })
         .await
     }
@@ -475,6 +496,16 @@ fn time(at: i64) -> Option<i64> {
     Some(at).filter(|at| *at != 0)
 }
 
+fn waiting(folder: &Path, change: proto::FileChange) -> Option<Waiting> {
+    let added = match change.kind() {
+        proto::ChangeKind::Added => true,
+        proto::ChangeKind::Edited => false,
+        _ => return None,
+    };
+    let fine = change.waiting == proto::WaitReason::Unspecified as i32;
+    fine.then(|| Waiting { folder: folder.into(), path: change.path, size: count(change.size), added })
+}
+
 fn stuck(folder: &Path, change: proto::FileChange) -> Option<Stuck> {
     use proto::{ChangeKind, WaitReason};
     let reason = match WaitReason::try_from(change.waiting) {
@@ -597,6 +628,8 @@ pub mod tests {
         how: WatchSyncResponse,
         watchers: Vec<mpsc::Sender<Result<WatchSyncResponse, Status>>>,
         stuck: Vec<super::Stuck>,
+        /// What only isn't uploaded yet.
+        pub waiting: Vec<super::Waiting>,
         finished: Vec<super::Finished>,
         versions: HashMap<PathBuf, Vec<super::Version>>,
         deleted: Vec<super::Deleted>,
@@ -629,6 +662,13 @@ pub mod tests {
 
         pub fn deleted(&mut self, deleted: Vec<super::Deleted>) {
             self.deleted = deleted;
+        }
+
+        /// Adds a folder that syncs, or one that isn't there.
+        pub fn syncs(&mut self, path: &Path, away: bool) {
+            let phase = if away { FolderPhase::Away } else { FolderPhase::Watching };
+            let folder = FolderSync { path: text(path), phase: phase.into(), ..FolderSync::default() };
+            self.now(|how| how.folders.push(folder));
         }
 
         /// Changes how it goes, and tells whoever watches.
@@ -681,7 +721,17 @@ pub mod tests {
         }
 
         async fn list_changes(&self, request: Request<ListChangesRequest>) -> Answer<Self::ListChangesStream> {
-            assert!(request.into_inner().stuck, "the app only shows what waits");
+            if !request.into_inner().stuck {
+                let change = |one: &super::Waiting| {
+                    let kind = if one.added { ChangeKind::Added } else { ChangeKind::Edited };
+                    let change = FileChange { path: one.path.clone(), kind: kind.into(), size: one.size as i64, ..FileChange::default() };
+                    // These aren't what waits.
+                    let gone = FileChange { kind: ChangeKind::Deleted.into(), ..change.clone() };
+                    let fails = FileChange { waiting: WaitReason::Failing.into(), ..change.clone() };
+                    ListChangesResponse { folder: text(&one.folder), changes: vec![gone, change, fails] }
+                };
+                return parts(self.account.lock().unwrap().waiting.iter().map(change).collect::<Vec<_>>());
+            }
             let change = |one: &super::Stuck| {
                 let waiting = match one.reason {
                     Reason::TwoEdits => WaitReason::Outdated,
@@ -1014,6 +1064,9 @@ pub mod tests {
             account.finished(vec![finished(30), finished(10)]);
         }
         assert_eq!(gpui::block_on(daemon.stuck()), Ok(stuck));
+        let waiting = [true, false].map(|added| super::Waiting { folder: "/a".into(), path: "x/new".into(), size: 7, added });
+        fake.account.lock().unwrap().waiting = waiting.to_vec();
+        assert_eq!(gpui::block_on(daemon.waiting()), Ok(waiting.to_vec()));
         assert_eq!(gpui::block_on(daemon.finished(20)), Ok(vec![finished(30)]));
 
         // An older daemon lists everything that changed.

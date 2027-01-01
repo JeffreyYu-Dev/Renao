@@ -23,7 +23,7 @@ impl Renao {
         let color = if on { INK } else { MUTE };
         // Files that need a hand come before those that move on their own.
         let sync = &self.data.sync;
-        let count = if sync.stuck.is_empty() { sync.active.len() } else { sync.stuck.len() };
+        let count = if sync.stuck_count() == 0 { sync.count() } else { sync.stuck_count() };
         nav_row(label, on)
             .px(px(8.))
             .gap(px(10.))
@@ -66,18 +66,7 @@ impl Renao {
 
     /// Search and sync status, in one bar with the window buttons.
     pub fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let sync = &self.data.sync;
-        let (status_icon, color, status) = if !self.data.online {
-            ("cloud-off", INK, "Offline".to_string())
-        } else if !sync.stuck.is_empty() {
-            ("triangle-alert", WARN, format!("{} stuck", sync.stuck.len()))
-        } else if sync.paused {
-            ("refresh-cw", INK, "Paused".to_string())
-        } else if sync.active.is_empty() {
-            ("circle-check", GREEN, "Synced".to_string())
-        } else {
-            ("refresh-cw", INK, format!("Syncing {}", sync.active.len()))
-        };
+        let (status_icon, color, status) = crate::sync::in_title_bar(&self.data.sync, self.data.online);
         // Pressing a control shouldn't start moving the window.
         let hold = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
         let search = row()
@@ -225,7 +214,7 @@ impl Renao {
             }
         }
 
-        let usage = |icon_name, label, used: u32, total: u32| {
+        let usage = |icon_name, label, used: String, total: String| {
             row()
                 .px(px(8.))
                 .gap(px(10.))
@@ -277,8 +266,8 @@ impl Renao {
                     .border_color(rgb(LINE))
                     // Settings show this too, so a short window gives the room to the libraries.
                     .when(self.viewport.height >= px(640.), |d| {
-                        d.child(usage("laptop", "This computer", computer.used, self.data.settings.limit))
-                            .child(usage("cloud", "Cloud", cloud.used, cloud.total))
+                        d.child(usage("laptop", "This computer", computer.used.to_string(), self.data.settings.limit.to_string()))
+                            .child(usage("cloud", "Cloud", data::gb(cloud.used), data::gb(cloud.total)))
                     })
                     .child(
                         row()

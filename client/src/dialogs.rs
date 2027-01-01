@@ -38,6 +38,10 @@ pub enum Dialog {
     Move { back: bool },
     Find,
     CloudFull,
+    /// Another file has its name.
+    Rename(data::Stuck),
+    /// Which of two edits stays.
+    Edits,
     GoBack(SharedString, usize),
     Leave((usize, usize)),
     Remove(SharedString),
@@ -73,7 +77,7 @@ pub fn field(height: f32) -> Div {
 }
 
 /// A setting or a field with its name above it.
-fn labelled(label: impl Into<SharedString>, content: impl IntoElement) -> Div {
+pub fn labelled(label: impl Into<SharedString>, content: impl IntoElement) -> Div {
     col().flex_none().gap(px(6.)).child(note(label)).child(content)
 }
 
@@ -107,7 +111,7 @@ fn ok_line(content: impl Into<SharedString>) -> Div {
 }
 
 /// A choice above a muted line about it, or a choice alone.
-fn quiet_stack(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
+pub fn quiet_stack(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
     let detail = detail.into();
     col()
         .min_w_0()
@@ -134,6 +138,8 @@ impl Renao {
     pub fn open(&mut self, dialog: Dialog) {
         (self.choice, self.ticks) = match &dialog {
             Dialog::SameName => (1, vec![false]),
+            // Keeping both can't lose anything.
+            Dialog::Edits => (self.edits.as_ref().map_or(0, |edits| edits.sides.len()), vec![false]),
             Dialog::AddFiles => (0, vec![true]),
             Dialog::Invite => (0, vec![true, true, false, false]),
             Dialog::CloudFull => (0, vec![true, false, false]),
@@ -222,6 +228,8 @@ impl Renao {
             Dialog::Move { back } => self.move_dialog(back, window, cx),
             Dialog::Find => self.find_dialog(cx),
             Dialog::CloudFull => self.cloud_dialog(cx),
+            Dialog::Rename(stuck) => self.rename_dialog(&stuck, window, cx),
+            Dialog::Edits => self.edits_dialog(cx),
             Dialog::Look(file) => self.look_dialog(&file, cx),
             Dialog::Settings(tab) => self.settings(tab, cx),
             Dialog::NewTheme => self.new_theme(window, cx),
@@ -254,7 +262,7 @@ impl Renao {
     /// The frame every dialog shares: a title, a body that scrolls when the
     /// window is too short, and buttons.
     #[allow(clippy::too_many_arguments)]
-    fn dialog_frame(
+    pub fn dialog_frame(
         &self,
         width: f32,
         icon_name: &str,
@@ -309,14 +317,14 @@ impl Renao {
         }))
     }
 
-    fn cancel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn cancel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         button("dialog-cancel", None, "Cancel", Style::Outline).on_click(Self::on(cx, |this| {
             this.close_dialog();
         }))
     }
 
     /// Options to pick one of.
-    fn options(&self, options: Vec<(String, String)>, cx: &mut Context<Self>) -> Div {
+    pub fn options(&self, options: Vec<(String, String)>, cx: &mut Context<Self>) -> Div {
         let rows = options.into_iter().enumerate().map(|(i, (title, detail))| {
             let on = i == self.choice;
             row()
@@ -336,7 +344,7 @@ impl Renao {
     }
 
     /// A box to tick, by its place in `ticks`.
-    fn tick(&self, i: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn tick(&self, i: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let on = self.ticks.get(i).copied().unwrap_or(false);
         row().id(("tick", i)).gap_3().cursor_pointer().child(check_box(on)).on_click(Self::on(cx, move |this| {
             if let Some(tick) = this.ticks.get_mut(i) {
@@ -1331,7 +1339,7 @@ impl Renao {
     pub fn unstick(&mut self, fix: data::Fix, go_on: bool) {
         self.dialog = None;
         let sync = &mut self.data.sync;
-        let Some(i) = sync.stuck.iter().position(|s| s.fix == fix) else { return };
+        let Some(i) = sync.stuck.iter().position(|s| s.fix == Some(fix)) else { return };
         let stuck = sync.stuck.remove(i);
         if go_on {
             sync.active.push(data::Transfer {
@@ -1586,7 +1594,7 @@ impl Renao {
                 "Sign out while files are syncing?".into(),
                 format!(
                     "{} haven't finished. They pick up where they stopped when you sign in again. Files on this computer stay here.",
-                    crate::files::counted(self.data.sync.active.len() as u32)
+                    crate::sync::files(self.data.sync.count())
                 ),
                 "Sign out".into(),
                 false,

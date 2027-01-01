@@ -30,7 +30,7 @@
   ],
   "contacts": [],
   "roles": ["Owner", "Can edit", "Can view"],
-  "storage": { "computer": { "used": 38, "total": 120 }, "cloud": { "used": 214, "total": 500 } },
+  "storage": { "computer": { "used": 38 }, "cloud": { "used": 214, "total": 500 } },
 
   "groups": [
     {

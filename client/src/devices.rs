@@ -108,7 +108,7 @@ impl Renao {
     pub fn device_detail(&self, device: &Device) -> String {
         match device {
             Device { this: true, .. } if self.data.sync.paused => "This computer, paused".into(),
-            Device { this: true, .. } => match self.data.sync.active.len() {
+            Device { this: true, .. } => match self.data.sync.count() {
                 0 => "This computer, up to date".into(),
                 1 => "This computer, syncing 1 file".into(),
                 n => format!("This computer, syncing {n} files"),
@@ -232,9 +232,9 @@ impl Renao {
     }
 
     /// Turns syncing on a device off for a while, or on again.
-    pub fn pause_device(&mut self, i: usize) {
+    pub fn pause_device(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.data.devices.get(i).is_some_and(|d| d.this) {
-            self.data.sync.paused ^= true;
+            return self.toggle_pause(cx);
         }
         if let Some(device) = self.data.devices.get_mut(i) {
             device.paused ^= true;
@@ -244,10 +244,12 @@ impl Renao {
     fn device_switch(&self, device: &Device, cx: &mut Context<Self>) -> Stateful<Div> {
         let (i, live) = (self.device, device.connected);
         let on = live && !self.device_paused(device);
-        switch("device-sync", on).when(!live, |d| d.opacity(0.5)).on_click(Self::on(cx, move |this| {
+        switch("device-sync", on).when(!live, |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
             if live {
-                this.pause_device(i);
+                this.pause_device(i, cx);
             }
+            cx.notify();
         }))
     }
 

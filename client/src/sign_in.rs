@@ -143,7 +143,9 @@ impl Renao {
             }
         })
         .detach();
-        self.sign_in = SignIn { daemon: Some(Rc::new(daemon)), session: None, folders: None, ..SignIn::default() };
+        let daemon = Rc::new(daemon);
+        self.sign_in = SignIn { daemon: Some(daemon.clone()), session: None, folders: None, ..SignIn::default() };
+        self.follow_sync(&daemon, cx);
         self.screen = Screen::SignIn;
     }
 
@@ -159,6 +161,7 @@ impl Renao {
             _ => {}
         }
         self.sign_in.session = Some(session);
+        self.show_online();
         self.go_on();
     }
 
@@ -234,10 +237,7 @@ impl Renao {
             let (title, detail) = match daemon.set_folders(&folders).await {
                 Ok(None) => return,
                 Ok(Some(path)) => (format!("Couldn't open {}", crate::setup::folder_name(&path)), "Nothing changed"),
-                Err(Error::NotRunning) => {
-                    ("Couldn't change the folders".into(), "Syncing isn't running on this computer")
-                }
-                Err(_) => ("Couldn't change the folders".into(), "Try again in a moment"),
+                Err(error) => ("Couldn't change the folders".into(), error.why()),
             };
             _ = this.update(cx, |this, cx| {
                 this.toast = Some(Toast::new("triangle-alert", title, detail));
@@ -312,13 +312,7 @@ impl Renao {
                     }
                     // They continued offline, and want to sign in after all.
                     Err(Error::NotRunning) if !this.sign_in.signed_in => this.show_sign_in(),
-                    Err(error) => {
-                        let why = match error {
-                            Error::NotRunning => "Syncing isn't running on this computer",
-                            _ => "Try again in a moment",
-                        };
-                        this.toast = Some(Toast::new("triangle-alert", "Couldn't sign out", why));
-                    }
+                    Err(error) => this.toast = Some(Toast::new("triangle-alert", "Couldn't sign out", error.why())),
                 }
                 cx.notify();
             });

@@ -51,7 +51,7 @@ struct Moment {
     quiet: bool,
     sync: Option<Sync>,
     /// How full the cloud is, in GB.
-    cloud: Option<u32>,
+    cloud: Option<f64>,
     /// New versions still on their way from someone else, by file name.
     #[serde(default)]
     arriving: HashMap<SharedString, Arriving>,
@@ -392,14 +392,26 @@ pub struct Synced {
 #[derive(Deserialize)]
 pub struct Storage {
     pub computer: Space,
-    pub cloud: Space,
+    pub cloud: Cloud,
+}
+
+/// The same for the account, which can have little in it.
+#[derive(Deserialize, Clone, Copy)]
+pub struct Cloud {
+    pub used: f64,
+    pub total: f64,
+}
+
+/// "214", or "0.3" if it's little.
+pub fn gb(amount: f64) -> String {
+    let short = if amount < 9.95 { format!("{amount:.1}") } else { format!("{amount:.0}") };
+    short.strip_suffix(".0").map(str::to_string).unwrap_or(short)
 }
 
 /// Storage in GB.
 #[derive(Deserialize, Clone, Copy)]
 pub struct Space {
     pub used: u32,
-    pub total: u32,
 }
 
 #[derive(Deserialize, Clone)]
@@ -640,24 +652,41 @@ pub struct Change {
     pub mark: Option<SharedString>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 pub struct Sync {
     pub eta: SharedString,
     pub eta_long: SharedString,
-    #[serde(default)]
     pub paused: bool,
+    /// Finding out what there is to do.
+    pub looking: bool,
     pub conflict: Option<Conflict>,
     /// Said once, after the app closed unexpectedly.
     pub notice: Option<Notice>,
-    #[serde(default)]
     pub active: Vec<Transfer>,
+    /// How many files are on their way or about to be, if those in `active` aren't all.
+    pub waiting: usize,
     /// Edits made while the app was closed.
-    #[serde(default)]
     pub changed: Vec<Transfer>,
-    #[serde(default)]
     pub stuck: Vec<Stuck>,
-    #[serde(default)]
+    /// How many are stuck that `stuck` doesn't have.
+    pub more_stuck: usize,
+    /// Folders that aren't there, such as on a drive.
+    pub away: Vec<SyncFolder>,
     pub finished: Vec<Transfer>,
+    /// When something last went up or down.
+    pub last: SharedString,
+}
+
+impl Sync {
+    /// How many files are on their way or about to be.
+    pub fn count(&self) -> usize {
+        self.active.len().max(self.waiting)
+    }
+
+    pub fn stuck_count(&self) -> usize {
+        self.stuck.len() + self.more_stuck
+    }
 }
 
 #[derive(Deserialize)]
@@ -666,25 +695,41 @@ pub struct Notice {
     pub detail: SharedString,
 }
 
-/// A transfer that can't go on without the user.
-#[derive(Deserialize)]
+/// A file that can't go on without the user, or a folder that can't be read.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Stuck {
     pub name: SharedString,
     #[serde(default)]
     pub folder: bool,
     pub reason: SharedString,
     pub short: Option<SharedString>,
+    /// How much of it is there already, and in percent.
+    #[serde(default)]
     pub kept: SharedString,
+    #[serde(default)]
     pub progress: u8,
-    pub fix: Fix,
+    pub fix: Option<Fix>,
+    /// Where it is on this computer. Only the sample's uploads can be stopped, and they have none.
+    pub at: Option<PathBuf>,
+    /// The file that has its name.
+    #[serde(default)]
+    pub other: SharedString,
+    /// Where the other edits were made.
+    #[serde(default)]
+    pub computers: Vec<SharedString>,
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Fix {
     Space,
     Find,
     Retry,
+    /// One of two edits.
+    Choose,
+    Rename,
+    /// In the Finder, where the user can change who may open it.
+    Show,
 }
 
 #[derive(Deserialize)]
@@ -849,7 +894,7 @@ pub struct Settings {
     pub show_here: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct SyncFolder {
     pub name: SharedString,
     pub path: SharedString,

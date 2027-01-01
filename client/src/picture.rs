@@ -1,5 +1,5 @@
-//! Pictures of people that come from outside: chosen from a file, or from the
-//! account they signed in with.
+//! Pictures that come from outside: of people, chosen from a file or from the
+//! account they signed in with, and what's in the user's files.
 
 use std::{io::Cursor, path::Path, sync::Arc};
 
@@ -8,38 +8,66 @@ use image::{DynamicImage, ImageDecoder, ImageReader, imageops::FilterType};
 
 /// The most pixels a picture has across and down. The server takes up to 1024.
 const SIDE: u32 = 512;
-/// Bigger files aren't pictures of people.
+/// Bigger files take too long to read.
 const MAX_FILE: u64 = 64 << 20;
 
-/// Makes the square in the middle of a picture small enough to keep. Returns it as
-/// PNG, or nothing if it isn't a picture.
-pub fn small(bytes: &[u8]) -> Option<Vec<u8>> {
+/// Reads a picture, the right way up.
+fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
     // Phones store photos on their side, with a note about which way is up.
     let orientation = decoder.orientation().ok()?;
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
+    Some(picture)
+}
 
+fn png(picture: DynamicImage) -> Option<Vec<u8>> {
+    let plain: DynamicImage =
+        if picture.color().has_alpha() { picture.into_rgba8().into() } else { picture.into_rgb8().into() };
+    let mut png = Cursor::new(Vec::new());
+    plain.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+/// Makes the square in the middle of a picture small enough to keep. Returns it as
+/// PNG, or nothing if it isn't a picture.
+pub fn small(bytes: &[u8]) -> Option<Vec<u8>> {
+    let picture = decode(bytes)?;
     let side = picture.width().min(picture.height());
     let (x, y) = ((picture.width() - side) / 2, (picture.height() - side) / 2);
     let mut square = picture.crop_imm(x, y, side, side);
     if side > SIDE {
         square = square.resize_exact(SIDE, SIDE, FilterType::Triangle);
     }
-    let plain: DynamicImage =
-        if square.color().has_alpha() { square.into_rgba8().into() } else { square.into_rgb8().into() };
-    let mut png = Cursor::new(Vec::new());
-    plain.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    Some(png.into_inner())
+    png(square)
 }
 
-/// The same for a file.
-pub fn read(path: &Path) -> Option<Vec<u8>> {
+fn contents(path: &Path) -> Option<Vec<u8>> {
     let file = std::fs::metadata(path).ok()?;
     if !file.is_file() || file.len() > MAX_FILE {
         return None;
     }
-    small(&std::fs::read(path).ok()?)
+    std::fs::read(path).ok()
+}
+
+/// The same for a file.
+pub fn read(path: &Path) -> Option<Vec<u8>> {
+    small(&contents(path)?)
+}
+
+/// Whether a file could be a picture that `look` can show, by its name and size.
+pub fn shows(name: &str, size: u64) -> bool {
+    let ending = Path::new(name).extension().unwrap_or_default().to_ascii_lowercase();
+    size <= MAX_FILE && ["gif", "jpeg", "jpg", "png", "webp"].iter().any(|known| ending == *known)
+}
+
+/// All of a picture in a file, small enough to show in a card.
+pub fn look(path: &Path) -> Option<Arc<Image>> {
+    let mut picture = decode(&contents(path)?)?;
+    if picture.width().max(picture.height()) > 2 * SIDE {
+        picture = picture.resize(2 * SIDE, 2 * SIDE, FilterType::Triangle);
+    }
+    Some(image(&png(picture)?))
 }
 
 /// To draw what `small` made.
@@ -75,6 +103,20 @@ pub mod tests {
         assert_eq!((square.dimensions(), *square.get_pixel(0, 0)), ((SIDE, SIDE), RED));
         let square = open(&small(&sample(30, 40, 10, ImageFormat::Png)).unwrap());
         assert_eq!((square.dimensions(), *square.get_pixel(0, 0)), ((30, 30), BLUE));
+    }
+
+    #[test]
+    fn shows_all_of_a_picture() {
+        let path = std::env::temp_dir().join(format!("renao-look-{}.png", std::process::id()));
+        for ((width, height), want) in [((3000, 1000), (1024, 341)), ((30, 40), (30, 40))] {
+            std::fs::write(&path, sample(width, height, 10, ImageFormat::Png)).unwrap();
+            assert_eq!(open(look(&path).unwrap().bytes()).dimensions(), want);
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(look(&path).is_none());
+        for (name, size, want) in [("a.JPG", 9, true), ("b.png", 65 << 20, false), ("jpg", 9, false), ("c.heic", 9, false)] {
+            assert_eq!(shows(name, size), want, "{name}");
+        }
     }
 
     #[test]

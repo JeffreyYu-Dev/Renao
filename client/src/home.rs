@@ -278,22 +278,7 @@ impl Renao {
     }
 
     fn sync_card(&self, cx: &mut Context<Self>) -> Div {
-        let sync = &self.data.sync;
-        let (icon_name, color, title, detail) = match sync.active.len() {
-            _ if !self.data.online => ("cloud-off", MUTE, "You're offline".to_string(), "Waiting".into()),
-            _ if !sync.stuck.is_empty() => {
-                ("triangle-alert", WARN, format!("{} files need a fix", sync.stuck.len()), SharedString::default())
-            }
-            0 => {
-                let last = sync.finished.first().map(|t| t.time.clone()).unwrap_or_default();
-                ("circle-check", GREEN, "Everything is synced".into(), last)
-            }
-            n => {
-                let left = if sync.paused { "Paused".into() } else { format!("{} left", sync.eta).into() };
-                let files = if n == 1 { "1 file".into() } else { format!("{n} files") };
-                ("refresh-cw", ACCENT_INK, format!("Syncing {files}"), left)
-            }
-        };
+        let (icon_name, color, title, detail) = crate::sync::on_home(&self.data.sync, self.data.online);
         let line = row()
             .id("home-syncing")
             .h(px(44.))

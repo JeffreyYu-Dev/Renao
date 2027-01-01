@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::{
     Renao, Screen,
-    data::{Change, Event, File, FileHistory, Fix, Kind, OfflineFile, Place, Sheet, Stuck, Transfer},
+    data::{Change, Event, File, FileHistory, Fix, Kind, OfflineFile, Place, Sheet, Stuck, SyncFolder, Transfer},
     dialogs::{Dialog, field},
     menus::{Act, MenuKind},
     ui::*,
@@ -257,16 +257,21 @@ impl Renao {
         });
         let stuck = (!sync.stuck.is_empty()).then(|| {
             let rows: Vec<_> = sync.stuck.iter().enumerate().map(|(i, s)| self.stuck_row(i, s, cx)).collect();
+            let real = sync.stuck.iter().any(|s| s.at.is_some());
             col()
                 .flex_none()
                 .gap_2()
                 .child(
                     row()
                         .justify_between()
-                        .child(heading("Couldn't finish"))
+                        .child(heading(if real { "Needs a fix" } else { "Couldn't finish" }))
                         .child(note("What's already sent is kept for 30 days")),
                 )
                 .child(card().children(rows))
+        });
+        let away = (!sync.away.is_empty()).then(|| {
+            let rows: Vec<_> = sync.away.iter().enumerate().map(|(i, folder)| self.away_row(i, folder, cx)).collect();
+            col().flex_none().gap_2().child(heading("Not connected")).child(card().children(rows))
         });
         // The state lines up with the direction above it.
         let done = [widths[0] + widths[1], widths[2]];
@@ -277,51 +282,63 @@ impl Renao {
                 note(t.time.clone()).into_any_element(),
             ])
         });
+        let finished = (!sync.finished.is_empty())
+            .then(|| section("Finished today", 4.).flex_none().child(table(None, finished.collect::<Vec<_>>())));
         let pause = if sync.paused { "Resume syncing" } else { "Pause syncing" };
-        let count = sync.active.len();
-        let files = if count == 1 { "1 file".into() } else { format!("{count} files") };
-        let summary = match (sync.stuck.len(), count) {
-            (0, 0) => "Everything is synced".to_string(),
-            (0, _) => format!("{files}, {}", if sync.paused { "paused" } else { &sync.eta_long }),
-            (1, 0) => "1 file needs a fix".into(),
-            (n, 0) => format!("{n} files need a fix"),
-            (stuck, n) => {
-                let need = if stuck == 1 { "1 file needs a fix".into() } else { format!("{stuck} files need a fix") };
-                let down = sync.active.iter().all(|t| !t.up);
-                let are = if n == 1 { "is" } else { "are" };
-                format!("{need}, {n} {are} {}", if down { "downloading" } else { "syncing" })
-            }
-        };
         let button = button("pause", None, pause, Style::Outline).on_click(Self::run(cx, Act::Pause));
         screen(
-            header("Syncing", note(summary), row().child(button)),
+            header("Syncing", note(crate::sync::summary(sync)), row().child(button)),
             page()
                 .children(notice)
                 .children(conflict)
                 .children(stuck)
+                .children(away)
                 .children(active)
                 .children(changed)
-                .child(section("Finished today", 4.).flex_none().child(table(None, finished))),
+                .children(finished),
         )
     }
 
-    /// An upload that can't go on, with what would get it going.
+    /// A file that can't go on, with what would get it going.
     fn stuck_row(&self, i: usize, stuck: &Stuck, cx: &mut Context<Self>) -> Div {
         let narrow = self.narrow();
-        let fix = stuck.fix;
+        let sample = stuck.at.is_none();
         let reason = stuck.short.as_ref().filter(|_| narrow).unwrap_or(&stuck.reason);
-        let (label, style) = match fix {
-            Fix::Space => ("Free up space", Style::Solid),
-            Fix::Find => ("Find it", Style::Outline),
-            Fix::Retry => ("Try now", Style::Outline),
+        let label = stuck.fix.map(|fix| match fix {
+            Fix::Space => "Free up space",
+            Fix::Find => "Find it",
+            Fix::Retry => "Try now",
+            Fix::Choose => "Choose",
+            Fix::Rename => "Rename",
+            Fix::Show if crate::MAC => "Show in Finder",
+            Fix::Show => "Show in file manager",
+        });
+        let go = label.map(|label| {
+            let style = if sample && stuck.fix == Some(Fix::Space) { Style::Solid } else { Style::Outline };
+            let stuck = stuck.clone();
+            button(("fix", i), None, label, style).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.fix(&stuck, cx);
+                cx.notify();
+            }))
+        });
+        let fix = stuck.fix;
+        let stop = fix.filter(|_| sample).map(|fix| {
+            button(("stop", i), None, "Stop", Style::Outline).on_click(Self::on(cx, move |this| this.unstick(fix, false)))
+        });
+        let kept = (!stuck.kept.is_empty()).then(|| {
+            col()
+                .w(px(if narrow { 130. } else { 220. }))
+                .flex_none()
+                .gap(px(5.))
+                .child(bar(6., &[(stuck.progress as f32 / 100., MUTE)]))
+                .child(text(SMALL, MUTE, stuck.kept.clone()))
+        });
+        let picture = if sample {
+            self.thumb(&stuck.name, stuck.folder, true)
+        } else {
+            type_icon(&stuck.name, stuck.folder, true, 28.).into_any_element()
         };
-        let go = button(("fix", i), None, label, style).on_click(Self::on(cx, move |this| match fix {
-            Fix::Space => this.open(Dialog::CloudFull),
-            Fix::Find => this.open(Dialog::Find),
-            Fix::Retry => this.unstick(fix, true),
-        }));
-        let stop = button(("stop", i), None, "Stop", Style::Outline)
-            .on_click(Self::on(cx, move |this| this.unstick(fix, false)));
         card_row(i, 56.)
             .px(px(14.))
             .gap_4()
@@ -330,25 +347,57 @@ impl Renao {
                     .flex_1()
                     .min_w_0()
                     .gap_3()
-                    .child(self.thumb(&stuck.name, stuck.folder, true))
+                    .child(picture)
                     .child(
-                        col().min_w_0().child(name(stuck.name.clone())).child(
+                        col().min_w_0().child(name(stuck.name.clone()).truncate()).child(
                             row()
                                 .gap(px(6.))
                                 .child(icon("triangle-alert", 12., WARN))
-                                .child(note(reason.clone())),
+                                .child(note(reason.clone()).truncate()),
                         ),
                     ),
             )
+            .children(kept)
             .child(
-                col()
-                    .w(px(if narrow { 130. } else { 220. }))
+                row()
                     .flex_none()
-                    .gap(px(5.))
-                    .child(bar(6., &[(stuck.progress as f32 / 100., MUTE)]))
-                    .child(text(SMALL, MUTE, stuck.kept.clone())),
+                    // So the bars of all rows line up.
+                    .when(!stuck.kept.is_empty(), |d| d.w(px(200.)))
+                    .justify_end()
+                    .gap_2()
+                    .children(stop)
+                    .children(go),
             )
-            .child(row().w(px(200.)).flex_none().justify_end().gap_2().child(stop).child(go))
+    }
+
+    /// A folder that isn't there, such as on a drive.
+    fn away_row(&self, i: usize, folder: &SyncFolder, cx: &mut Context<Self>) -> Div {
+        let narrow = self.narrow();
+        let again = if narrow { "Syncing goes on when it is." } else { "Syncing goes on by itself when it is." };
+        let path = (!narrow).then(|| text(SMALL, MUTE, folder.path.clone()).w(px(220.)).flex_none().truncate());
+        let away = folder.clone();
+        let find = button(("find-folder", i), None, "Find it", Style::Outline).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.find_folder(away.clone(), cx);
+        }));
+        card_row(i, 56.)
+            .px(px(14.))
+            .gap_4()
+            .child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_3()
+                    .child(tile("hard-drive", 28.))
+                    .child(
+                        col()
+                            .min_w_0()
+                            .child(name(folder.name.clone()).truncate())
+                            .child(note(format!("Its drive isn't connected. {again}")).truncate()),
+                    ),
+            )
+            .children(path)
+            .child(row().when(!narrow, |d| d.w(px(200.))).flex_none().justify_end().child(find))
     }
 
     pub fn offline(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -375,16 +424,27 @@ impl Renao {
                 .into_any_element()
         });
         let all = format!("See all {}", offline.total);
+        // Nobody knows yet what else can be opened.
+        let sample = self.sign_in.daemon.is_none();
+        let retry = button("retry", Some("refresh-cw"), "Try again", Style::Outline).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            if sample {
+                this.data.online = true;
+            } else {
+                this.try_now(None, cx);
+            }
+            cx.notify();
+        }));
         screen(
             header(
                 "You're offline",
                 note("Keep working. Changes save here and upload when you reconnect."),
-                row().child(button("retry", Some("refresh-cw"), "Try again", Style::Outline).on_click(Self::on(cx, |this| this.data.online = true))),
+                row().child(retry),
             ),
             page()
                 .gap(px(20.))
-                .child(section("Waiting to upload", 2.).child(table(None, waiting)))
-                .child(
+                .when(!waiting.is_empty(), |d| d.child(section("Waiting to upload", 2.).child(table(None, waiting))))
+                .when(sample, |d| d.child(
                     col()
                         .child(row().justify_between().child(heading("Ready to open")).child(
                             button("see-all", None, all, Style::Ghost)
@@ -392,7 +452,7 @@ impl Renao {
                         ))
                         .children(ready),
                 )
-                .child(section("Needs a connection", 2.).child(table(None, missing))),
+                .child(section("Needs a connection", 2.).child(table(None, missing)))),
         )
     }
 

@@ -7,6 +7,7 @@ mod devices;
 mod dialogs;
 mod drop;
 mod files;
+mod fixes;
 mod home;
 mod labels;
 mod menus;
@@ -18,6 +19,7 @@ mod settings;
 mod sidebar;
 mod setup;
 mod sign_in;
+mod sync;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
 mod theme;
@@ -42,6 +44,7 @@ use gpui::{
 use menus::{Act, Menu};
 use setup::Setup;
 use sign_in::SignIn;
+use sync::News;
 use ui::*;
 
 actions!(renao, [Find, ToggleSidebar, Dismiss, OpenSettings, Quit]);
@@ -75,7 +78,7 @@ impl AssetSource for Assets {
             "circle-dot" "clock" "cloud" "cloud-download" "cloud-off" "columns-3" "copy" "ellipsis"
             "external-link" "eye" "file" "file-image" "file-spreadsheet" "folder" "folder-input"
             "folder-open" "folder-plus" "footprints" "git-merge" "github" "google" "grip-vertical"
-            "heading-1" "heading-2" "history" "house" "image" "info" "italic" "kanban" "laptop" "layout-grid"
+            "hard-drive" "heading-1" "heading-2" "history" "house" "image" "info" "italic" "kanban" "laptop" "layout-grid"
             "lightbulb" "link" "list" "list-checks" "list-filter" "log-out" "logo" "map-pin"
             "message-circle" "monitor" "monitor-smartphone" "moon" "mouse-pointer-2"
             "notebook-text" "palette" "panel-left" "paperclip" "pen-line" "pencil" "plus" "pointer"
@@ -138,10 +141,10 @@ struct Input {
 }
 
 /// Every text field, by id.
-const INPUTS: [&str; 19] = [
+const INPUTS: [&str; 20] = [
     "search", "ask", "invite", "share", "command", "naming", "library", "label", "rule", "email", "find-folder",
     "theme", "background", "text", "accent", "write", "reply", "find-card",
-    "your-name",
+    "your-name", "new-name",
 ];
 
 /// What the open name field is for.
@@ -198,6 +201,15 @@ impl Toast {
 struct Renao {
     data: Data,
     sign_in: SignIn,
+    /// What the daemon said about syncing last. `data` has it in words.
+    news: News,
+    /// The file with two edits that the user chooses for.
+    edits: Option<fixes::Edits>,
+    /// Why a file can't have the name that was typed.
+    name_problem: Option<SharedString>,
+    /// What was given to other apps, which there aren't in tests.
+    #[cfg(test)]
+    opened: Vec<std::path::PathBuf>,
     setup: Setup,
     screen: Screen,
     /// Where the back and forward buttons lead.
@@ -290,6 +302,11 @@ impl Renao {
         Self {
             data,
             sign_in: SignIn::default(),
+            news: News::default(),
+            edits: None,
+            name_problem: None,
+            #[cfg(test)]
+            opened: Vec::new(),
             setup: Setup::default(),
             screen: Screen::Home,
             back: Vec::new(),
@@ -592,9 +609,11 @@ impl Renao {
                     .when(*option == current, |d| d.bg(rgb(SEGMENT)))
                     .hover(|s| s.bg(rgb(SEGMENT)))
                     .child(option.clone())
-                    .on_click(Self::on(cx, move |this| {
-                        this.picks.insert(id.clone(), value.clone());
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.choose_option(id.clone(), value.clone(), cx);
                         this.open_menu = None;
+                        cx.notify();
                     }))
             });
             let list = card()
@@ -731,6 +750,7 @@ impl Renao {
             "rule" => self.create_rule(),
             "theme" => self.save_theme(),
             "your-name" => self.save_profile(cx),
+            "new-name" => self.rename_stuck(cx),
             _ => {}
         }
     }
