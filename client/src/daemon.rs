@@ -17,7 +17,13 @@ use tonic::{
     transport::{Channel, Endpoint},
 };
 
-use proto::{folder_service_client::FolderServiceClient, session_service_client::SessionServiceClient};
+use proto::{
+    folder_service_client::FolderServiceClient, history_service_client::HistoryServiceClient,
+    library_service_client::LibraryServiceClient, session_service_client::SessionServiceClient,
+    sync_service_client::SyncServiceClient,
+};
+
+pub mod sync;
 
 mod proto {
     tonic::include_proto!("renao.daemon.v1");
@@ -87,6 +93,16 @@ pub struct Folders {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
     NotRunning,
+    SignedOut,
+    /// It can't be done for now. For what's about the account, the server can't be reached.
+    NotNow,
+    NotFound,
+    /// There's a file with that name.
+    Taken,
+    /// It can't be called that.
+    BadName,
+    /// This computer is too full.
+    NoRoom,
     /// The daemon's log says why.
     Failed,
 }
@@ -118,6 +134,9 @@ struct Connection {
     runtime: Runtime,
     client: SessionServiceClient<Channel>,
     folders: FolderServiceClient<Channel>,
+    libraries: LibraryServiceClient<Channel>,
+    sync: SyncServiceClient<Channel>,
+    history: HistoryServiceClient<Channel>,
 }
 
 impl Daemon {
@@ -226,8 +245,14 @@ impl Daemon {
             let channel = Endpoint::from_shared(format!("unix:{}", self.socket.display()))
                 .expect("any path should do")
                 .connect_lazy();
-            let folders = FolderServiceClient::new(channel.clone());
-            Connection { client: SessionServiceClient::new(channel), folders, runtime }
+            Connection {
+                folders: FolderServiceClient::new(channel.clone()),
+                libraries: LibraryServiceClient::new(channel.clone()),
+                sync: SyncServiceClient::new(channel.clone()),
+                history: HistoryServiceClient::new(channel.clone()),
+                client: SessionServiceClient::new(channel),
+                runtime,
+            }
         })
     }
 
@@ -238,8 +263,17 @@ impl Daemon {
     ) -> Result<T, Error> {
         match self.connection().runtime.spawn(call).await {
             Ok(Ok(response)) => Ok(response.into_inner()),
-            Ok(Err(status)) if status.code() == Code::Unavailable => Err(Error::NotRunning),
-            _ => Err(Error::Failed),
+            Ok(Err(status)) => Err(match status.code() {
+                Code::Unavailable => Error::NotRunning,
+                Code::Unauthenticated => Error::SignedOut,
+                Code::FailedPrecondition => Error::NotNow,
+                Code::NotFound => Error::NotFound,
+                Code::AlreadyExists => Error::Taken,
+                Code::InvalidArgument => Error::BadName,
+                Code::ResourceExhausted => Error::NoRoom,
+                _ => Error::Failed,
+            }),
+            Err(_) => Err(Error::Failed),
         }
     }
 }
@@ -355,9 +389,13 @@ pub mod tests {
             SignInFailure, SignOutRequest, SignOutResponse, StartSignInRequest, StartSignInResponse,
             WatchFoldersRequest, WatchFoldersResponse, WatchSessionRequest, WatchSessionResponse,
             folder_service_server::{FolderService, FolderServiceServer},
+            history_service_server::HistoryServiceServer,
+            library_service_server::LibraryServiceServer,
             session,
             session_service_server::{SessionService, SessionServiceServer},
+            sync_service_server::SyncServiceServer,
         },
+        sync::tests::Account,
         *,
     };
 
@@ -371,6 +409,8 @@ pub mod tests {
         watchers: Arc<Mutex<Vec<Watcher>>>,
         folder_watchers: Arc<Mutex<Vec<FolderWatcher>>>,
         pub user: Arc<Mutex<Ada>>,
+        /// What syncs, and what was asked about it.
+        pub account: Arc<Mutex<Account>>,
         /// Nobody has chosen folders on this computer yet.
         new_here: bool,
     }
@@ -522,7 +562,10 @@ pub mod tests {
             let listener = runtime.block_on(async { UnixListener::bind(socket).unwrap() });
             let server = Server::builder()
                 .add_service(SessionServiceServer::new(self.clone()))
-                .add_service(FolderServiceServer::new(self.clone()));
+                .add_service(FolderServiceServer::new(self.clone()))
+                .add_service(LibraryServiceServer::new(self.clone()))
+                .add_service(SyncServiceServer::new(self.clone()))
+                .add_service(HistoryServiceServer::new(self.clone()));
             runtime.spawn(server.serve_with_incoming(UnixListenerStream::new(listener)));
             runtime
         }

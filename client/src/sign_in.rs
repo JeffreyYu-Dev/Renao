@@ -237,7 +237,7 @@ impl Renao {
                 Err(Error::NotRunning) => {
                     ("Couldn't change the folders".into(), "Syncing isn't running on this computer")
                 }
-                Err(Error::Failed) => ("Couldn't change the folders".into(), "Try again in a moment"),
+                Err(_) => ("Couldn't change the folders".into(), "Try again in a moment"),
             };
             _ = this.update(cx, |this, cx| {
                 this.toast = Some(Toast::new("triangle-alert", title, detail));
@@ -315,7 +315,7 @@ impl Renao {
                     Err(error) => {
                         let why = match error {
                             Error::NotRunning => "Syncing isn't running on this computer",
-                            Error::Failed => "Try again in a moment",
+                            _ => "Try again in a moment",
                         };
                         this.toast = Some(Toast::new("triangle-alert", "Couldn't sign out", why));
                     }

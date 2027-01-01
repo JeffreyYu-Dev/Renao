@@ -100,7 +100,7 @@ All of it is in `client/src/`.
 | What happens to files: sorting, renaming, moving, deleting          | `files.rs`                                       |
 | What the UI shows, and its sample data                              | `data.rs`, `data.json`, `moments.json`           |
 | App state, text fields, navigation                                  | `main.rs`                                        |
-| Talking to the daemon                                               | `daemon.rs`                                      |
+| Talking to the daemon                                               | `daemon.rs`, and `daemon/` for syncing           |
 
 ### Adding things
 
