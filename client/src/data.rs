@@ -657,6 +657,8 @@ pub struct Version {
     pub id: SharedString,
     pub number: i64,
     pub title: SharedString,
+    /// "Today, 14:20"
+    pub when: SharedString,
     /// "MacBook Pro, 31 MB"
     pub detail: SharedString,
     /// "31 MB, from MacBook Pro"
@@ -801,6 +803,9 @@ pub struct Transfer {
     #[serde(default)]
     pub checking: bool,
     pub time: SharedString,
+    /// Where it is, if it's a real one that finished.
+    #[serde(default)]
+    pub at: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]

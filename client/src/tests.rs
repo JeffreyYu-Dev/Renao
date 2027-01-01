@@ -248,6 +248,9 @@ const HARBOUR: (usize, usize) = (0, 0);
 /// Buttons under "Needs you", and the one at the top of Syncing.
 const HOME_SECOND: (f32, f32) = (1280., 226.);
 const HOME_THIRD: (f32, f32) = (1277., 279.);
+/// The first file that finished, and the button next to a version's heading.
+const SYNCED: (f32, f32) = (520., 165.);
+const NAME_VERSION: (f32, f32) = (1260., 140.);
 const PAUSE: (f32, f32) = (1275., 72.);
 
 fn names(list: &[&str]) -> Vec<SharedString> {
@@ -582,6 +585,42 @@ fn every_moment(size: (f32, f32), kind: &str) {
     ui.save(&format!("{kind}-not-running"));
     ui.change(|ui| ui.go(Screen::Home));
     ui.save(&format!("{kind}-not-running-home"));
+
+    let mut ui = Ui::with(size, data::load_moment("not-connected"));
+    ui.change(|ui| {
+        ui.data.sync.away.clear();
+        for file in &mut ui.data.sync.finished {
+            file.at = Some(std::path::Path::new("/Users/priya/Harbour Park").join(file.name.as_ref()));
+        }
+        let second = ui.data.sync.finished[1].at.clone().unwrap();
+        ui.go(Screen::Syncing);
+        ui.open_menu_at(MenuKind::Synced(second), if size == WIDE { 520. } else { 330. }, 200.);
+    });
+    ui.save(&format!("{kind}-synced-menu"));
+
+    let mut ui = Ui::open(size);
+    ui.change(|ui| {
+        let mut history = ui.data.versions.remove("Bench detail.skp").unwrap();
+        (history.name, history.library) = ("Bench detail.skp".into(), "Harbour Park".into());
+        history.at = Some("/Users/priya/Harbour Park/Bench detail.skp".into());
+        history.versions[0].when = "Today, 14:20".into();
+        for (version, number) in history.versions.iter_mut().zip((1..=7).rev()) {
+            version.number = number;
+        }
+        ui.data.versions.insert("bench".into(), history);
+        ui.go(Screen::Versions("bench".into()));
+    });
+    ui.save(&format!("{kind}-real-versions"));
+    ui.act(Act::NameVersion(0));
+    ui.change(|ui| ui.fill("version-name", "Final measurements", false));
+    ui.save(&format!("{kind}-name-version"));
+    ui.change(|ui| {
+        ui.close_dialog();
+        let versions = &mut ui.data.versions.get_mut("bench").unwrap().versions;
+        versions.truncate(1);
+        versions[0].branch.clear();
+    });
+    ui.save(&format!("{kind}-one-version"));
 
     let mut ui = Ui::with(size, data::load_moment("arriving"));
     ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Planting plan v6.dwg".into()));
@@ -1584,6 +1623,83 @@ fn a_file_goes_back_to_an_old_version() {
     });
     app.listed(|ui| ui.data.versions[at].versions.len() == 1);
     assert_eq!(app.ui.change(|ui| ui.version), 0);
+}
+
+#[test]
+fn a_synced_file_has_a_menu() {
+    let things = Things::new("synced-menu");
+    let file = things.file("Fee proposal.xlsx", b"fee");
+    let mut app = Syncs::new();
+    let finished = |path: &str| daemon::sync::Finished { folder: things.0.clone(), path: path.into(), size: 88_000, down: false, at: jiff::Timestamp::now().as_second() };
+    let at = file.display().to_string();
+    app.account(|account| {
+        account.versions(&at, vec![edit(1, "iMac", false)]);
+        account.finished(vec![finished("Fee proposal.xlsx")]);
+    });
+    app.listed(|ui| ui.data.sync.finished.len() == 1);
+    let open = |app: &mut Syncs| {
+        app.ui.down(MouseButton::Right, SYNCED.0, SYNCED.1);
+        assert!(app.ui.change(|ui| ui.menu.as_ref().is_some_and(|menu| menu.kind == MenuKind::Synced(file.clone()))));
+    };
+    open(&mut app);
+    app.ui.save("wide-synced-menu-with-a-daemon");
+    app.ui.click(SYNCED.0 + 60., SYNCED.1 + 48.);
+    assert_eq!(app.ui.change(|ui| std::mem::take(&mut ui.opened)), std::slice::from_ref(&file));
+    assert!(app.ui.change(|ui| ui.menu.is_none()));
+
+    open(&mut app);
+    app.ui.press("cmd-y");
+    app.ui.until(|ui| ui.screen == Screen::Versions(at.clone().into()));
+    // None of the sample's libraries has it.
+    assert!(app.ui.change(|ui| ui.menu.is_none() && !ui.in_library()));
+    app.ui.change(|ui| ui.go(Screen::Versions("Planting plan v7.dwg".into())));
+    assert!(app.ui.change(|ui| ui.in_library()));
+}
+
+#[test]
+fn a_version_gets_a_name() {
+    let mut app = Syncs::new();
+    let at = "/a/Harbour Park/Bench detail.skp";
+    app.account(|account| {
+        account.syncs("/a/Harbour Park".as_ref(), false);
+        let named = daemon::sync::Version { title: "Final".into(), ..edit(4, "iMac", false) };
+        account.versions(at, vec![edit(7, "iMac", false), named, daemon::sync::Version { number: 0, ..edit(1, "iMac", false) }]);
+    });
+    app.update(|ui, cx| ui.open_history(at.into(), cx));
+    app.ui.until(|ui| ui.screen == Screen::Versions(at.into()));
+    app.ui.click(NAME_VERSION.0, NAME_VERSION.1);
+    assert_eq!(app.ui.change(|ui| ui.dialog.clone()), Some(Dialog::NameVersion(at.into(), 7)));
+    // Without a name there's nothing to save.
+    app.ui.press("enter");
+    assert!(app.ui.change(|ui| ui.dialog.is_some()));
+    app.ui.write("Sent to Lena");
+    app.account(|account| account.refuses = Some(tonic::Code::FailedPrecondition));
+    app.ui.press("enter");
+    app.toast("Couldn't name version 7", "Can't reach the server");
+    assert!(app.ui.change(|ui| ui.dialog.is_some()), "the name isn't lost");
+    app.account(|account| {
+        account.refuses = None;
+        account.asked.clear();
+    });
+    app.ui.press("enter");
+    app.ui.until(|ui| ui.dialog.is_none());
+    app.asked(&[&format!("name {at} 7 Sent to Lena")]);
+    app.listed(|ui| ui.data.versions[at].versions[0].title == "Sent to Lena");
+
+    // A name can be changed, or taken away.
+    app.ui.act(Act::NameVersion(1));
+    assert_eq!(app.ui.change(|ui| ui.typed("version-name").to_string()), "Final");
+    app.ui.change(|ui| ui.fill("version-name", "", false));
+    app.ui.press("enter");
+    app.asked(&[&format!("name {at} 4 ")]);
+    app.ui.until(|ui| ui.dialog.is_none());
+    // The server doesn't have the last one yet.
+    app.ui.act(Act::NameVersion(2));
+    assert!(app.ui.change(|ui| ui.dialog.is_none()));
+    // It can't be longer than the server lets it.
+    app.ui.act(Act::NameVersion(0));
+    app.ui.write(&"ü".repeat(120));
+    assert_eq!(app.ui.change(|ui| ui.typed("version-name").chars().count()), 100);
 }
 
 #[test]

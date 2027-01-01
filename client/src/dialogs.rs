@@ -45,6 +45,8 @@ pub enum Dialog {
     /// Which library the next folder is that's about to sync.
     WhichLibrary,
     GoBack(SharedString, usize),
+    /// The file, and the version's number.
+    NameVersion(SharedString, i64),
     Leave((usize, usize)),
     Remove(SharedString),
     SignOut,
@@ -233,6 +235,7 @@ impl Renao {
             Dialog::Move { back } => self.move_dialog(back, window, cx),
             Dialog::Find => self.find_dialog(cx),
             Dialog::CloudFull => self.cloud_dialog(cx),
+            Dialog::NameVersion(file, number) => self.name_version_dialog(&file, number, window, cx),
             Dialog::Rename(stuck) => self.rename_dialog(&stuck, window, cx),
             Dialog::Edits => self.edits_dialog(cx),
             Dialog::WhichLibrary => self.which_dialog(cx),
@@ -1357,6 +1360,7 @@ impl Renao {
                 before: stuck.progress,
                 checking: false,
                 time: "Starting".into(),
+                at: None,
             });
         }
     }

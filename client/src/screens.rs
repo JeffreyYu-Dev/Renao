@@ -282,12 +282,19 @@ impl Renao {
         });
         // The state lines up with the direction above it.
         let done = [widths[0] + widths[1], widths[2]];
-        let finished = sync.finished.iter().map(|t| {
-            table_row(&done, ROW, vec![
+        let finished = sync.finished.iter().enumerate().map(|(i, t)| {
+            let menu = t.at.clone().map(MenuKind::Synced);
+            let open = menu.is_some() && self.menu.as_ref().map(|open| &open.kind) == menu.as_ref();
+            let row = table_row(&done, ROW, vec![
                 self.file_cell(&t.name, t.folder, true, t.detail.clone()),
                 status("circle-check", GREEN, format!("{}ed", direction(t).1)).into_any_element(),
                 note(t.time.clone()).into_any_element(),
-            ])
+            ]);
+            let row = row.id(("finished", i)).when(open, |d| d.bg(rgb(HOVER)));
+            match menu {
+                Some(menu) => row.on_mouse_down(MouseButton::Right, self.menu_on_click(menu, cx)),
+                None => row,
+            }
         });
         let finished = (!sync.finished.is_empty())
             .then(|| section("Finished today", 4.).flex_none().child(table(None, finished.collect::<Vec<_>>())));
@@ -643,7 +650,7 @@ impl Renao {
                     .items_start()
                     .justify_between()
                     .child(heading("Timeline"))
-                    .child(note(format!("{count} versions"))),
+                    .child(note(crate::sync::versions(count))),
             )
             .children(rows.collect::<Vec<_>>());
 
@@ -671,7 +678,11 @@ impl Renao {
             &[("Inline", None), ("Side by side", None)]
         };
         let view = if drawing { "drawing-view" } else { "diff-view" };
-        let toolbar = if narrow { col().gap_3() } else { row().justify_between() };
+        // Only the comparing takes a line of its own.
+        let toolbar = if narrow && !unknown { col().gap_3() } else { row().justify_between() };
+        let rename = (real && chosen.number > 0).then(|| {
+            button("name-version", None, "Name this version", Style::Outline).flex_none().on_click(Self::run(cx, Act::NameVersion(self.version)))
+        });
         let compare = history.compare.first().filter(|_| !unknown).map(|first| {
             row()
                 .gap_2()
@@ -679,7 +690,7 @@ impl Renao {
                 .child(self.select(format!("compare-{file}"), first, &history.compare, 169., cx).text_size(px(NOTE)))
                 .child(self.segments(view, views, cx))
         });
-        let toolbar = toolbar.flex_none().child(col().child(heading(chosen.title.clone())).child(summary)).children(compare);
+        let toolbar = toolbar.flex_none().child(col().min_w_0().child(heading(chosen.title.clone())).child(summary)).children(compare).children(rename);
         let body = if unknown {
             let why = name("Renao can't show what changed in this kind of file");
             card()

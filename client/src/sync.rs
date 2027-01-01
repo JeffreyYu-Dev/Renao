@@ -125,6 +125,11 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// "1 version", "3 versions"
+pub fn versions(n: usize) -> String {
+    format!("{n} version{}", if n == 1 { "" } else { "s" })
+}
+
 /// "1 file", "3 files"
 pub fn files(n: usize) -> String {
     crate::files::counted(n as u32)
@@ -331,6 +336,7 @@ fn shown(news: &News, now: &Zoned) -> data::Sync {
             before: 0,
             checking: false,
             time: seconds(t.total.saturating_sub(t.done) * together, speed(t.down)).filter(|_| !how.paused).map(left).unwrap_or_default().into(),
+            at: None,
         }
     }).collect();
     let (up, down) = (sum(|f| f.to_upload_bytes), sum(|f| f.to_download_bytes));
@@ -356,6 +362,7 @@ fn shown(news: &News, now: &Zoned) -> data::Sync {
         before: 0,
         checking: false,
         time: clock(f.at, now).into(),
+        at: Some(f.folder.join(&f.path)),
     });
     data::Sync {
         eta: eta.map(left_short).unwrap_or_default().into(),
@@ -681,6 +688,11 @@ mod tests {
         // Both files want the name, and that's one thing to fix.
         let both = [taken(Upload, "photo.jpg", "Photo.jpg"), taken(Download, "Photo.jpg", "photo.jpg"), taken(Download, "B", "b")];
         assert_eq!(once(&both).map(|s| s.path.as_str()).collect::<Vec<_>>(), ["photo.jpg", "B"]);
+    }
+
+    #[test]
+    fn counts_versions() {
+        assert_eq!([versions(1), versions(3)], ["1 version", "3 versions"]);
     }
 
     #[test]

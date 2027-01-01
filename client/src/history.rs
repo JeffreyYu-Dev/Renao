@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, path::{Path, PathBuf}};
 
-use gpui::{Context, SharedString};
+use gpui::{Context, Div, SharedString, Window, prelude::*};
 use jiff::Zoned;
 
 use crate::{
@@ -12,8 +12,11 @@ use crate::{
         sync::{self, Version},
     },
     data::{self, Branch, File, FileHistory, Fix, Place},
+    dialogs::{Dialog, labelled},
+    screens::note,
     setup::folder_name,
     sync::{day_and_time, size},
+    ui::*,
 };
 
 /// Which parts of side branches each version has next to it, the newest version first.
@@ -70,6 +73,7 @@ fn history(at: &Path, library: &str, versions: Vec<Version>, deleted: bool, now:
             id: format!("v{}", version.number).into(),
             number: version.number,
             detail: if titled { joined([when.clone(), version.computer.clone()]) } else { joined([version.computer.clone(), size.clone()]) },
+            when: when.clone().into(),
             title: if titled { version.title.clone() } else { when }.into(),
             about: joined([size, from]),
             before: before.map(|v| format!("It was {} before", self::size(v.size))).unwrap_or_default().into(),
@@ -86,6 +90,14 @@ fn history(at: &Path, library: &str, versions: Vec<Version>, deleted: bool, now:
         deleted,
         ..FileHistory::default()
     }
+}
+
+/// How long a version's name can be, in characters. The server has to agree.
+pub const LONGEST_NAME: usize = 100;
+
+/// "Today, 14:20" as "today at 14:20", and "18 Dec, 16:30" as "18 Dec at 16:30".
+fn in_a_sentence(when: &str) -> String {
+    when.replacen(", ", " at ", 1).replace("Today", "today").replace("Yesterday", "yesterday")
 }
 
 /// The files that can be brought back.
@@ -263,6 +275,57 @@ impl Renao {
         self.call_daemon(async move |daemon| daemon.restore(&path, number).await, done, cx);
     }
 
+    // ---- Naming a version ----
+
+    /// Asks what one of the open file's versions should be called.
+    pub fn name_version(&mut self, i: usize) {
+        let Screen::Versions(file) = self.screen.clone() else { return };
+        let Some(version) = self.data.versions.get(&file).filter(|h| h.at.is_some()).and_then(|h| h.versions.get(i)) else { return };
+        if version.number == 0 {
+            return;
+        }
+        let name = if version.title == version.when { SharedString::default() } else { version.title.clone() };
+        self.open(Dialog::NameVersion(file, version.number));
+        self.fill("version-name", &name, true);
+    }
+
+    fn version_called(&self, file: &SharedString, number: i64) -> Option<(&FileHistory, &data::Version)> {
+        let history = self.data.versions.get(file)?;
+        Some((history, history.versions.iter().find(|version| version.number == number)?))
+    }
+
+    pub fn name_version_dialog(&self, file: &SharedString, number: i64, window: &Window, cx: &mut Context<Self>) -> Div {
+        let field = labelled("Name", self.text_field("version-name", "Name", window, cx));
+        let body = col().child(field.child(note("It shows in the history on all your devices.")));
+        let save = button("save-name", None, "Save", Style::Solid).on_click(cx.listener(|this, _, _, cx| {
+            this.save_version_name(cx);
+            cx.notify();
+        }));
+        let detail = match self.version_called(file, number) {
+            Some((history, version)) => format!("{}, {}", history.name, in_a_sentence(&version.when)),
+            None => String::new(),
+        };
+        self.dialog_frame(480., "pencil", "Name this version", detail, body, None, vec![self.cancel(cx), save], cx)
+    }
+
+    pub fn save_version_name(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::NameVersion(file, number)) = self.dialog.clone() else { return };
+        let Some((history, version)) = self.version_called(&file, number) else { return };
+        let (at, unnamed, name) = (history.at.clone(), version.title == version.when, self.typed("version-name").to_string());
+        let Some(at) = at.filter(|_| !name.is_empty() || !unnamed) else { return };
+        let asked = self.dialog.clone();
+        let done = move |this: &mut Self, answer, _: &mut Context<Self>| match answer {
+            Ok(()) => {
+                this.page.of = None;
+                if this.dialog == asked {
+                    this.close_dialog();
+                }
+            }
+            Err(error) => this.say_failed(format!("Couldn't name version {number}"), error),
+        };
+        self.call_daemon(async move |daemon| daemon.name_version(&at, number, name).await, done, cx);
+    }
+
     /// Whether one of the chosen deleted files is a real one.
     pub fn chose_real(&self) -> bool {
         self.data.deleted.iter().any(|d| d.at.is_some() && self.selected.contains(&d.id()))
@@ -334,6 +397,13 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn says_when_a_version_was_made() {
+        for (when, said) in [("Today, 14:20", "today at 14:20"), ("Yesterday, 17:05", "yesterday at 17:05"), ("18 Dec, 16:30", "18 Dec at 16:30"), ("3 Jan 2025, 09:15", "3 Jan 2025 at 09:15")] {
+            assert_eq!(in_a_sentence(when), said);
+        }
     }
 
     #[test]

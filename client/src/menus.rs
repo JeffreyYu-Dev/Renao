@@ -6,6 +6,8 @@ use gpui::{
     SharedString, Window, anchored, deferred, div, point, prelude::*, px,
 };
 
+use std::path::PathBuf;
+
 use crate::{
     MAC, Naming, Renao, Screen, Toast,
     blocks::{KINDS, is_text},
@@ -80,6 +82,10 @@ pub enum Act {
     // A version of the open file.
     Compare(usize),
     GoBack(usize),
+    NameVersion(usize),
+    // A file that finished syncing.
+    HistoryOf(PathBuf),
+    ShowSynced(PathBuf),
     SaveVersion(usize),
     CopyVersion(usize),
     // Someone on the team.
@@ -159,6 +165,8 @@ pub enum MenuKind {
     Library(At),
     Deleted,
     Version(usize),
+    /// A file that finished syncing.
+    Synced(PathBuf),
     Person(SharedString),
     Account,
     Team,
@@ -606,18 +614,27 @@ impl Renao {
                 None,
                 Some(item("trash-2", "Delete for good…", Act::DeleteForGood).danger()),
             ],
+            MenuKind::Synced(at) => {
+                let show = if crate::MAC { "Show in Finder" } else { "Show in file manager" };
+                vec![
+                    Some(item("history", "Version history", Act::HistoryOf(at.clone())).keys("⌘Y")),
+                    Some(item("folder", show, Act::ShowSynced(at.clone()))),
+                ]
+            }
             &MenuKind::Version(i) => {
                 let history = if let Screen::Versions(file) = &self.screen { self.data.versions.get(file) } else { None };
                 let current = history.is_none_or(|h| h.newest == i);
                 let compares = history.is_some_and(|h| !h.compare.is_empty());
                 let real = history.is_some_and(|h| h.at.is_some());
+                // The server has to have it first.
+                let nameable = history.and_then(|h| h.versions.get(i)).is_some_and(|v| v.number > 0);
                 let unless = |off: bool, item: Item| Some(if off { item.off() } else { item });
                 vec![
                     unless(current || !compares, item("git-merge", "Compare with current", Act::Compare(i))),
                     unless(current, item("undo-2", "Go back to this version…", Act::GoBack(i))),
                     unless(real, item("copy", "Save as a new file", Act::SaveVersion(i))),
                     None,
-                    unless(real, item("pencil", "Name this version", Act::Nothing)),
+                    unless(real && !nameable, item("pencil", "Name this version", if real { Act::NameVersion(i) } else { Act::Nothing })),
                     unless(real, item("link", "Copy link", Act::CopyVersion(i))),
                 ]
             }
@@ -910,6 +927,9 @@ impl Renao {
             (false, false, false, "enter") => Act::Rename,
             _ => return None,
         };
+        if let Some(Menu { kind: MenuKind::Synced(at), .. }) = &self.menu {
+            return (act == Act::Versions).then(|| Act::HistoryOf(at.clone()));
+        }
         let deleted = self.screen == Screen::Deleted
             && (matches!(act, Act::Look | Act::SelectAll) || act == Act::Versions && self.chose_real());
         let here = self.screen == Screen::Library && (act == Act::SelectAll || !self.selected.is_empty());
@@ -1104,6 +1124,9 @@ impl Renao {
                     }
                 }
             }
+            Act::NameVersion(i) => self.name_version(i),
+            Act::HistoryOf(at) => self.open_history(at, cx),
+            Act::ShowSynced(at) => self.show_file(&at, cx),
             Act::GoBack(i) => {
                 if let Screen::Versions(file) = self.screen.clone() {
                     self.open(Dialog::GoBack(file, i));

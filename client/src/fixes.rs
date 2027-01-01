@@ -150,7 +150,7 @@ impl Renao {
     }
 
     /// Shows a file in the Finder, or its folder if it isn't there yet.
-    fn show_file(&mut self, at: &Path, cx: &mut Context<Self>) {
+    pub fn show_file(&mut self, at: &Path, cx: &mut Context<Self>) {
         let Some(there) = at.ancestors().find(|path| path.symlink_metadata().is_ok()) else { return };
         #[cfg(test)]
         self.opened.push(there.into());

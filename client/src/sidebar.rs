@@ -158,7 +158,12 @@ impl Renao {
     }
 
     pub fn in_library(&self) -> bool {
-        matches!(self.screen, Screen::Library | Screen::History | Screen::Versions(_))
+        match &self.screen {
+            Screen::Library | Screen::History => true,
+            // Real files aren't in any of the libraries that are listed.
+            Screen::Versions(file) => self.data.versions.get(file).is_none_or(|history| history.at.is_none()),
+            _ => false,
+        }
     }
 
     pub fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {

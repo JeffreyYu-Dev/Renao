@@ -143,10 +143,10 @@ struct Input {
 }
 
 /// Every text field, by id.
-const INPUTS: [&str; 20] = [
+const INPUTS: [&str; 21] = [
     "search", "ask", "invite", "share", "command", "naming", "library", "label", "rule", "email", "find-folder",
     "theme", "background", "text", "accent", "write", "reply", "find-card",
-    "your-name", "new-name",
+    "your-name", "new-name", "version-name",
 ];
 
 /// What the open name field is for.
@@ -741,6 +741,9 @@ impl Renao {
             input.text.clear();
         }
         input.text.extend(typed.chars().filter(|c| !c.is_control()));
+        if id == "version-name" {
+            input.text = input.text.chars().take(history::LONGEST_NAME).collect();
+        }
         true
     }
 
@@ -757,6 +760,7 @@ impl Renao {
             "theme" => self.save_theme(),
             "your-name" => self.save_profile(cx),
             "new-name" => self.rename_stuck(cx),
+            "version-name" => self.save_version_name(cx),
             _ => {}
         }
     }
