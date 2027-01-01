@@ -195,6 +195,7 @@ func (x index) apply(ctx context.Context, u update) error {
 			dir = excluded.dir, name = excluded.name, size = excluded.size, modified_ns = excluded.modified_ns,
 			inode = excluded.inode, executable = excluded.executable, change = excluded.change,
 			moved_from = excluded.moved_from, waiting = '', retry_at = 0,
+			kept = CASE WHEN (size, modified_ns) = (excluded.size, excluded.modified_ns) THEN kept ELSE 0 END,
 			-- A new file is only an edit of the server's for as long as it has its path.
 			server_file = CASE WHEN server_version = '' AND NOT sending AND (dir, name) <> (excluded.dir, excluded.name)
 				THEN '' ELSE server_file END`)

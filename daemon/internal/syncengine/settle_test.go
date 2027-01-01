@@ -392,7 +392,7 @@ func TestTwoEditsInTheList(t *testing.T) {
 		}
 	}
 	var got []Unsent
-	if err := tab.group.Changes(t.Context(), func(_ string, files []Unsent) error {
+	if err := tab.group.Changes(t.Context(), false, func(_ string, files []Unsent) error {
 		if len(files) > changesAtOnce {
 			t.Errorf("%d at once", len(files))
 		}
@@ -421,7 +421,7 @@ func TestTwoEditsInTheList(t *testing.T) {
 // With 10,000 files with two edits, a list of them for each file took a minute.
 func TestListsEditsOnce(t *testing.T) {
 	tab := newTable(t)
-	rows, err := tab.db.Query(`EXPLAIN QUERY PLAN SELECT * FROM files WHERE folder_id = ? AND `+isOnlyApart, tab.index.folder, "", "", 10)
+	rows, err := tab.db.Query(`EXPLAIN QUERY PLAN SELECT * FROM files WHERE folder_id = ? AND `+isApart, tab.index.folder, "", "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,9 +19,11 @@ import (
 // Sync is what the API needs to show and change what syncs.
 type Sync interface {
 	Watch(ctx context.Context) <-chan syncengine.Overview
+	TryNow(ctx context.Context, path string) error
+	Rename(ctx context.Context, file, name string) error
 	SetPaused(ctx context.Context, paused bool) error
 	SetUploadLimit(ctx context.Context, bytes int64) error
-	Changes(ctx context.Context, each func(folder string, files []syncengine.Unsent) error) error
+	Changes(ctx context.Context, stuck bool, each func(folder string, files []syncengine.Unsent) error) error
 	Finished(ctx context.Context, since time.Time) ([]syncengine.Finished, error)
 	Settle(ctx context.Context, path string, choice syncengine.Choice, computer string, each func(settled int, left []syncengine.Unsettled) error) error
 }
@@ -49,6 +51,7 @@ var changeKinds = map[syncengine.Change]daemonv1.ChangeKind{
 	syncengine.Moved:    daemonv1.ChangeKind_CHANGE_KIND_MOVED,
 	syncengine.Deleted:  daemonv1.ChangeKind_CHANGE_KIND_DELETED,
 	syncengine.Download: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD,
+	syncengine.Closed:   daemonv1.ChangeKind_CHANGE_KIND_FOLDER,
 }
 
 var waitReasons = map[syncengine.Reason]daemonv1.WaitReason{
@@ -138,8 +141,8 @@ func (s *syncService) ListFinished(ctx context.Context, req *daemonv1.ListFinish
 	return resp, nil
 }
 
-func (s *syncService) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.ServerStreamingServer[daemonv1.ListChangesResponse]) error {
-	return s.sync.Changes(stream.Context(), func(folder string, files []syncengine.Unsent) error {
+func (s *syncService) ListChanges(req *daemonv1.ListChangesRequest, stream grpc.ServerStreamingServer[daemonv1.ListChangesResponse]) error {
+	return s.sync.Changes(stream.Context(), req.GetStuck(), func(folder string, files []syncengine.Unsent) error {
 		resp := &daemonv1.ListChangesResponse{Folder: folder}
 		for _, file := range files {
 			resp.Changes = append(resp.Changes, &daemonv1.FileChange{
@@ -148,10 +151,32 @@ func (s *syncService) ListChanges(_ *daemonv1.ListChangesRequest, stream grpc.Se
 				MovedFrom: file.MovedFrom,
 				Waiting:   waitReasons[file.Waiting],
 				Computers: file.Computers,
+				Size:      file.Stat.Size,
+				Kept:      file.Kept,
+				RetryAt:   file.RetryAt,
+				Other:     file.Other,
 			})
 		}
 		return stream.Send(resp)
 	})
+}
+
+func (s *syncService) TryNow(ctx context.Context, req *daemonv1.TryNowRequest) (*daemonv1.TryNowResponse, error) {
+	if err := s.sync.TryNow(ctx, req.GetPath()); err != nil {
+		return nil, answer("try files again", err)
+	}
+	return &daemonv1.TryNowResponse{}, nil
+}
+
+func (s *syncService) RenameFile(ctx context.Context, req *daemonv1.RenameFileRequest) (*daemonv1.RenameFileResponse, error) {
+	err := s.sync.Rename(ctx, req.GetPath(), req.GetName())
+	if errors.Is(err, syncengine.ErrCantRename) {
+		slog.Warn("can't rename a file", "err", err)
+	}
+	if err != nil {
+		return nil, answerHistory("rename a file", err)
+	}
+	return &daemonv1.RenameFileResponse{}, nil
 }
 
 func (s *syncService) Settle(req *daemonv1.SettleRequest, stream grpc.ServerStreamingServer[daemonv1.SettleResponse]) error {

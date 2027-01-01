@@ -695,6 +695,12 @@ func (s *memoryServer) answered() (calls []string, refused int) {
 }
 
 // asked returns how many calls there were, of any kind.
+func (s *memoryServer) setFull(full bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.full = full
+}
+
 func (s *memoryServer) asked() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

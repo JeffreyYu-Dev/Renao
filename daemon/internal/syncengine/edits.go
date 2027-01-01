@@ -1,12 +1,9 @@
 package syncengine
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"path"
-	"slices"
-	"strings"
 )
 
 const (
@@ -25,8 +22,8 @@ const (
 
 	selectEdited = `SELECT server_file FROM edits WHERE folder_id = ? AND server_file > ? AND branch = '' ORDER BY server_file LIMIT ?`
 
-	// The rows of those that have no other change.
-	isOnlyApart = `change = 'none' AND server_file <> '' AND EXISTS (SELECT 1 FROM edits
+	// The rows of those.
+	isApart = `server_file <> '' AND EXISTS (SELECT 1 FROM edits
 		WHERE edits.folder_id = files.folder_id AND edits.server_file = files.server_file AND edits.branch = '')
 		AND (dir, name) > (?, ?) ORDER BY dir, name LIMIT ?`
 )
@@ -123,36 +120,4 @@ func (x index) countTwoEdits(ctx context.Context, s *State, waiting map[Reason]i
 		s.Outdated += n
 	}
 	return rows.Err()
-}
-
-// apart returns up to limit files with a change or with two edits, in order, after one.
-func (x index) apart(ctx context.Context, after File, limit int) ([]Unsent, error) {
-	dir, name := split(after.Path)
-	rows, err := x.rows(ctx, `change <> 'none' AND (dir, name) > (?, ?) ORDER BY dir, name LIMIT ?`, dir, name, limit)
-	if err != nil {
-		return nil, err
-	}
-	only, err := x.rows(ctx, isOnlyApart, dir, name, limit)
-	if err != nil {
-		return nil, err
-	}
-	rows = append(rows, only...)
-	slices.SortFunc(rows, func(a, b row) int {
-		dirA, nameA := split(a.Path)
-		dirB, nameB := split(b.Path)
-		return cmp.Or(strings.Compare(dirA, dirB), strings.Compare(nameA, nameB))
-	})
-	rows = rows[:min(len(rows), limit)]
-	versions, err := x.versionsOf(ctx, rows)
-	if err != nil {
-		return nil, err
-	}
-	files := make([]Unsent, len(rows))
-	for i, r := range rows {
-		files[i] = Unsent{File: r.File, Waiting: r.Waiting}
-		if all := versions[r.ServerFile]; len(all) > 0 && r.Change != Deleted {
-			files[i].Change, files[i].Waiting, files[i].Computers = Edited, Outdated, devices(others(r, all))
-		}
-	}
-	return files, nil
 }

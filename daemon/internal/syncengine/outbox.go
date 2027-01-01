@@ -39,7 +39,7 @@ type executor interface {
 
 const selectRows = `
 	SELECT id, dir, name, size, modified_ns, inode, executable, change, moved_from, sending,
-		server_file, server_version, branch, ` + isOpen + `, server_executable, content_id, asked, waiting, retry_at
+		server_file, server_version, branch, ` + isOpen + `, server_executable, content_id, asked, waiting, retry_at, kept
 	FROM files WHERE folder_id = ? AND `
 
 // rows returns the files of the folder for which condition is true, in order.
@@ -61,7 +61,7 @@ func (x index) rowsIn(ctx context.Context, db executor, condition string, args .
 			id        []byte
 		)
 		if err := found.Scan(&r.ID, &dir, &name, &r.Stat.Size, &r.Stat.ModifiedNS, &r.Stat.Inode, &r.Stat.Executable, &r.Change,
-			&r.MovedFrom, &r.Sending, &r.ServerFile, &r.ServerVersion, &r.Branch, &r.Open, &r.ServerExecutable, &id, &r.Asked, &r.Waiting, &r.RetryAt); err != nil {
+			&r.MovedFrom, &r.Sending, &r.ServerFile, &r.ServerVersion, &r.Branch, &r.Open, &r.ServerExecutable, &id, &r.Asked, &r.Waiting, &r.RetryAt, &r.Kept); err != nil {
 			return nil, err
 		}
 		r.Path = path.Join(dir, name)
@@ -91,8 +91,8 @@ func (x index) isKnownAs(ctx context.Context, tx *sql.Tx, serverFile string, id 
 func (x index) setRow(ctx context.Context, db executor, r row) error {
 	_, err := db.ExecContext(ctx, `
 		UPDATE files SET change = ?, moved_from = ?, sending = ?, server_file = ?, server_version = ?, branch = ?, server_executable = ?,
-			content_id = ?, asked = ?, waiting = ?, retry_at = ? WHERE id = ? AND folder_id = ?`,
-		r.Change, r.MovedFrom, r.Sending, r.ServerFile, r.ServerVersion, r.Branch, r.ServerExecutable, r.ContentID[:], r.Asked, r.Waiting, r.RetryAt,
+			content_id = ?, asked = ?, waiting = ?, retry_at = ?, kept = ? WHERE id = ? AND folder_id = ?`,
+		r.Change, r.MovedFrom, r.Sending, r.ServerFile, r.ServerVersion, r.Branch, r.ServerExecutable, r.ContentID[:], r.Asked, r.Waiting, r.RetryAt, r.Kept,
 		r.ID, x.folder)
 	return err
 }

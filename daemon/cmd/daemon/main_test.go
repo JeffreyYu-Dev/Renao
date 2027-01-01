@@ -216,7 +216,7 @@ func TestSyncsChosenFolders(t *testing.T) {
 		var got []string
 		for range 200 {
 			got = nil
-			if err := group.Changes(ctx, func(folder string, files []syncengine.Unsent) error {
+			if err := group.Changes(ctx, false, func(folder string, files []syncengine.Unsent) error {
 				for _, file := range files {
 					got = append(got, filepath.Join(folder, file.Path))
 				}

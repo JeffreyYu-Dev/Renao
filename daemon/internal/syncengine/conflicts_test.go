@@ -501,7 +501,7 @@ func TestMoveOnSideBranch(t *testing.T) {
 // unsent returns what's in the list of changes, as "path: reason".
 func (c *computer) unsent() (list []string) {
 	c.t.Helper()
-	if err := c.group.Changes(c.t.Context(), func(_ string, files []Unsent) error {
+	if err := c.group.Changes(c.t.Context(), false, func(_ string, files []Unsent) error {
 		for _, f := range files {
 			list = append(list, fmt.Sprint(f.Path, ": ", f.Waiting))
 		}

@@ -55,7 +55,7 @@ func TestGroup(t *testing.T) {
 	phases(State{Folder: b, Phase: Watching, Changes: 2, ToUploadBytes: 6}, State{Folder: a, Phase: Watching, Changes: 1, ToUploadBytes: 4})
 
 	var got []string
-	if err := g.Changes(t.Context(), func(folder string, files []Unsent) error {
+	if err := g.Changes(t.Context(), false, func(folder string, files []Unsent) error {
 		for _, f := range files {
 			got = append(got, filepath.Join(folder, f.Path))
 		}
@@ -109,7 +109,7 @@ func TestStuckDownloads(t *testing.T) {
 	g := NewGroup(db, nil, nil, Limits{})
 	g.arrange([]Folder{{ID: x.folder, Path: "/a"}, {ID: x.folder + 1, Path: "/b"}})
 	var got []Unsent
-	if err := g.Changes(t.Context(), func(folder string, files []Unsent) error {
+	if err := g.Changes(t.Context(), false, func(folder string, files []Unsent) error {
 		if folder != "/a" || len(files) == 0 || len(files) > changesAtOnce {
 			t.Errorf("%s: %d at once", folder, len(files))
 		}

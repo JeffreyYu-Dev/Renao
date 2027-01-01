@@ -334,7 +334,8 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 		return err
 	}
 	u.step("started")
-	u.traffic.begin(u, p.transfers(u.folder.Path, missing))
+	p.left, p.known = missing, true
+	u.traffic.begin(u, p.transfers(u.folder.Path))
 	for {
 		if len(missing) > 0 && p.asked {
 			if err := u.notFinished(ctx, p); err != nil {
@@ -347,7 +348,8 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 			if err != nil {
 				return err
 			}
-			if missing = missing[n:]; len(failed) > 0 {
+			missing = missing[n:]
+			if p.left = append(failed, missing...); len(failed) > 0 {
 				return fmt.Errorf("%w: %d of %d didn't arrive", ErrRefused, len(failed), n)
 			}
 		}
@@ -361,6 +363,7 @@ func (u *uploader) try(ctx context.Context, p *parcel, isNew bool) error {
 		if files, missing, err = u.server.FinishUpload(ctx, p.ID); err != nil {
 			return err
 		}
+		p.left = missing
 		if len(missing) == 0 {
 			if len(files) != len(p.files) {
 				return fmt.Errorf("%w: %d answers for %d files", ErrInvalid, len(files), len(p.files))
@@ -509,6 +512,7 @@ func (u *uploader) seal(tools *tools, p *parcel, positions []int) (bodies [][]by
 func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, why func(file int) Reason) error {
 	u.table.Lock()
 	defer u.table.Unlock()
+	arrived := p.arrived()
 	err := u.index.atOnce(ctx, func(tx *sql.Tx) error {
 		for i, file := range p.files {
 			now, there, err := u.index.row(ctx, tx, file.File.ID)
@@ -555,6 +559,9 @@ func (u *uploader) settle(ctx context.Context, p *parcel, outcomes []Outcome, wh
 				err = u.index.finished(ctx, tx, file.File.Path, file.File.Stat.Size, false)
 			default:
 				next = notSent(file.File, reason, retryAt(reason, time.Now()), now)
+				if p.known && next.Waiting != "" {
+					next.Kept = arrived[i]
+				}
 			}
 			if err != nil {
 				return err
@@ -600,6 +607,8 @@ type parcel struct {
 	files  []openFile
 	pieces []piece // for each chunk
 	asked  bool    // the server was asked to finish it, and may have
+	left   []int   // the chunks that it doesn't have
+	known  bool    // it said so
 }
 
 type piece struct {
@@ -608,16 +617,23 @@ type piece struct {
 	bytes  int64 // of that file, which can have it more than once
 }
 
-// transfers returns the files as they are if only these chunks are missing.
-func (p *parcel) transfers(folder string, missing []int) []Transfer {
-	files := make([]Transfer, len(p.files))
+// arrived returns how many bytes of each file the server has.
+func (p *parcel) arrived() []int64 {
+	bytes := make([]int64, len(p.files))
 	for i, file := range p.files {
-		size := file.File.Stat.Size
-		files[i] = Transfer{Folder: folder, Path: file.File.Path, Done: size, Total: size}
+		bytes[i] = file.File.Stat.Size
 	}
-	for _, position := range missing {
+	for _, position := range p.left {
 		piece := p.pieces[position]
-		files[piece.file].Done -= piece.bytes
+		bytes[piece.file] -= piece.bytes
+	}
+	return bytes
+}
+
+func (p *parcel) transfers(folder string) []Transfer {
+	files := make([]Transfer, len(p.files))
+	for i, done := range p.arrived() {
+		files[i] = Transfer{Folder: folder, Path: p.files[i].File.Path, Done: done, Total: p.files[i].File.Stat.Size}
 	}
 	return files
 }

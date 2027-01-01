@@ -52,6 +52,7 @@ type row struct {
 	Asked                     Change      // Moved or Deleted, while the server's answer isn't known
 	Waiting                   Reason
 	RetryAt                   int64
+	Kept                      int64 // how much of it the server has already, once an upload was given up
 }
 
 // isStill says whether nothing happened to a file since it was read from the table: not
@@ -68,7 +69,7 @@ type sentFile struct {
 
 // accepted returns the row after the server took sent. The file may have changed since.
 func accepted(sent sentFile, o Outcome, now row) row {
-	now.Sending, now.Waiting, now.RetryAt = false, "", 0
+	now.Sending, now.Waiting, now.RetryAt, now.Kept = false, "", 0, 0
 	now.ServerFile, now.ServerVersion, now.Branch, now.Open = o.FileID, o.VersionID, o.Branch, false
 	now.ServerExecutable, now.ContentID = sent.File.Stat.Executable, sent.ContentID
 	if now.MovedFrom = sent.File.Path; now.MovedFrom == now.Path {
@@ -125,7 +126,7 @@ func startAgain(now row) row {
 
 // same returns the row of a file whose contents turned out to be what the server has.
 func same(now row) row {
-	now.Waiting, now.RetryAt = "", 0
+	now.Waiting, now.RetryAt, now.Kept = "", 0, 0
 	if now.Change = None; now.MovedFrom != "" {
 		now.Change = Moved
 	}

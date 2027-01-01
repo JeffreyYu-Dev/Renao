@@ -25,6 +25,14 @@ service SyncService {
   // parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
   rpc Settle(SettleRequest) returns (stream SettleResponse);
 
+  // Tries what waits again soon, and not only when its time comes. It doesn't wait for how that goes.
+  rpc TryNow(TryNowRequest) returns (TryNowResponse);
+
+  // Gives a file here another name in the same folder, such as when its name is taken. It never takes
+  // the name of another one: that's ALREADY_EXISTS. INVALID_ARGUMENT is a name that no file can have, and
+  // FAILED_PRECONDITION is a disk that doesn't allow it.
+  rpc RenameFile(RenameFileRequest) returns (RenameFileResponse);
+
   // Stops all uploads and downloads on this computer, or lets them go on. It stays like that until
   // somebody changes it. What changes here is still noticed.
   rpc SetPaused(SetPausedRequest) returns (SetPausedResponse);
@@ -106,7 +114,10 @@ enum FolderPhase {
   FOLDER_PHASE_AWAY = 3;
 }
 
-message ListChangesRequest {}
+message ListChangesRequest {
+  // Only what waits for somebody or for another try, and then the folders that can't be read.
+  bool stuck = 1;
+}
 
 message ListChangesResponse {
   // The full path.
@@ -124,6 +135,14 @@ message FileChange {
   WaitReason waiting = 4;
   // Where the other edits were made, if it waits as outdated.
   repeated string computers = 5;
+  int64 size = 6;
+  // How many bytes of it are on the server already, if it waits.
+  int64 kept = 7;
+  // When it's tried again, in seconds since 1970. 0 if it isn't by itself.
+  int64 retry_at = 8;
+  // The file that has its name, if it waits as name_taken and that's known. It's on the server, or on
+  // this computer if this one can't be downloaded. Inside the folder, with /.
+  string other = 9;
 }
 
 enum ChangeKind {
@@ -134,6 +153,8 @@ enum ChangeKind {
   CHANGE_KIND_DELETED = 4;
   // It can't be downloaded. waiting says why.
   CHANGE_KIND_DOWNLOAD = 5;
+  // It isn't a file, but a folder that can't be read. Only with stuck.
+  CHANGE_KIND_FOLDER = 6;
 }
 
 enum WaitReason {
@@ -152,6 +173,21 @@ enum WaitReason {
   // The account has no room for it.
   WAIT_REASON_STORAGE_FULL = 8;
 }
+
+message TryNowRequest {
+  // The full path of a file or a folder. Everything if it's empty.
+  string path = 1;
+}
+
+message TryNowResponse {}
+
+message RenameFileRequest {
+  // The full path.
+  string path = 1;
+  string name = 2;
+}
+
+message RenameFileResponse {}
 
 message ListFinishedRequest {
   // Only those since then, in seconds since 1970.

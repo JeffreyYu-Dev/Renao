@@ -16,8 +16,10 @@ import (
 	"os"
 	"path"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -136,6 +138,9 @@ type engine struct {
 	looker looker
 	queue  *queue
 
+	asks   asks                     // what others want it to do
+	closed atomic.Pointer[[]string] // the folders in it that can't be read, for others
+
 	compared int // files in the last look
 }
 
@@ -160,6 +165,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 
 		looker:  looker{root: folder.Path, quiet: times.quiet},
 		queue:   newQueue(times.quiet, times.longest),
+		asks:    asks{wake: make(chan struct{}, 1)},
 		state:   State{Folder: folder},
 		leftOut: newLeftOut(),
 	}
@@ -224,6 +230,10 @@ func (e *engine) sync(ctx context.Context) {
 			}
 			continue
 		case <-e.queue.changed():
+		case <-e.asks.wake:
+			if err := e.answerAsks(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("try files again", "folder", e.folder.Path, "err", err)
+			}
 		case <-timer.C:
 			now := time.Now()
 			paths, all := e.queue.take(now)
@@ -370,6 +380,8 @@ func (e *engine) takeTired(l listing) {
 // update reports the state if it's another one now.
 func (e *engine) update(ctx context.Context) error {
 	next := State{Folder: e.folder, Phase: Watching, Unreadable: len(e.leftOut.unreadable)}
+	closed := slices.Sorted(maps.Keys(e.leftOut.unreadable))
+	e.closed.Store(&closed)
 	for _, n := range e.leftOut.skipped {
 		next.Skipped += n
 	}

@@ -33,6 +33,8 @@ var whyNot = map[error]codes.Code{
 	syncengine.ErrStillSyncing: codes.FailedPrecondition,
 	syncengine.ErrTwoEdits:     codes.FailedPrecondition,
 	syncengine.ErrNameTaken:    codes.AlreadyExists,
+	syncengine.ErrBadName:      codes.InvalidArgument,
+	syncengine.ErrCantRename:   codes.FailedPrecondition,
 }
 
 func answerHistory(what string, err error) error {

@@ -275,16 +275,6 @@ func (e *engine) countNews(ctx context.Context, s *State) error {
 	return x.db.QueryRowContext(ctx, selectNewsStuck, x.folder).Scan(&s.NotDownloaded)
 }
 
-// stuck returns up to limit files that can't be downloaded for now, after the one with this ID.
-func (x index) stuck(ctx context.Context, after File, limit int) ([]Unsent, error) {
-	news, err := x.incoming(ctx, x.db, isStuck+` AND id > ? ORDER BY id LIMIT ?`, after.ID, limit)
-	files := make([]Unsent, len(news))
-	for i, in := range news {
-		files[i] = Unsent{File: File{ID: in.ID, Path: in.Path, Change: Download}, Waiting: in.Waiting}
-	}
-	return files, err
-}
-
 // hear asks the server what's new, and says whether there may be more.
 func (e *engine) hear(ctx context.Context, server Server, library string) (more bool, err error) {
 	e.table.Lock()

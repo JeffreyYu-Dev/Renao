@@ -21,6 +21,8 @@ const (
 
 	// Download is only for Group.Changes: it's the server's file that isn't here.
 	Download Change = "download"
+	// Closed is only for that too: a folder that can't be read.
+	Closed Change = "closed"
 )
 
 // File is one that's in a folder, or was. Its paths are inside that folder, with /.

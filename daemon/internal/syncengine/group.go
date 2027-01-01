@@ -34,6 +34,7 @@ type Group struct {
 	uploadLimit int64
 	offline     bool
 	revision    int64
+	engines     map[int64]*engine // that run, by folder
 }
 
 // Overview is how syncing goes on this computer.
@@ -61,7 +62,7 @@ func (o Overview) equal(other Overview) bool {
 // NewGroup returns a Group that remembers files in db, and keeps them the same as on server.
 // Without a server it only notices what changes.
 func NewGroup(db *sql.DB, server Server, keys Keys, limits Limits) *Group {
-	g := &Group{db: db, server: server, times: usual, pause: newPause(), traffic: newTraffic(), changed: make(chan struct{})}
+	g := &Group{db: db, server: server, times: usual, pause: newPause(), traffic: newTraffic(), changed: make(chan struct{}), engines: map[int64]*engine{}}
 	if server != nil {
 		g.uploads, g.downloads = newUploads(server, keys, limits), newDownloads(server, keys, limits)
 		g.downloads.news.online = g.setOnline
@@ -110,15 +111,23 @@ func (g *Group) Run(ctx context.Context, folders <-chan []Folder) {
 func (g *Group) start(ctx context.Context, folder Folder) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	e := newEngine(g.db, folder, g.times, g.report)
+	e.uploads, e.downloads, e.pause, e.traffic = g.uploads, g.downloads, g.pause, g.traffic
+	g.mu.Lock()
+	g.engines[folder.ID] = e
+	g.mu.Unlock()
 	go func() {
 		defer close(done)
-		e := newEngine(g.db, folder, g.times, g.report)
-		e.uploads, e.downloads, e.pause, e.traffic = g.uploads, g.downloads, g.pause, g.traffic
 		e.run(ctx)
 	}()
 	return func() {
 		cancel()
 		<-done
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.engines[folder.ID] == e {
+			delete(g.engines, folder.ID)
+		}
 	}
 }
 
@@ -223,37 +232,4 @@ func (g *Group) Watch(ctx context.Context) <-chan Overview {
 		}
 	}()
 	return out
-}
-
-// Unsent is a file that isn't on the server as it is here, one from there that can't be
-// downloaded, or one with two edits. That's always Edited and Outdated.
-type Unsent struct {
-	File
-	Waiting   Reason
-	Computers []string // where the other versions were made, if there are two edits
-}
-
-// Changes calls each with what isn't on the server yet, some files of one folder at a time.
-// After those of a folder comes what can't be downloaded into it.
-func (g *Group) Changes(ctx context.Context, each func(folder string, files []Unsent) error) error {
-	states, _ := g.current()
-	for _, state := range states {
-		x := index{db: g.db, folder: state.Folder.ID}
-		for _, list := range []func(context.Context, File, int) ([]Unsent, error){x.apart, x.stuck} {
-			for after := (File{}); ; {
-				files, err := list(ctx, after, changesAtOnce)
-				if err != nil {
-					return err
-				}
-				if len(files) == 0 {
-					break
-				}
-				if err := each(state.Folder.Path, files); err != nil {
-					return err
-				}
-				after = files[len(files)-1].File
-			}
-		}
-	}
-	return nil
 }

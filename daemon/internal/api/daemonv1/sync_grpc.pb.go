@@ -28,6 +28,8 @@ const (
 	SyncService_ListChanges_FullMethodName    = "/renao.daemon.v1.SyncService/ListChanges"
 	SyncService_ListFinished_FullMethodName   = "/renao.daemon.v1.SyncService/ListFinished"
 	SyncService_Settle_FullMethodName         = "/renao.daemon.v1.SyncService/Settle"
+	SyncService_TryNow_FullMethodName         = "/renao.daemon.v1.SyncService/TryNow"
+	SyncService_RenameFile_FullMethodName     = "/renao.daemon.v1.SyncService/RenameFile"
 	SyncService_SetPaused_FullMethodName      = "/renao.daemon.v1.SyncService/SetPaused"
 	SyncService_SetUploadLimit_FullMethodName = "/renao.daemon.v1.SyncService/SetUploadLimit"
 )
@@ -47,6 +49,12 @@ type SyncServiceClient interface {
 	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
 	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
 	Settle(ctx context.Context, in *SettleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SettleResponse], error)
+	// Tries what waits again soon, and not only when its time comes. It doesn't wait for how that goes.
+	TryNow(ctx context.Context, in *TryNowRequest, opts ...grpc.CallOption) (*TryNowResponse, error)
+	// Gives a file here another name in the same folder, such as when its name is taken. It never takes
+	// the name of another one: that's ALREADY_EXISTS. INVALID_ARGUMENT is a name that no file can have, and
+	// FAILED_PRECONDITION is a disk that doesn't allow it.
+	RenameFile(ctx context.Context, in *RenameFileRequest, opts ...grpc.CallOption) (*RenameFileResponse, error)
 	// Stops all uploads and downloads on this computer, or lets them go on. It stays like that until
 	// somebody changes it. What changes here is still noticed.
 	SetPaused(ctx context.Context, in *SetPausedRequest, opts ...grpc.CallOption) (*SetPausedResponse, error)
@@ -129,6 +137,26 @@ func (c *syncServiceClient) Settle(ctx context.Context, in *SettleRequest, opts 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_SettleClient = grpc.ServerStreamingClient[SettleResponse]
 
+func (c *syncServiceClient) TryNow(ctx context.Context, in *TryNowRequest, opts ...grpc.CallOption) (*TryNowResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TryNowResponse)
+	err := c.cc.Invoke(ctx, SyncService_TryNow_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *syncServiceClient) RenameFile(ctx context.Context, in *RenameFileRequest, opts ...grpc.CallOption) (*RenameFileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenameFileResponse)
+	err := c.cc.Invoke(ctx, SyncService_RenameFile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *syncServiceClient) SetPaused(ctx context.Context, in *SetPausedRequest, opts ...grpc.CallOption) (*SetPausedResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetPausedResponse)
@@ -164,6 +192,12 @@ type SyncServiceServer interface {
 	// Settles a file with two edits, or all of them in a folder. Sends what became of them, in
 	// parts, then ends. Nothing comes if there's nothing to settle. Files here change a moment later.
 	Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error
+	// Tries what waits again soon, and not only when its time comes. It doesn't wait for how that goes.
+	TryNow(context.Context, *TryNowRequest) (*TryNowResponse, error)
+	// Gives a file here another name in the same folder, such as when its name is taken. It never takes
+	// the name of another one: that's ALREADY_EXISTS. INVALID_ARGUMENT is a name that no file can have, and
+	// FAILED_PRECONDITION is a disk that doesn't allow it.
+	RenameFile(context.Context, *RenameFileRequest) (*RenameFileResponse, error)
 	// Stops all uploads and downloads on this computer, or lets them go on. It stays like that until
 	// somebody changes it. What changes here is still noticed.
 	SetPaused(context.Context, *SetPausedRequest) (*SetPausedResponse, error)
@@ -190,6 +224,12 @@ func (UnimplementedSyncServiceServer) ListFinished(context.Context, *ListFinishe
 }
 func (UnimplementedSyncServiceServer) Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error {
 	return status.Error(codes.Unimplemented, "method Settle not implemented")
+}
+func (UnimplementedSyncServiceServer) TryNow(context.Context, *TryNowRequest) (*TryNowResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TryNow not implemented")
+}
+func (UnimplementedSyncServiceServer) RenameFile(context.Context, *RenameFileRequest) (*RenameFileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenameFile not implemented")
 }
 func (UnimplementedSyncServiceServer) SetPaused(context.Context, *SetPausedRequest) (*SetPausedResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetPaused not implemented")
@@ -269,6 +309,42 @@ func _SyncService_Settle_Handler(srv interface{}, stream grpc.ServerStream) erro
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SyncService_SettleServer = grpc.ServerStreamingServer[SettleResponse]
 
+func _SyncService_TryNow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TryNowRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SyncServiceServer).TryNow(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SyncService_TryNow_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SyncServiceServer).TryNow(ctx, req.(*TryNowRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SyncService_RenameFile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenameFileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SyncServiceServer).RenameFile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SyncService_RenameFile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SyncServiceServer).RenameFile(ctx, req.(*RenameFileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SyncService_SetPaused_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetPausedRequest)
 	if err := dec(in); err != nil {
@@ -315,6 +391,14 @@ var SyncService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListFinished",
 			Handler:    _SyncService_ListFinished_Handler,
+		},
+		{
+			MethodName: "TryNow",
+			Handler:    _SyncService_TryNow_Handler,
+		},
+		{
+			MethodName: "RenameFile",
+			Handler:    _SyncService_RenameFile_Handler,
 		},
 		{
 			MethodName: "SetPaused",

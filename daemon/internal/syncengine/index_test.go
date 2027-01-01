@@ -174,8 +174,9 @@ func TestChangedInParts(t *testing.T) {
 
 	var got []string
 	var after File
+	list := unsentList{index: x}
 	for {
-		part, err := x.apart(t.Context(), after, 500)
+		part, err := list.here(t.Context(), after, 500)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,6 +260,7 @@ func TestLookingUpIsQuick(t *testing.T) {
 		"stuck":           {selectNewsStuck, []any{1}, []string{"SEARCH incoming USING COVERING INDEX incoming_waiting (folder_id=? AND waiting=?)"}},
 		"a free name": {freeName, []any{1, 1, "f", 9, false, "d", "a"}, []string{"SEARCH files USING INTEGER PRIMARY KEY (rowid=?)",
 			"SEARCH incoming USING INDEX sqlite_autoindex_incoming_1 (folder_id=? AND server_file=?)"}},
+		"what waits":      {selectRows + isWaiting, []any{1, "", "", 5}, []string{"SEARCH files USING INDEX files_waiting (folder_id=?)"}},
 		"bytes to upload": {selectToUploadBytes, []any{1}, []string{"SEARCH files USING INDEX files_changed (folder_id=?)"}},
 		"synced at":       {selectSynced, []any{1}, []string{"SEARCH finished USING COVERING INDEX finished_folder (folder_id=?)"}},
 		"finished before": {deleteFinished, []any{1}, []string{"SEARCH finished USING INTEGER PRIMARY KEY (rowid<?)"}},

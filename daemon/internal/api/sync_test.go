@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,9 @@ type fakeSync struct {
 	now   syncengine.Overview
 	files []syncengine.Unsent
 	err   error // after all files
+
+	stuck, tried bool
+	name         string
 
 	finished []syncengine.Finished
 	since    time.Time
@@ -41,6 +45,16 @@ func (f *fakeSync) Settle(_ context.Context, path string, choice syncengine.Choi
 		}
 	}
 	return f.settleErr
+}
+
+func (f *fakeSync) TryNow(_ context.Context, path string) error {
+	f.path, f.tried = path, true
+	return f.err
+}
+
+func (f *fakeSync) Rename(_ context.Context, file, name string) error {
+	f.path, f.name = file, name
+	return f.err
 }
 
 func (f *fakeSync) SetPaused(_ context.Context, paused bool) error {
@@ -65,7 +79,8 @@ func (f *fakeSync) Watch(context.Context) <-chan syncengine.Overview {
 	return states
 }
 
-func (f *fakeSync) Changes(_ context.Context, each func(string, []syncengine.Unsent) error) error {
+func (f *fakeSync) Changes(_ context.Context, stuck bool, each func(string, []syncengine.Unsent) error) error {
+	f.stuck = stuck
 	for start := 0; start < len(f.files); start += 500 {
 		if err := each("/a", f.files[start:min(start+500, len(f.files))]); err != nil {
 			return err
@@ -164,7 +179,9 @@ func TestListChanges(t *testing.T) {
 		file("7", syncengine.Download, "", syncengine.NoRoom),
 		file("8", syncengine.Download, "", syncengine.Unwritable),
 		file("9", syncengine.Download, "", syncengine.Failing),
-		file("10", syncengine.Added, "", syncengine.StorageFull),
+		{File: syncengine.File{Path: "10", Change: syncengine.Added, Stat: syncengine.Stat{Size: 5_000_000_000}}, Waiting: syncengine.StorageFull, Kept: 4_000_000_000, RetryAt: 1_798_743_120},
+		{File: syncengine.File{Path: "11", Change: syncengine.Added}, Waiting: syncengine.NameTaken, Other: "d/11"},
+		file("12", syncengine.Closed, "", syncengine.Unreadable),
 	}}
 	want := []*daemonv1.FileChange{
 		{Path: "added", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED},
@@ -180,7 +197,10 @@ func TestListChanges(t *testing.T) {
 		{Path: "7", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_NO_ROOM},
 		{Path: "8", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_UNWRITABLE},
 		{Path: "9", Kind: daemonv1.ChangeKind_CHANGE_KIND_DOWNLOAD, Waiting: daemonv1.WaitReason_WAIT_REASON_FAILING},
-		{Path: "10", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_STORAGE_FULL},
+		{Path: "10", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_STORAGE_FULL,
+			Size: 5_000_000_000, Kept: 4_000_000_000, RetryAt: 1_798_743_120},
+		{Path: "11", Kind: daemonv1.ChangeKind_CHANGE_KIND_ADDED, Waiting: daemonv1.WaitReason_WAIT_REASON_NAME_TAKEN, Other: "d/11"},
+		{Path: "12", Kind: daemonv1.ChangeKind_CHANGE_KIND_FOLDER, Waiting: daemonv1.WaitReason_WAIT_REASON_UNREADABLE},
 	}
 	for i := len(want); i < 1203; i++ {
 		fake.files = append(fake.files, file(fmt.Sprint(i), syncengine.Added, "", ""))
@@ -189,8 +209,9 @@ func TestListChanges(t *testing.T) {
 	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, fake))
 
 	// list reads all changes, and returns how the stream ended.
+	stuck := false
 	list := func() (got []*daemonv1.FileChange, end error) {
-		stream, err := client.ListChanges(t.Context(), &daemonv1.ListChangesRequest{})
+		stream, err := client.ListChanges(t.Context(), &daemonv1.ListChangesRequest{Stuck: stuck})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,6 +230,13 @@ func TestListChanges(t *testing.T) {
 	if end != io.EOF {
 		t.Fatal(end)
 	}
+	if fake.stuck {
+		t.Error("it asked only for what's stuck")
+	}
+	stuck = true
+	if list(); !fake.stuck {
+		t.Error("it asked for everything")
+	}
 	if !proto.Equal(&daemonv1.ListChangesResponse{Changes: got}, &daemonv1.ListChangesResponse{Changes: want}) {
 		t.Errorf("got %d changes: %v", len(got), got[:min(5, len(got))])
 	}
@@ -216,6 +244,39 @@ func TestListChanges(t *testing.T) {
 	fake.err = errors.New("secret-token")
 	_, end = list()
 	wantInternal(t, end)
+}
+
+func TestTryNowAndRename(t *testing.T) {
+	fake := &fakeSync{}
+	client := daemonv1.NewSyncServiceClient(dial(t, &fakeSession{}, nil, fake))
+	if _, err := client.TryNow(t.Context(), &daemonv1.TryNowRequest{Path: "/a/x"}); err != nil || !fake.tried || fake.path != "/a/x" {
+		t.Errorf("got %q, %v", fake.path, err)
+	}
+	if _, err := client.RenameFile(t.Context(), &daemonv1.RenameFileRequest{Path: "/a/y", Name: "z"}); err != nil || fake.path != "/a/y" || fake.name != "z" {
+		t.Errorf("got %q, %q, %v", fake.path, fake.name, err)
+	}
+	for err, want := range map[error]codes.Code{
+		syncengine.ErrNoFolder:  codes.NotFound,
+		syncengine.ErrNoFile:    codes.NotFound,
+		syncengine.ErrNameTaken: codes.AlreadyExists,
+		syncengine.ErrBadName:   codes.InvalidArgument,
+		fmt.Errorf("%w: secret-token", syncengine.ErrCantRename): codes.FailedPrecondition,
+	} {
+		fake.err = err
+		_, got := client.RenameFile(t.Context(), &daemonv1.RenameFileRequest{})
+		if status.Code(got) != want || strings.Contains(got.Error(), "secret") {
+			t.Errorf("%v: got %v", err, got)
+		}
+	}
+	fake.err = syncengine.ErrNoFolder
+	if _, err := client.TryNow(t.Context(), &daemonv1.TryNowRequest{}); status.Code(err) != codes.NotFound {
+		t.Errorf("got %v", err)
+	}
+	fake.err = errors.New("secret-token")
+	_, err := client.TryNow(t.Context(), &daemonv1.TryNowRequest{})
+	wantInternal(t, err)
+	_, err = client.RenameFile(t.Context(), &daemonv1.RenameFileRequest{})
+	wantInternal(t, err)
 }
 
 func TestSettle(t *testing.T) {
