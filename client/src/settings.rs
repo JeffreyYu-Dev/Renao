@@ -444,6 +444,7 @@ impl Renao {
 
     fn folders_and_space(&self, cx: &mut Context<Self>) -> Div {
         let settings = &self.data.settings;
+        let ready = self.libraries_known();
         let add = row()
             .id("add-folder")
             .h(px(44.))
@@ -451,17 +452,22 @@ impl Renao {
             .gap_3()
             .border_t_1()
             .border_color(rgb(LINE))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(SUB)))
-            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(TINT)))
             .child(icon("folder-plus", 16., MUTE))
             .child(note("Add a folder, or drop one here"))
-            .on_click(cx.listener(|_, _, _, cx| Self::pick_new_folder(cx)))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                let folders: Vec<_> = paths.paths().iter().filter(|path| path.is_dir()).cloned().collect();
-                this.add_sync_folders(folders, cx);
-                cx.notify();
-            }));
+            .map(|d| {
+                if !ready {
+                    return d.opacity(0.5);
+                }
+                d.cursor_pointer()
+                    .hover(|s| s.bg(rgb(SUB)))
+                    .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(TINT)))
+                    .on_click(cx.listener(|_, _, _, cx| Self::pick_new_folder(cx)))
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                        let folders: Vec<_> = paths.paths().iter().filter(|path| path.is_dir()).cloned().collect();
+                        this.add_sync_folders(folders, cx);
+                        cx.notify();
+                    }))
+            });
         let used = self.data.storage.computer.used;
         let limit = settings.limit;
         let left = limit.saturating_sub(used);

@@ -1,6 +1,7 @@
 //! Which libraries of the account sync here, and where, both in setup and in Settings.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -17,7 +18,7 @@ use crate::{
     dialogs::{Dialog, check_box},
     settings::{Tab, group},
     setup::{folder_name, small_note, step_heading},
-    sign_in::{inner_card, wide_button},
+    sign_in::{inner_card, message, wide_button},
     ui::*,
 };
 
@@ -26,7 +27,13 @@ pub struct Libraries {
     pub list: Option<Vec<Library>>,
     /// What they were asked for, and which folders synced then.
     of: Option<(bool, Vec<PathBuf>)>,
-    asking: bool,
+    pub asking: bool,
+    /// Whether that didn't work.
+    pub failed: bool,
+    /// Why libraries don't sync, by their id.
+    pub apart: HashMap<String, Why>,
+    /// Folders that should be somewhere else, with where, and why they aren't.
+    pub unmoved: HashMap<PathBuf, (PathBuf, Why)>,
     /// Folders that are about to sync, if it has to be said which library each one is.
     pub queue: Vec<PathBuf>,
     /// What was said about the ones before. Without a library, it's a new one.
@@ -38,7 +45,17 @@ pub struct Libraries {
 impl Default for Libraries {
     fn default() -> Self {
         let home = std::env::home_dir().unwrap_or_default();
-        Self { list: None, of: None, asking: false, queue: Vec::new(), answers: Vec::new(), home }
+        Self {
+            list: None,
+            of: None,
+            asking: false,
+            failed: false,
+            apart: HashMap::new(),
+            unmoved: HashMap::new(),
+            queue: Vec::new(),
+            answers: Vec::new(),
+            home,
+        }
     }
 }
 
@@ -57,40 +74,81 @@ pub struct Wanted {
     pub on: bool,
 }
 
-/// What couldn't be connected, and why.
-type Apart = (String, Result<Problem, Error>);
+/// Why something couldn't be connected.
+pub type Why = Result<Problem, Error>;
 
-/// Connects libraries and adds new folders, after those that sync already. Returns where the
-/// libraries are now, and the first thing that went wrong, with what it was about.
+/// What couldn't be connected, and why.
+type Apart = (String, Why);
+
+/// The same below the library or the folder that it's about.
+pub fn reason(why: &Why) -> String {
+    match why {
+        Ok(Problem::NeedsFolder) => "Its folder has files in it already".into(),
+        Ok(Problem::CantOpen(_)) => "Renao isn't allowed to open it".into(),
+        Ok(Problem::Overlaps(path, other)) if path == other => "Another library is in that folder".into(),
+        Ok(Problem::Overlaps(path, other)) if path.starts_with(other) => format!("It's inside {}", folder_name(other)),
+        Ok(Problem::Overlaps(_, other)) => format!("{} is inside it", folder_name(other)),
+        Ok(Problem::AlreadyHere(path)) => format!("It syncs in {} already", folder_name(path)),
+        Ok(Problem::NotFound) => "It isn't in your account any more".into(),
+        Err(Error::NotNow) => "Can't reach the server".into(),
+        Ok(Problem::Other) | Err(_) => "That didn't work. Try again".into(),
+    }
+}
+
+/// What went wrong, with a warning before it.
+pub fn warning(size: f32, content: impl Into<SharedString>) -> Div {
+    row().min_w_0().gap(px(6.)).child(icon("triangle-alert", 12., WARN)).child(text(size, MUTE, content).min_w_0())
+}
+
+/// Takes the place of a row's detail.
+fn warned(title: impl Into<SharedString>, content: impl Into<SharedString>) -> Div {
+    col().flex_1().min_w_0().child(name(title).line_height(px(18.))).child(warning(NOTE, content).line_height(px(16.)))
+}
+
+/// What came of connecting several.
+#[derive(Default)]
+struct Connected {
+    /// Where the libraries are now, by their id.
+    here: Vec<(String, PathBuf)>,
+    /// The others, by their id and name.
+    apart: Vec<(String, Apart)>,
+    /// The first new folder that can't sync.
+    new: Option<Apart>,
+}
+
+/// Connects libraries and adds new folders, after those that sync already.
 async fn connect_all(
     daemon: &Daemon,
     libraries: Vec<(Library, Option<PathBuf>)>,
     new: Vec<PathBuf>,
     mut known: Vec<PathBuf>,
-) -> (Vec<(String, PathBuf)>, Option<Apart>) {
-    let (mut connected, mut failed) = (Vec::new(), None);
+) -> Connected {
+    let mut done = Connected::default();
     for (library, folder) in libraries {
         match daemon.connect_library(&library.id, folder.as_deref(), false).await {
             Ok(Ok(path)) => {
                 known.push(path.clone());
-                connected.push((library.id, path));
+                done.here.push((library.id, path));
             }
-            Ok(Err(problem)) => failed = failed.or(Some((library.name, Ok(problem)))),
-            Err(error) => failed = failed.or(Some((library.name, Err(error)))),
+            Ok(Err(problem)) => done.apart.push((library.id, (library.name, Ok(problem)))),
+            Err(error) => done.apart.push((library.id, (library.name, Err(error)))),
         }
     }
-    if !new.is_empty() && failed.is_none() {
-        let name = folder_name(&new[0]);
-        known.extend(new);
-        let mut seen = std::collections::HashSet::new();
-        known.retain(|path| seen.insert(path.clone()));
-        failed = match daemon.set_folders(&known).await {
-            Ok(None) => None,
-            Ok(Some(path)) => Some((folder_name(&path), Ok(Problem::CantOpen(path)))),
-            Err(error) => Some((name, Err(error))),
-        };
+    let Some(name) = new.first().map(|path| folder_name(path)) else { return done };
+    // A library may have been connected without an answer. The list would leave it out.
+    if let Some(error) = done.apart.iter().find_map(|(_, (_, why))| why.as_ref().err()) {
+        done.new = Some((name, Err(*error)));
+        return done;
     }
-    (connected, failed)
+    known.extend(new);
+    let mut seen = std::collections::HashSet::new();
+    known.retain(|path| seen.insert(path.clone()));
+    done.new = match daemon.set_folders(&known).await {
+        Ok(None) => None,
+        Ok(Some(path)) => Some((folder_name(&path), Ok(Problem::CantOpen(path)))),
+        Err(error) => Some((name, Err(error))),
+    };
+    done
 }
 
 /// Why a library and a folder can't go together.
@@ -137,17 +195,30 @@ impl Renao {
         }
         self.libraries.of = of.clone();
         if of.is_none() {
+            // Nobody sees it now, and it may be different the next time.
+            self.libraries.apart.clear();
+            self.libraries.unmoved.retain(|was, _| self.data.sync.away.iter().any(|away| away.location() == *was));
             return;
         }
         self.libraries.asking = true;
         let done = |this: &mut Self, answer, _: &mut Context<Self>| {
             this.libraries.asking = false;
-            // Without an answer, folders are added as if there were none.
-            if let Ok(list) = answer {
-                this.know_libraries(list);
+            match answer {
+                Ok(list) => this.know_libraries(list),
+                Err(_) => this.libraries.failed = true,
             }
         };
         self.call_daemon(async move |daemon| daemon.libraries().await, done, cx);
+    }
+
+    /// Asks for them once more. It happens when the window is drawn.
+    pub fn load_libraries_again(&mut self) {
+        (self.libraries.of, self.libraries.failed) = (None, false);
+    }
+
+    /// Whether folders can be added. Without the list, one could get a second library.
+    pub fn libraries_known(&self) -> bool {
+        self.libraries.list.is_some() || !(self.libraries.asking || self.libraries.failed)
     }
 
     pub fn know_libraries(&mut self, list: Vec<Library>) {
@@ -160,7 +231,7 @@ impl Renao {
             let (folder, on) = (library.folder.clone(), library.folder.is_some());
             self.setup.libraries.push(Wanted { library: library.clone(), folder, on });
         }
-        self.libraries.list = Some(list);
+        (self.libraries.list, self.libraries.failed) = (Some(list), false);
     }
 
     /// The libraries that don't sync here.
@@ -253,7 +324,7 @@ impl Renao {
     pub fn add_sync_folders(&mut self, new: Vec<PathBuf>, cx: &mut Context<Self>) {
         let known = self.synced_paths();
         let new: Vec<_> = new.into_iter().filter(|path| !known.contains(path)).collect();
-        if !new.is_empty() {
+        if !new.is_empty() && self.libraries_known() {
             self.ask_which(new, cx);
         }
     }
@@ -274,16 +345,34 @@ impl Renao {
 
     fn connect_libraries(&mut self, libraries: Vec<(Library, Option<PathBuf>)>, new: Vec<PathBuf>, cx: &mut Context<Self>) {
         let known = self.synced_paths();
-        let call = async move |daemon: Rc<Daemon>| Ok(connect_all(&daemon, libraries, new, known).await.1);
-        let done = |this: &mut Self, answer: Result<Option<Apart>, Error>, _: &mut Context<Self>| {
-            if let Ok(Some((name, why))) = answer {
+        libraries.iter().for_each(|(library, _)| _ = self.libraries.apart.remove(&library.id));
+        let call = async move |daemon: Rc<Daemon>| Ok(connect_all(&daemon, libraries, new, known).await);
+        let done = |this: &mut Self, answer: Result<Connected, Error>, _: &mut Context<Self>| {
+            let Ok(Connected { apart, new, .. }) = answer else { return };
+            for (id, (name, why)) in apart {
+                this.library_apart(id, &name, why);
+            }
+            if let Some((name, why)) = new {
                 this.say_apart(&name, why);
             }
         };
         self.call_daemon(call, done, cx);
     }
 
-    pub fn say_apart(&mut self, name: &str, why: Result<Problem, Error>) {
+    fn shows_folders(&self) -> bool {
+        self.dialog == Some(Dialog::Settings(Tab::Folders))
+    }
+
+    /// Says why a library doesn't sync: below it, if it can be seen.
+    fn library_apart(&mut self, id: String, name: &str, why: Why) {
+        if self.shows_folders() {
+            self.libraries.apart.insert(id, why);
+        } else {
+            self.say_apart(name, why);
+        }
+    }
+
+    pub fn say_apart(&mut self, name: &str, why: Why) {
         let why = why.map_or_else(|error| error.why().to_string(), why_apart);
         self.toast = Some(Toast::new("triangle-alert", format!("Couldn't connect {name}"), why));
     }
@@ -291,6 +380,11 @@ impl Renao {
     /// Syncs a library into a folder of its own.
     pub fn sync_here(&mut self, library: &Library, cx: &mut Context<Self>) {
         self.connect_libraries(vec![(library.clone(), None)], Vec::new(), cx);
+    }
+
+    /// Syncs a library with this folder.
+    fn sync_in(&mut self, library: Library, folder: PathBuf, cx: &mut Context<Self>) {
+        self.connect_libraries(vec![(library, Some(folder))], Vec::new(), cx);
     }
 
     /// Syncs another folder in the place of one.
@@ -301,13 +395,14 @@ impl Renao {
             return self.folder_found(away, to, cx);
         }
         paths.remove(at);
-        let name = folder_name(&was);
+        self.libraries.unmoved.remove(&was);
+        let (name, from, wanted) = (folder_name(&was), was.clone(), to.clone());
         let call = async move |daemon: Rc<Daemon>| {
             if let Some(other) = paths.iter().find(|path| path.starts_with(&to) || to.starts_with(path)) {
-                return Ok(Some(Problem::Overlaps(to, other.clone())));
+                return Ok(Some((Problem::Overlaps(to, other.clone()), None)));
             }
             if !daemon.can_open(&to).await? {
-                return Ok(Some(Problem::CantOpen(to)));
+                return Ok(Some((Problem::CantOpen(to), None)));
             }
             // Connecting needs the server, so it has to be there before anything changes.
             let library = daemon.libraries().await?.into_iter().find(|library| library.folder.as_ref() == Some(&was));
@@ -315,7 +410,7 @@ impl Renao {
                 paths.insert(at, to.clone());
             }
             if let Some(path) = daemon.set_folders(&paths).await? {
-                return Ok(Some(Problem::CantOpen(path)));
+                return Ok(Some((Problem::CantOpen(path), None)));
             }
             let Some(library) = library else { return Ok(None) };
             let moved = daemon.connect_library(&library.id, Some(&to), false).await;
@@ -323,13 +418,22 @@ impl Renao {
                 return Ok(None);
             }
             // Back to where it was.
-            _ = daemon.connect_library(&library.id, Some(&was), false).await;
-            Ok(moved?.err())
+            let back = daemon.connect_library(&library.id, Some(&was), false).await;
+            let nowhere = (!matches!(back, Ok(Ok(_)))).then_some(library.id);
+            Ok(moved?.err().map(|problem| (problem, nowhere)))
         };
-        let done = move |this: &mut Self, answer: Result<Option<Problem>, Error>, _: &mut Context<Self>| match answer {
-            Ok(None) => {}
-            Ok(Some(problem)) => this.say_apart(&name, Ok(problem)),
-            Err(error) => this.say_apart(&name, Err(error)),
+        let done = move |this: &mut Self, answer: Result<Option<(Problem, Option<String>)>, Error>, _: &mut Context<Self>| {
+            let (why, nowhere) = match answer {
+                Ok(None) => return,
+                Ok(Some((problem, nowhere))) => (Ok(problem), nowhere),
+                Err(error) => (Err(error), None),
+            };
+            match nowhere {
+                // It's in the other list then.
+                Some(id) => this.library_apart(id, &name, why),
+                None if this.shows_folders() => _ = this.libraries.unmoved.insert(from, (wanted, why)),
+                None => this.say_apart(&name, why),
+            }
         };
         self.call_daemon(call, done, cx);
     }
@@ -339,6 +443,7 @@ impl Renao {
     pub fn tick_library(&mut self, i: usize) {
         if let Some(wanted) = self.setup.libraries.get_mut(i) {
             wanted.on ^= true;
+            self.libraries.apart.remove(&wanted.library.id);
         }
     }
 
@@ -349,6 +454,7 @@ impl Renao {
         }
         if let Some(wanted) = self.setup.libraries.get_mut(i) {
             wanted.folder = Some(folder);
+            self.libraries.apart.remove(&wanted.library.id);
         }
     }
 
@@ -377,6 +483,7 @@ impl Renao {
         here.extend(stay);
         let leave = known.iter().any(|path| !here.contains(path));
         self.setup.problem = None;
+        self.libraries.apart.clear();
         self.setup.busy = Some(cx.spawn(async move |this, cx| {
             // First, because a library can't be in two places.
             let left = if leave { daemon.set_folders(&here).await } else { Ok(None) };
@@ -388,23 +495,25 @@ impl Renao {
                 return;
             }
             let stay = here.clone();
-            let (connected, failed) = connect_all(&daemon, to_do, new, here).await;
+            let done = connect_all(&daemon, to_do, new, here).await;
             _ = this.update(cx, |this, cx| {
                 for wanted in &mut this.setup.libraries {
                     wanted.library.folder.take_if(|folder| leave && !stay.contains(folder));
                 }
-                for (id, path) in connected {
+                for (id, path) in done.here {
                     if let Some(wanted) = this.setup.libraries.iter_mut().find(|wanted| wanted.library.id == id) {
                         (wanted.folder, wanted.library.folder) = (Some(path.clone()), Some(path));
                     }
                 }
-                match failed {
-                    None => {
-                        this.setup.busy = None;
-                        this.enter_app();
-                    }
+                this.setup.busy = None;
+                this.libraries.apart = done.apart.into_iter().map(|(id, (_, why))| (id, why)).collect();
+                match done.new {
+                    None if this.libraries.apart.is_empty() => this.enter_app(),
+                    // It's said below each library.
+                    None => {}
                     Some((_, Ok(Problem::CantOpen(path)))) => this.setup_failed(Said::CantOpen(folder_name(&path))),
-                    Some(_) => this.setup_failed(Said::NotSaved),
+                    Some(_) if this.libraries.apart.is_empty() => this.setup_failed(Said::NotSaved),
+                    Some(_) => {}
                 }
                 cx.notify();
             });
@@ -417,7 +526,7 @@ impl Renao {
 impl Renao {
     /// The libraries to tick, in setup.
     pub fn libraries_to_sync(&self, cx: &mut Context<Self>) -> Div {
-        let line = |id: (&'static str, usize), on: bool, title: SharedString, detail: String| {
+        let line = |id: (&'static str, usize), on: bool, title: SharedString, detail: Div| {
             row()
                 .id(id)
                 .h(px(51.))
@@ -432,16 +541,18 @@ impl Renao {
                         .flex_1()
                         .min_w_0()
                         .child(name(title).line_height(px(18.)))
-                        .child(small_note(detail).truncate()),
+                        .child(detail),
                 )
         };
         let mut rows: Vec<Stateful<Div>> = Vec::new();
         for (i, wanted) in self.setup.libraries.iter().enumerate() {
             let Library { name, .. } = &wanted.library;
-            let detail = if wanted.on {
-                wanted.folder.clone().unwrap_or_else(|| self.libraries.made_in(name)).display().to_string()
-            } else {
-                format!("Not on {}", if crate::MAC { "this computer" } else { crate::sync::HERE })
+            let detail = match self.libraries.apart.get(&wanted.library.id) {
+                Some(why) => warning(NOTE, reason(why)).line_height(px(17.)),
+                None if wanted.on => {
+                    small_note(wanted.folder.clone().unwrap_or_else(|| self.libraries.made_in(name)).display().to_string()).truncate()
+                }
+                None => small_note(format!("Not on {}", if crate::MAC { "this computer" } else { crate::sync::HERE })).truncate(),
             };
             let change = wanted.on.then(|| {
                 small_note("Change").id(("change-library", i)).flex_none().cursor_pointer().on_click(cx.listener(move |_, _, _, cx| {
@@ -457,12 +568,21 @@ impl Renao {
         }
         for (i, folder) in self.setup.folders.iter().enumerate() {
             let remove = Self::on(cx, move |this| _ = this.setup.folders.remove(i));
-            rows.push(line(("new-folder", i), true, folder.name.clone(), folder.path.to_string()).on_click(remove));
+            rows.push(line(("new-folder", i), true, folder.name.clone(), small_note(folder.path.to_string()).truncate()).on_click(remove));
         }
         let rows = rows.into_iter().enumerate().map(|(i, row)| row.when(i > 0, |d| d.h(px(52.)).border_t_1().border_color(rgb(LINE))));
         // Three fit in the smallest window.
         let rows = col().id("libraries").max_h(px(155.)).overflow_y_scroll().children(rows);
         card().child(rows).child(self.add_folder_row("Add another folder, or drop one here", cx))
+    }
+
+    /// What's there in setup while the libraries aren't known.
+    pub fn no_libraries_yet(&self) -> Div {
+        if self.libraries.failed {
+            return message(icon("triangle-alert", 16., WARN), "Can't load your libraries", "Check your internet connection.");
+        }
+        let looking = col().h(px(97.)).items_center().justify_center().rounded(px(10.)).border_1().border_color(rgb(LINE)).bg(rgb(SUB));
+        looking.child(small_note("Looking for your libraries"))
     }
 
     fn which_note(&self) -> Div {
@@ -516,25 +636,50 @@ impl Renao {
                     }
                 });
             }));
+            let about = match self.libraries.unmoved.get(&folder.location()).filter(|_| !away) {
+                Some((to, why)) => warned(folder.name.clone(), format!("Couldn't move to {}. {}", folder_name(to), reason(why))),
+                None => stack(folder.name.clone(), folder.path.clone()).flex_1().min_w_0(),
+            };
             card_row(i, 52.)
                 .gap_3()
-                .child(stack(folder.name.clone(), folder.path.clone()).flex_1().min_w_0())
+                .child(about)
                 .children(away.then(|| status("hard-drive", MUTE, "Not connected").flex_none()))
                 .child(change)
         });
         let folders: Vec<_> = folders.collect();
         let elsewhere = self.elsewhere().into_iter().enumerate().map(|(i, library)| {
-            let detail = format!("Goes in {}", self.libraries.made_in(&library.name).display());
-            let title = library.name.clone();
-            let here = button(("sync-here", i), None, "Sync here", Style::Outline).on_click(cx.listener(move |this, _, _, cx| {
-                this.sync_here(&library, cx);
-                cx.notify();
-            }));
-            card_row(i, 52.).gap_3().child(stack(title, detail).flex_1().min_w_0()).child(here)
+            let (title, own) = (library.name.clone(), self.libraries.made_in(&library.name));
+            let why = self.libraries.apart.get(&library.id);
+            let about = match why {
+                Some(why @ Ok(Problem::NeedsFolder)) => warned(title, format!("{}: {}", reason(why), own.display())),
+                Some(why) => warned(title, reason(why)),
+                None => stack(title, format!("Goes in {}", own.display())).flex_1().min_w_0(),
+            };
+            // Another folder can help, unless it's about the library or the server.
+            let button = if matches!(why, None | Some(Ok(Problem::NotFound | Problem::Other) | Err(_))) {
+                button(("sync-here", i), None, "Sync here", Style::Outline).on_click(cx.listener(move |this, _, _, cx| {
+                    this.sync_here(&library, cx);
+                    cx.notify();
+                }))
+            } else {
+                button(("choose-folder", i), None, "Choose a folder", Style::Outline).on_click(cx.listener(move |_, _, _, cx| {
+                    let library = library.clone();
+                    pick_folders(cx, |this, paths, cx| {
+                        if let Some(path) = paths.into_iter().next() {
+                            this.sync_in(library, path, cx);
+                        }
+                    });
+                }))
+            };
+            card_row(i, 52.).gap_3().child(about).child(button)
         });
         let elsewhere: Vec<_> = elsewhere.collect();
         let mut groups = vec![group("Folders to sync", card().children(folders).child(add))];
-        if !elsewhere.is_empty() {
+        if self.libraries.failed && self.libraries.list.is_none() {
+            let again = button("load-again", None, "Try again", Style::Outline).on_click(Self::on(cx, Self::load_libraries_again));
+            let failed = warned("Can't load your libraries", "You can add folders once they've loaded");
+            groups.push(group("In your account, not on this computer", card().child(card_row(0, 52.).gap_3().child(failed).child(again))));
+        } else if !elsewhere.is_empty() {
             groups.push(group("In your account, not on this computer", card().children(elsewhere)));
         }
         groups
@@ -542,5 +687,29 @@ impl Renao {
 
     pub fn pick_new_folder(cx: &mut Context<Self>) {
         pick_folders(cx, |this, paths, cx| if this.screen == Screen::Setup { this.add_folders(paths, cx) } else { this.add_sync_folders(paths, cx) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_why_a_library_doesnt_sync() {
+        let overlaps = |path: &str, other: &str| Ok(Problem::Overlaps(path.into(), other.into()));
+        for (why, words) in [
+            (Ok(Problem::NeedsFolder), "Its folder has files in it already"),
+            (Ok(Problem::CantOpen("/a/Drawings".into())), "Renao isn't allowed to open it"),
+            (overlaps("/a/Projects/Drawings", "/a/Projects"), "It's inside Projects"),
+            (overlaps("/a", "/a/Projects"), "Projects is inside it"),
+            (overlaps("/a/Projects", "/a/Projects"), "Another library is in that folder"),
+            (Ok(Problem::AlreadyHere("/a/Documents".into())), "It syncs in Documents already"),
+            (Ok(Problem::NotFound), "It isn't in your account any more"),
+            (Err(Error::NotNow), "Can't reach the server"),
+            (Ok(Problem::Other), "That didn't work. Try again"),
+            (Err(Error::Failed), "That didn't work. Try again"),
+        ] {
+            assert_eq!(reason(&why), words);
+        }
     }
 }

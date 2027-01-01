@@ -11,6 +11,7 @@ use gpui::{
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 
 use crate::{
+    libraries,
     Assets, Naming, Renao, Screen, bind_keys,
     blocks::Line,
     daemon::{self, Daemon, Failure, Folders, Provider, Session, State, User, sync::Reason},
@@ -1141,6 +1142,22 @@ impl Syncs {
         self.ui.fix(&stuck.expect("it isn't listed"));
     }
 
+    /// Waits until it's said below a library why it doesn't sync.
+    fn apart(&mut self, id: &str, why: &str) {
+        self.ui.until(|ui| ui.setup.busy.is_none() && ui.libraries.apart.contains_key(id));
+        assert_eq!(self.ui.change(|ui| libraries::reason(&ui.libraries.apart[id])), why);
+        assert!(self.ui.change(|ui| ui.setup.problem.is_none()));
+    }
+
+    /// Waits until it's said about a folder why it isn't somewhere else, and forgets that.
+    fn unmoved(&mut self, at: &str, to: &str, why: &str) {
+        let at = std::path::Path::new(at);
+        self.ui.until(|ui| ui.libraries.unmoved.contains_key(at));
+        let (folder, said) = self.ui.change(|ui| ui.libraries.unmoved.remove(at)).unwrap();
+        assert_eq!((crate::setup::folder_name(&folder).as_str(), libraries::reason(&said).as_str()), (to, why));
+        assert!(self.ui.change(|ui| ui.toast.is_none()));
+    }
+
     fn toast(&mut self, title: &str, detail: &str) {
         self.ui.until(|ui| ui.toast.is_some());
         let toast = self.ui.change(|ui| ui.toast.take()).unwrap();
@@ -1495,7 +1512,8 @@ fn setting_up_with_libraries() {
     // What went right stays when something else goes wrong.
     app.account(|account| account.refuses = Some(tonic::Code::Internal));
     app.update(|ui, cx| ui.start_syncing(cx));
-    app.ui.until(|ui| ui.setup.problem == Some(Problem::NotSaved));
+    app.apart("projects", "That didn't work. Try again");
+    app.apart("drawings", "That didn't work. Try again");
     app.account(|account| {
         account.refuses = None;
         account.asked.clear();
@@ -1515,7 +1533,7 @@ fn only_libraries_need_no_other_folders() {
         account.problem = Some(daemon::sync::tests::cant_open("/Users/ada/Renao/Projects"));
     });
     app.update(|ui, cx| ui.start_syncing(cx));
-    app.ui.until(|ui| ui.setup.problem == Some(Problem::CantOpen("Projects".into())));
+    app.apart("projects", "Renao isn't allowed to open it");
     app.account(|account| account.problem = None);
     app.update(|ui, cx| ui.start_syncing(cx));
     app.ui.until(|ui| ui.screen == Screen::Home);
@@ -1535,7 +1553,7 @@ fn half_connected() -> Syncs {
         account.only_for = Some("personal");
     });
     app.update(|ui, cx| ui.start_syncing(cx));
-    app.ui.until(|ui| ui.setup.problem == Some(Problem::CantOpen("Personal".into())));
+    app.apart("personal", "Renao isn't allowed to open it");
     assert_eq!(app.folders(), ["/Users/ada/Renao/Projects"]);
     app.account(|account| {
         account.problem = None;
@@ -1622,6 +1640,14 @@ fn a_library_syncs_here_from_settings() {
     app.asked(&["connect personal"]);
     app.account(|account| account.problem = Some(daemon::sync::tests::needs_folder()));
     app.update(|ui, cx| ui.sync_here(&personal, cx));
+    app.apart("personal", "Its folder has files in it already");
+    assert!(app.ui.change(|ui| ui.toast.is_none()), "it's said in the list");
+    app.ui.save("wide-folder-settings-cant-connect-with-a-daemon");
+
+    // Nobody would see it there once Settings is closed.
+    app.ui.change(|ui| ui.close_dialog());
+    assert!(app.ui.change(|ui| ui.libraries.apart.is_empty()));
+    app.update(|ui, cx| ui.sync_here(&personal, cx));
     app.toast("Couldn't connect Personal", "There's something in its folder already");
 }
 
@@ -1685,14 +1711,14 @@ fn a_library_moves_to_another_folder() {
     let (at, to) = (here.display().to_string(), new.display().to_string());
     let mut app = in_folder_settings(&at);
     app.update(|ui, cx| ui.change_folder(0, locked, cx));
-    app.toast("Couldn't connect Projects", "Renao isn't allowed to open Locked");
+    app.unmoved(&at, "Locked", "Renao isn't allowed to open it");
     app.asked(&[]);
     assert_eq!(app.folders(), [at.clone()]);
 
     // If it can't go there after all, it stays where it was.
     app.account(|account| account.problem = Some(daemon::sync::tests::cant_open(&to)));
     app.update(|ui, cx| ui.change_folder(0, new.clone(), cx));
-    app.toast("Couldn't connect Projects", "Renao isn't allowed to open New");
+    app.unmoved(&at, "New", "Renao isn't allowed to open it");
     app.asked(&[&format!("connect projects {to}"), &format!("connect projects {at}")]);
     assert_eq!(app.folders(), [at.clone()]);
 
@@ -1717,7 +1743,7 @@ fn a_folder_cant_move_into_another_that_syncs() {
     app.update(|ui, cx| ui.change_folders(both, cx));
     app.ui.until(|ui| ui.data.settings.folders.len() == 2);
     app.update(|ui, cx| ui.change_folder(0, inside, cx));
-    app.toast("Couldn't connect Projects", "Inside and Other are in each other");
+    app.unmoved(&paths[0], "Inside", "It's inside Other");
     app.asked(&[]);
     assert_eq!(app.folders(), paths);
 }
@@ -1729,7 +1755,7 @@ fn a_library_that_cant_go_back_can_be_synced_again() {
     let mut app = in_folder_settings(&here.display().to_string());
     app.account(|account| account.problem = Some(daemon::sync::tests::needs_folder()));
     app.update(|ui, cx| ui.change_folder(0, new, cx));
-    app.toast("Couldn't connect Projects", "There's something in its folder already");
+    app.apart("projects", "Its folder has files in it already");
     assert!(app.folders().is_empty());
     app.ui.until(|ui| ui.elsewhere().iter().any(|library| library.name == "Projects"));
 }
@@ -1747,8 +1773,7 @@ fn a_folder_keeps_its_library_before_the_list_is_known() {
         ui.libraries.list = None;
         ui.change_folder(0, there, cx)
     });
-    app.ui.until(|ui| ui.toast.is_some());
-    assert_eq!(app.ui.change(|ui| ui.toast.take()).unwrap().title, "Couldn't connect Projects");
+    app.unmoved(&at, "New", "That didn't work. Try again");
     app.asked(&[]);
     assert_eq!(app.folders(), [at]);
 
@@ -1756,6 +1781,84 @@ fn a_folder_keeps_its_library_before_the_list_is_known() {
     app.update(|ui, cx| ui.change_folder(0, new, cx));
     app.asked(&[&format!("connect projects {to}")]);
     app.syncs(&[&to]);
+}
+
+#[test]
+fn every_library_in_setup_says_why_it_doesnt_sync() {
+    let things = Things::new("every-why");
+    let (new, other) = (things.folder("New"), things.folder("Other"));
+    let mut app = Syncs::setting_up(&["Projects", "Drawings", "Personal"]);
+    app.update(|ui, _| {
+        (0..3).for_each(|i| ui.tick_library(i));
+        ui.setup.folders.push(data::SyncFolder::at(&new));
+    });
+    app.account(|account| {
+        account.libraries.retain(|library| library.id != "drawings");
+        account.problem = Some(daemon::sync::tests::needs_folder());
+        account.only_for = Some("personal");
+    });
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.apart("drawings", "It isn't in your account any more");
+    app.apart("personal", "Its folder has files in it already");
+    assert!(app.ui.change(|ui| ui.screen == Screen::Setup && ui.libraries.apart.len() == 2));
+    // What can sync does.
+    app.syncs(&["/Users/ada/Renao/Projects", &new.display().to_string()]);
+
+    // It may be different in another folder, and doesn't matter if it isn't wanted.
+    app.update(|ui, _| {
+        ui.tick_library(1);
+        ui.place_library(2, other.clone());
+    });
+    assert!(app.ui.change(|ui| ui.libraries.apart.is_empty()));
+    app.account(|account| account.problem = None);
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.screen == Screen::Home);
+    app.syncs(&["/Users/ada/Renao/Projects", &new.display().to_string(), &other.display().to_string()]);
+}
+
+/// Without them, a folder could get a second library.
+#[test]
+fn setup_waits_for_the_libraries() {
+    let things = Things::new("no-list");
+    let folder = things.folder("Drawings");
+    let fake = daemon::tests::Fake::on_a_new_computer();
+    {
+        let mut account = fake.account.lock().unwrap();
+        account.libraries = vec![library("Drawings", None)];
+        account.refuses = Some(tonic::Code::Unavailable);
+    }
+    let mut app = Syncs::with(fake);
+    app.ui.until(|ui| ui.screen == Screen::Setup && ui.libraries.failed);
+    app.ui.click(SKIP_YOU.0, SKIP_YOU.1);
+    app.ui.save("wide-setup-cant-load-with-a-daemon");
+    drop_paths(&mut app.ui, FOLDERS.0, FOLDERS.1, std::slice::from_ref(&folder));
+    assert!(app.ui.change(|ui| ui.setup.folders.is_empty() && ui.libraries.queue.is_empty()));
+
+    app.account(|account| account.refuses = None);
+    app.ui.click(TRY_AGAIN.0, TRY_AGAIN.1);
+    app.ui.until(|ui| ui.setup.libraries.len() == 1 && !ui.libraries.failed);
+    app.update(|ui, cx| ui.add_folders(vec![folder], cx));
+    app.ui.until(|ui| ui.libraries.queue.len() == 1);
+}
+
+#[test]
+fn settings_waits_for_the_libraries() {
+    let mut app = Syncs::new();
+    app.account(|account| {
+        account.libraries = vec![library("Personal", None)];
+        account.refuses = Some(tonic::Code::Unavailable);
+    });
+    app.ui.change(|ui| ui.open(Dialog::Settings(Tab::Folders)));
+    app.ui.until(|ui| ui.libraries.failed);
+    app.update(|ui, cx| ui.add_sync_folders(vec!["/a/Personal".into()], cx));
+    app.ui.wait(100);
+    assert!(app.folders().is_empty() && app.account(|account| account.lists.is_empty()));
+
+    app.account(|account| account.refuses = None);
+    app.ui.change(|ui| ui.load_libraries_again());
+    app.ui.until(|ui| ui.elsewhere().len() == 1 && !ui.libraries.failed);
+    app.update(|ui, cx| ui.add_sync_folders(vec!["/a/Personal".into()], cx));
+    assert!(app.ui.change(|ui| ui.dialog == Some(Dialog::WhichLibrary)));
 }
 
 /// As in the designs.
@@ -1772,12 +1875,29 @@ fn libraries_draw() {
         });
         ui.save(&format!("{kind}-setup-libraries"));
         ui.change(|ui| {
+            ui.tick_library(2);
+            ui.libraries.apart.insert("drawings".into(), Ok(daemon::sync::Problem::NeedsFolder));
+            ui.libraries.apart.insert("personal".into(), Ok(daemon::sync::Problem::CantOpen("/Users/priya/Renao/Personal".into())));
+        });
+        ui.save(&format!("{kind}-setup-cant-connect"));
+        ui.change(|ui| {
+            ui.tick_library(2);
+            ui.tick_library(1);
+            ui.tick_library(1);
+        });
+        ui.change(|ui| {
             ui.tick_library(1);
             ui.tick_library(0);
             ui.setup.libraries.remove(0);
             ui.libraries.queue = vec!["/Users/priya/Documents/Drawings".into()];
         });
         ui.save(&format!("{kind}-setup-which-library"));
+        ui.change(|ui| {
+            ui.libraries.queue.clear();
+            ui.setup.libraries.clear();
+            (ui.libraries.list, ui.libraries.asking) = (None, true);
+        });
+        ui.save(&format!("{kind}-setup-looking"));
 
         let mut ui = Ui::open(size);
         ui.change(|ui| {
@@ -1790,6 +1910,18 @@ fn libraries_draw() {
             ui.open(Dialog::Settings(Tab::Folders));
         });
         ui.save(&format!("{kind}-folders-and-libraries"));
+        ui.change(|ui| {
+            let why = || Ok(daemon::sync::Problem::CantOpen("/Users/priya/Archive".into()));
+            ui.data.settings.folders[1] = data::SyncFolder::at("/Users/priya/Drawings".as_ref());
+            ui.libraries.unmoved.insert("/Users/priya/Drawings".into(), ("/Users/priya/Archive".into(), why()));
+            ui.libraries.apart.insert("personal".into(), Ok(daemon::sync::Problem::NeedsFolder));
+        });
+        ui.save(&format!("{kind}-folders-cant-connect"));
+        ui.change(|ui| {
+            ui.data.settings.folders[1] = data::SyncFolder::at("/Volumes/Work/Drawings".as_ref());
+            (ui.libraries.list, ui.libraries.failed) = (None, true);
+        });
+        ui.save(&format!("{kind}-folders-cant-load"));
         ui.change(|ui| {
             ui.know_libraries(vec![library("Personal", None), library("Drawings", None)]);
             ui.libraries.queue = vec!["/Users/priya/Documents/Drawings".into()];
@@ -1862,6 +1994,8 @@ const CONTINUE: (f32, f32) = (762., 580.);
 const BACK: (f32, f32) = (537., 564.);
 const SKIP_FOLDERS: (f32, f32) = (630., 564.);
 const START: (f32, f32) = (775., 564.);
+/// Where "Start syncing" is otherwise, if the libraries can't be loaded.
+const TRY_AGAIN: (f32, f32) = (775., 546.);
 const FOLDERS: (f32, f32) = (560., 440.);
 
 #[test]

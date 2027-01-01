@@ -193,7 +193,7 @@ impl Renao {
     pub fn add_folders(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let listed = self.setup.paths();
         let new: Vec<_> = paths.into_iter().filter(|path| path.is_dir() && !listed.contains(path) && !self.is_wanted(path)).collect();
-        if new.is_empty() || self.setup.step != Step::Folders {
+        if new.is_empty() || self.setup.step != Step::Folders || !self.libraries_known() {
             return;
         }
         self.setup.problem = None;
@@ -393,13 +393,22 @@ impl Renao {
                 this.start_syncing(cx);
                 cx.notify();
             }));
+        let start = if self.libraries.failed && self.libraries.list.is_none() {
+            wide_button("load-again", "Try again", Style::Solid).on_click(Self::on(cx, Self::load_libraries_again))
+        } else {
+            start
+        };
         let some = !self.setup.libraries.is_empty();
-        let (title, detail) = if some {
+        let known = some || self.libraries_known();
+        let (title, detail) = if !known {
+            ("Choose what to sync", "Pick from the libraries in your account.")
+        } else if some {
             ("Choose what to sync", "These libraries are in your account.")
         } else {
             ("Choose a folder to sync", "Files in it stay up to date on all your devices.")
         };
         let folders = match () {
+            _ if !known => self.no_libraries_yet(),
             _ if some => self.libraries_to_sync(cx),
             _ if self.setup.folders.is_empty() => self.no_folder(cx),
             _ => self.chosen_folders(cx),
@@ -416,7 +425,7 @@ impl Renao {
             .child(step_heading("2 of 2", title, detail))
             .children(self.problem())
             .child(folders)
-            .child(small_note("You can change this later in Settings."))
+            .child(small_note(if known { "You can change this later in Settings." } else { "You can skip this, and choose later in Settings." }))
             .child(row().gap_2().child(back).child(skip.flex_1()).child(start.flex_1()))
     }
 
