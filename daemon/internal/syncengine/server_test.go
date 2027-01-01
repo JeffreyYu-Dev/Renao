@@ -522,23 +522,29 @@ func (s *memoryServer) Fetch(ctx context.Context, link Link, most int) (sealed [
 	if err := fetching(ctx, most); err != nil {
 		return nil, err
 	}
-	return sealed, s.call(ctx, "fetch", func() error {
+	var name chunks.Name
+	if err := s.call(ctx, "fetch", func() error {
 		var id []byte
 		if _, err := fmt.Sscanf(link.URL, "get %x", &id); err != nil {
 			s.t.Error(err)
 		}
-		name := chunks.Name(id)
+		name = chunks.Name(id)
 		sealed = append([]byte{}, s.bucket[name]...)
 		if len(sealed) == 0 || len(sealed) > most {
 			return ErrRefused
 		}
-		s.fetched[name]++
-		s.bytesOut += int64(len(sealed))
 		if s.damaged[name] {
 			sealed[len(sealed)-1]++
 		}
 		return nil
-	})
+	}); err != nil {
+		return nil, err // it got lost on its way, if it was sent at all
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fetched[name]++
+	s.bytesOut += int64(len(sealed))
+	return sealed, nil
 }
 
 func (s *memoryServer) Listen(ctx context.Context, libraries []string, news func(library string, change int64)) error {
