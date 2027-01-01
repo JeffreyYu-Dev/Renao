@@ -13,6 +13,7 @@ use crate::{
     blocks::{KINDS, is_text},
     data::{BlockKind, File, Place, Sheet},
     dialogs::Dialog,
+    disk_browser::SHOW,
     files::{Folder, Sort},
     notes::{ICONS, PRIVATE, STATUSES, pill_colors, tone_color},
     settings::Tab,
@@ -86,6 +87,9 @@ pub enum Act {
     // A file that finished syncing.
     HistoryOf(PathBuf),
     ShowSynced(PathBuf),
+    // A real folder.
+    OpenFolder(PathBuf),
+    NewFolderAt(PathBuf),
     SaveVersion(usize),
     CopyVersion(usize),
     // Someone on the team.
@@ -167,6 +171,8 @@ pub enum MenuKind {
     Version(usize),
     /// A file that finished syncing.
     Synced(PathBuf),
+    /// A real library.
+    DiskLibrary(PathBuf),
     Person(SharedString),
     Account,
     Team,
@@ -417,6 +423,54 @@ impl Renao {
         }
     }
 
+    /// The same for real files, with what can be done with those.
+    fn disk_items(&self) -> Vec<Entry> {
+        let Some(at) = self.open_path_now() else { return Vec::new() };
+        let chosen = self.chosen_entries();
+        // What isn't here yet can't be changed or opened.
+        let here = chosen.iter().all(|entry| entry.here);
+        let needs_it = |item: Item| Some(if here { item } else { item.off() });
+        let show = |name: &str| Some(item("folder", SHOW, Act::ShowSynced(at.join(name))));
+        let rename = || needs_it(item("pencil", "Rename", Act::Rename).keys("↩"));
+        let duplicate = || needs_it(item("copy", "Duplicate", Act::Duplicate).keys("⌘D"));
+        let move_to = || needs_it(item("folder-input", "Move to…", Act::Move).keys("⇧⌘M"));
+        let delete = |label: String| needs_it(item("trash-2", label, Act::Delete).keys("⌘⌫").danger());
+        match chosen.as_slice() {
+            [folder] if folder.is_folder() => vec![
+                Some(item("folder-open", "Open", Act::Open).keys("⌘O")),
+                needs_it(item("folder-plus", "New folder inside", Act::NewFolderInside)),
+                show(&folder.name),
+                None,
+                rename(),
+                duplicate(),
+                move_to(),
+                delete("Delete".into()),
+            ],
+            [file] => vec![
+                needs_it(item("folder-open", "Open", Act::Open).keys("⌘O")),
+                show(&file.name),
+                Some(item("history", "Version history", Act::Versions).keys("⌘Y")),
+                None,
+                rename(),
+                duplicate(),
+                move_to(),
+                delete("Delete".into()),
+            ],
+            several => vec![
+                needs_it(item("folder-open", format!("Open {} files", several.len()), Act::Open).keys("⌘O")),
+                None,
+                needs_it(item("folder-plus", "New folder with these", Act::NewFolderWith)),
+                move_to(),
+                delete(format!("Delete {} files", several.len())),
+            ],
+        }
+    }
+
+    fn view_items(&self) -> Vec<Entry> {
+        let view = self.picked("view", "List");
+        ["List", "Columns", "Gallery"].map(|v| Some(item("", v, Act::View(v)).check(view == v))).into()
+    }
+
     fn add_to_note_items(&self) -> Vec<Entry> {
         let pages = self.data.notes.iter().filter(|n| n.card.is_none() && n.stages.is_empty()).take(6);
         let mut items: Vec<Entry> = pages.map(|n| Some(self.page_item(&n.id, Act::AddToNote(n.id.clone())))).collect();
@@ -562,10 +616,28 @@ impl Renao {
     /// The width of a menu and what's in it.
     fn items(&self, kind: &MenuKind) -> (f32, Vec<Entry>) {
         let entries = match kind {
+            MenuKind::Files if self.open_path_now().is_some() => self.disk_items(),
             MenuKind::Files => self.file_items(),
+            MenuKind::Empty if let Some(at) = self.open_path_now() => {
+                let sorts = self.sort_items().into_iter().filter(|item| item.as_ref().is_none_or(|item| item.label != "Label"));
+                vec![
+                    Some(item("folder-plus", "New folder", Act::NewFolder).keys("⇧⌘N")),
+                    None,
+                    Some(more("list", "View as", 176., self.view_items())),
+                    Some(more("arrow-down-up", "Sort by", 190., sorts.collect())),
+                    None,
+                    Some(item("folder", SHOW, Act::ShowSynced(at.into()))),
+                ]
+            }
+            MenuKind::DiskLibrary(at) => {
+                let new = item("folder-plus", "New folder", Act::NewFolderAt(at.clone()));
+                vec![
+                    Some(item("folder-open", "Open", Act::OpenFolder(at.clone()))),
+                    Some(if self.is_away(at) { new.off() } else { new }),
+                    Some(item("folder", SHOW, Act::ShowSynced(at.clone()))),
+                ]
+            }
             MenuKind::Empty => {
-                let view = self.picked("view", "List");
-                let views = ["List", "Columns", "Gallery"].map(|v| Some(item("", v, Act::View(v)).check(view == v)));
                 let kept = self.library_at(self.library).at(&self.path).map_or(self.library().local, |f| f.place.local);
                 return (264., vec![
                     Some(item("folder-plus", "New folder", Act::NewFolder).keys("⇧⌘N")),
@@ -573,7 +645,7 @@ impl Renao {
                     Some(item("plus", "Add files…", Act::AddFiles).keys("⌘U")),
                     Some(item("copy", "Paste", Act::Nothing).keys("⌘V").off()),
                     None,
-                    Some(more("list", "View as", 176., views.into())),
+                    Some(more("list", "View as", 176., self.view_items())),
                     Some(more("arrow-down-up", "Sort by", 190., self.sort_items())),
                     None,
                     Some(item("laptop", "Keep folder on this computer", Act::KeepFolder).check(kept)),
@@ -615,10 +687,9 @@ impl Renao {
                 Some(item("trash-2", "Delete for good…", Act::DeleteForGood).danger()),
             ],
             MenuKind::Synced(at) => {
-                let show = if crate::MAC { "Show in Finder" } else { "Show in file manager" };
                 vec![
                     Some(item("history", "Version history", Act::HistoryOf(at.clone())).keys("⌘Y")),
-                    Some(item("folder", show, Act::ShowSynced(at.clone()))),
+                    Some(item("folder", SHOW, Act::ShowSynced(at.clone()))),
                 ]
             }
             &MenuKind::Version(i) => {
@@ -909,7 +980,10 @@ impl Renao {
         if let Some(act) = self.page_shortcut(key) {
             return Some(act);
         }
+        let disk = self.open_path_now().is_some();
         let act = match (command(&key.modifiers), shift, alt, key.key.as_str()) {
+            // Those are only for the sample's files.
+            (true, false, false, "u") | (false, false, false, "space") | (true, false, true, "c") if disk => return None,
             (true, true, false, "n") => return Some(Act::NewFolder),
             (true, false, true, "n") => {
                 let library = self.in_library().then(|| self.library().name.clone());
@@ -932,7 +1006,7 @@ impl Renao {
         }
         let deleted = self.screen == Screen::Deleted
             && (matches!(act, Act::Look | Act::SelectAll) || act == Act::Versions && self.chose_real());
-        let here = self.screen == Screen::Library && (act == Act::SelectAll || !self.selected.is_empty());
+        let here = (disk || self.screen == Screen::Library) && (act == Act::SelectAll || !self.selected.is_empty());
         (here || deleted).then_some(act)
     }
 
@@ -971,10 +1045,15 @@ impl Renao {
         self.menu = None;
         self.open_menu = None;
         self.command = None;
+        if self.is_real() && self.act_on_disk(&act, cx) {
+            return;
+        }
         let first = self.selected.first().cloned();
         let folder = |ui: &Self, name: &SharedString| ui.here().iter().any(|f| f.folder && f.name == *name);
         match act {
             Act::Nothing => {}
+            // Real folders were dealt with before.
+            Act::OpenFolder(_) | Act::NewFolderAt(_) => {}
             Act::Open => match first {
                 Some(name) if self.selected.len() == 1 && folder(self, &name) => {
                     let path = [self.path.as_slice(), &[name]].concat();

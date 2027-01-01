@@ -432,6 +432,8 @@ impl Renao {
     /// Nothing if nobody knows how it goes.
     pub fn sync_changed(&mut self, how: Option<Syncing>) {
         if how.is_none() {
+            // The next news may come from another daemon.
+            self.list_again();
             self.news = News::default();
         }
         self.news.how = how;

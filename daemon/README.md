@@ -83,7 +83,7 @@ crashes. After changing how files are put in place, run it with more seeds, abou
 | `../api`                 | The contract between the daemon and everyone else       |
 | `cmd/daemon`             | Starts the parts and connects them                      |
 | `cmd/renao`              | The command line. It only uses the API                  |
-| `internal/syncengine`    | Notices what changes in the folders, uploads it, and downloads what changes elsewhere. See [Noticing changes](#noticing-changes), [Uploading](#uploading), [Downloading](#downloading), [Two edits](#two-edits) and [History](#history) |
+| `internal/syncengine`    | Notices what changes in the folders, uploads it, and downloads what changes elsewhere. See [Noticing changes](#noticing-changes), [Uploading](#uploading), [Downloading](#downloading), [Two edits](#two-edits), [Files](#files) and [History](#history) |
 | `internal/folders`       | Which folders sync on this computer, for each person, and their libraries |
 | `internal/cloud`         | Calls to the server for syncing, and sending to and fetching from signed links. Makes libraries, and keeps their keys in memory |
 | `internal/chunks`        | Splits files into chunks, names, compresses and encrypts them, and back. No disk or network |
@@ -331,6 +331,27 @@ a side branch of the same file, by itself. So the server has both, and nothing c
 - **If the daemon's database is lost,** files that were edited since they last synced count as changed on two
   computers after the folder is connected again. There's no telling what they were based on.
 
+## Files
+
+The app shows the folders that sync, and changes what's in them, only through the daemon. So one place knows what's
+being downloaded and what the server has. What's changed here is noticed and synced like a change in Finder. None of it
+needs the server.
+
+| File in `syncengine`      | What it does                                                          |
+| ------------------------- | --------------------------------------------------------------------- |
+| `list.go`                 | What's in a folder: read from the disk, with how each file syncs from the database |
+| `change.go`               | Makes, moves, copies and deletes                                       |
+| `copier.go`, `clone_*.go` | Copies contents. On the same disk, the copy takes no space until one of them changes, if the disk can do that |
+
+- **Nothing is ever replaced.** When something is made, moved or copied and its name is taken, it gets a number. Only
+  `RenameFile` says that the name is taken.
+- **Deleting is refused** with `NOT_SENT` if the server doesn't have something as it is here, because then nobody could
+  bring it back. With `for_good` it goes anyway, after the app has asked.
+- **Restoring is refused** until the server knows about the delete, about 2 seconds later. The app's Undo waits for that.
+- **Empty folders don't sync.** They're listed, but nothing about them changes `revision`. The app lists a folder again
+  after changing it, and when somebody comes back to the app.
+- **Each path has its own result.** If one can't be moved, the others still are.
+
 ## History
 
 The server keeps the versions. Nothing about them is in the daemon's database, so without the server there's no
@@ -414,6 +435,9 @@ cost is 4 chunks each time.
 Connecting a folder with 10,000 small files that are all different from the library's, on the same day: 31 MB at its peak, and
 28 MB a minute after they were settled. Taking the other version of all of them peaked at 30 to 36 MB. Settling takes about
 2 ms for each file, on the server.
+
+Listing a folder with 10,000 files for the app, on 2027-01-01: 0.1 s, with the count of everything in it. Doing that 100
+times one after another, right after uploading them, took memory from 28 MB to 33 to 37 MB, with a peak of 52 MB.
 
 Keep it under 15 MB with an empty folder. It may take more with many files, up to about
 75 MB, if it goes down again. The app takes about 39 MB, plus 36 to 55 MB for the pixels of a

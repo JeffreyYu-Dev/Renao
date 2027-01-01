@@ -1,5 +1,7 @@
 //! Everything that opens over the window and asks for something.
 
+use std::path::PathBuf;
+
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, ElementId, ExternalPaths, FontWeight, MouseButton, ObjectFit,
     PathBuilder, PathPromptOptions, SharedString, Stateful, Window, canvas, div, img, point, prelude::*, px,
@@ -9,6 +11,7 @@ use gpui::{
 use crate::{
     Renao, Screen, Toast,
     data::{self, Library, Person, Sheet},
+    disk::{Unsent, lost_words},
     drop::{adding_summary, dropped, landing_zone},
     files::Folder,
     labels::RULE_KINDS,
@@ -36,6 +39,10 @@ pub enum Dialog {
     Merge,
     /// Moves the selection, or puts deleted files back somewhere else.
     Move { back: bool },
+    /// Moves the selected real files.
+    MoveOnDisk,
+    /// Deletes real files, some of which the server doesn't have.
+    DeleteOnDisk { paths: Vec<PathBuf>, unsent: Vec<Unsent> },
     Find,
     CloudFull,
     /// Another file has its name.
@@ -63,6 +70,27 @@ pub enum Dialog {
     Disconnect(usize),
     /// Which libraries a device keeps.
     Keeps(usize),
+}
+
+/// A folder to choose from, in a tree of them. At its end is something about it.
+pub fn tree_line(id: String, depth: usize, open: bool, leaf: bool, on: bool, title: impl Into<SharedString>, about: Div) -> Stateful<Div> {
+    row()
+        .id(SharedString::from(id))
+        .h(px(32.))
+        .pl(px(10. + 20. * depth as f32))
+        .pr_3()
+        .gap_2()
+        .cursor_pointer()
+        .when(on, |d| d.bg(rgb(TINT)))
+        .when(!on, |d| d.hover(|s| s.bg(rgb(SUB))))
+        .child(if leaf {
+            div().size(px(14.)).flex_none().into_any_element()
+        } else {
+            icon(if open { "chevron-down" } else { "chevron-right" }, 14., MUTE).into_any_element()
+        })
+        .child(icon("folder", 16., if on { ACCENT_INK } else { MUTE }))
+        .child(div().flex_1().truncate().child(title.into()))
+        .child(about.flex_none())
 }
 
 /// The colours a new label can have.
@@ -174,7 +202,7 @@ impl Renao {
                 self.picks.remove("add-to");
                 self.picks.remove("add-label");
             }
-            Dialog::Move { .. } => self.fill("find-folder", "", false),
+            Dialog::Move { .. } | Dialog::MoveOnDisk => self.fill("find-folder", "", false),
             Dialog::NewTheme => {
                 let base = self.look.theme(self.look.is_dark(self.system_is_dark)).clone();
                 self.fill("background", &format!("{:06X}", base.colors.get(Token::Bg)), false);
@@ -233,6 +261,7 @@ impl Renao {
             Dialog::NewRule(_) => self.rule_dialog(window, cx),
             Dialog::Merge => self.merge_dialog(cx),
             Dialog::Move { back } => self.move_dialog(back, window, cx),
+            Dialog::MoveOnDisk => self.move_on_disk_dialog(window, cx),
             Dialog::Find => self.find_dialog(cx),
             Dialog::CloudFull => self.cloud_dialog(cx),
             Dialog::NameVersion(file, number) => self.name_version_dialog(&file, number, window, cx),
@@ -247,6 +276,7 @@ impl Renao {
             | Dialog::Remove(_)
             | Dialog::SignOut
             | Dialog::DeleteForGood
+            | Dialog::DeleteOnDisk { .. }
             | Dialog::DeleteNote(_)
             | Dialog::DeleteInUse
             | Dialog::Disconnect(_) => self.question(cx),
@@ -1272,23 +1302,7 @@ impl Renao {
             _ => (about, MUTE),
         };
         let to = at.clone();
-        row()
-            .id(SharedString::from(format!("tree {at:?}")))
-            .h(px(32.))
-            .pl(px(10. + 20. * depth as f32))
-            .pr_3()
-            .gap_2()
-            .cursor_pointer()
-            .when(on, |d| d.bg(rgb(TINT)))
-            .when(!on, |d| d.hover(|s| s.bg(rgb(SUB))))
-            .child(if leaf {
-                div().size(px(14.)).flex_none().into_any_element()
-            } else {
-                icon(if open { "chevron-down" } else { "chevron-right" }, 14., MUTE).into_any_element()
-            })
-            .child(icon("folder", 16., if on { ACCENT_INK } else { MUTE }))
-            .child(div().flex_1().truncate().child(self.folder_name(&at)))
-            .child(text(SMALL, ink, label).flex_none())
+        tree_line(format!("tree {at:?}"), depth, open, leaf, on, self.folder_name(&at), text(SMALL, ink, label))
             .on_click(Self::on(cx, move |this| this.adding_to = to.clone()))
             .into_any_element()
     }
@@ -1586,6 +1600,10 @@ impl Renao {
                 let detail = "It stops getting changes. The files already on it stay there, and everything stays in the cloud. You can connect it again with a code.";
                 (format!("Disconnect {name}?"), detail.into(), "Disconnect".into(), true)
             }
+            Some(Dialog::DeleteOnDisk { paths, unsent }) => {
+                let (title, detail, label) = lost_words(paths, unsent);
+                (title, detail, label, true)
+            }
             Some(Dialog::DeleteForGood) => {
                 let count = self.selected.len();
                 let (it, whose) = if count == 1 { ("it", "its") } else { ("them", "their") };
@@ -1678,6 +1696,7 @@ impl Renao {
                 let what = if let [one] = names.as_slice() { one.to_string() } else { format!("{} files", names.len()) };
                 self.toast = Some(Toast::new("trash-2", format!("{what} deleted for good"), ""));
             }
+            Dialog::DeleteOnDisk { paths, unsent } => self.delete_on_disk(paths, unsent, cx),
             Dialog::DeleteNote(id) => self.delete_note(&id),
             Dialog::DeleteInUse => self.delete_chosen(),
             Dialog::Disconnect(i) => self.disconnect(i),

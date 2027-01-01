@@ -968,7 +968,7 @@ func (p *placer) recoverPut(ctx context.Context, g *ground, in incoming) error {
 	return p.removeOld(ctx, g, in.ID, in.Put.Version, mine.Stat, in.Put.Path)
 }
 
-// clean removes unfinished downloads that nobody needs anymore. What it doesn't know, it
+// clean removes unfinished downloads and copies that nobody needs anymore. What it doesn't know, it
 // leaves alone.
 func (p *placer) clean(ctx context.Context, g *ground) error {
 	names, err := namesIn(g.incoming.root)
@@ -989,6 +989,11 @@ func (p *placer) clean(ctx context.Context, g *ground) error {
 		}
 	}
 	for _, name := range names {
+		if strings.HasPrefix(name, copyPrefix) && !p.copying[name] {
+			if err := g.incoming.root.RemoveAll(name); err != nil {
+				slog.Warn("can't remove what was left of a copy", "folder", p.folder.Path, "err", err)
+			}
+		}
 		if isVersion(name) && !needed[name] {
 			if err := g.incoming.root.Remove(name); err != nil {
 				slog.Warn("can't remove an old download", "folder", p.folder.Path, "err", err)

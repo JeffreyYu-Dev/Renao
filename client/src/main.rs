@@ -5,6 +5,8 @@ mod daemon;
 mod data;
 mod devices;
 mod dialogs;
+mod disk;
+mod disk_browser;
 mod drop;
 mod files;
 mod fixes;
@@ -35,6 +37,7 @@ use command::Command;
 use daemon::Daemon;
 use data::{Adding, Data};
 use dialogs::Dialog;
+use disk::{Back, Disk};
 use drop::Dropping;
 use files::{Folder, Sort};
 use gpui::{
@@ -112,6 +115,8 @@ impl AssetSource for Assets {
 enum Screen {
     Home,
     AllFiles,
+    /// A real folder, by its path. `Library` is one of the sample's.
+    Folder(std::path::PathBuf),
     Library,
     History,
     Versions(SharedString),
@@ -178,12 +183,30 @@ struct Snapshot {
     labels: Option<(Vec<data::Label>, Vec<data::Rule>, Vec<data::Suggestion>)>,
 }
 
+/// What the message at the bottom can undo.
+enum Undo {
+    Sample(Snapshot),
+    Files(Back),
+}
+
+impl From<Snapshot> for Undo {
+    fn from(before: Snapshot) -> Self {
+        Self::Sample(before)
+    }
+}
+
+impl From<Back> for Undo {
+    fn from(back: Back) -> Self {
+        Self::Files(back)
+    }
+}
+
 /// A message at the bottom of the window, for a few seconds.
 struct Toast {
     icon: &'static str,
     title: SharedString,
     detail: SharedString,
-    undo: Option<Snapshot>,
+    undo: Option<Undo>,
     timer: Option<Task<()>>,
 }
 
@@ -194,8 +217,8 @@ impl Toast {
         Self { icon, title: title.into(), detail: detail.into(), undo: None, timer: None }
     }
 
-    fn with_undo(mut self, undo: Snapshot) -> Self {
-        self.undo = Some(undo);
+    fn with_undo(mut self, undo: impl Into<Undo>) -> Self {
+        self.undo = Some(undo.into());
         self
     }
 }
@@ -207,6 +230,7 @@ struct Renao {
     news: News,
     page: history::Page,
     libraries: libraries::Libraries,
+    disk: Disk,
     /// The file with two edits that the user chooses for.
     edits: Option<fixes::Edits>,
     /// Why a file can't have the name that was typed.
@@ -300,6 +324,14 @@ impl Renao {
             cx.notify();
         })
         .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            // Folders may have been made in another app. The daemon has no news about empty ones.
+            if window.is_window_active() {
+                this.list_again();
+                cx.notify();
+            }
+        })
+        .detach();
         let input = |id| (id, Input { focus: cx.focus_handle(), text: String::new(), all: false });
         let mut inputs: HashMap<_, _> = INPUTS.map(input).into();
         inputs.get_mut("search").unwrap().text = data.search.query.clone();
@@ -309,6 +341,7 @@ impl Renao {
             news: News::default(),
             page: history::Page::default(),
             libraries: libraries::Libraries::default(),
+            disk: Disk::default(),
             edits: None,
             name_problem: None,
             #[cfg(test)]
@@ -492,13 +525,18 @@ impl Renao {
         Snapshot { files, deleted, ..Default::default() }
     }
 
-    fn undo(&mut self) {
+    fn undo(&mut self, cx: &mut Context<Self>) {
         fn put<T>(place: &mut T, old: Option<T>) {
             if let Some(old) = old {
                 *place = old;
             }
         }
-        if let Some(before) = self.toast.take().and_then(|t| t.undo) {
+        let before = match self.toast.take().and_then(|t| t.undo) {
+            Some(Undo::Files(back)) => return self.undo_on_disk(back, cx),
+            Some(Undo::Sample(before)) => Some(before),
+            None => None,
+        };
+        if let Some(before) = before {
             put(&mut self.data.groups, before.files);
             put(&mut self.data.deleted, before.deleted);
             put(&mut self.data.notes, before.notes);
@@ -750,6 +788,7 @@ impl Renao {
     /// Return was pressed in a field.
     fn submit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
+            "naming" if self.open_path_now().is_some() => self.finish_naming_on_disk(cx),
             "naming" => self.finish_naming(),
             "reply" => self.send_reply(),
             "invite" => self.act(Act::Invite, window, cx),
@@ -785,7 +824,10 @@ impl Renao {
             .child(name(toast.title.clone()))
             .when(!toast.detail.is_empty(), |d| d.child(text(NOTE, MUTE, toast.detail.clone())))
             .when(toast.undo.is_some(), |d| {
-                d.child(button("undo", None, "Undo", Style::Outline).on_click(Self::on(cx, Self::undo)))
+                d.child(button("undo", None, "Undo", Style::Outline).on_click(cx.listener(|this, _, _, cx| {
+                    this.undo(cx);
+                    cx.notify();
+                })))
             })
             .child(
                 icon_button("toast-close", "x", MUTE)
@@ -834,10 +876,12 @@ impl Render for Renao {
         if !cx.has_active_drag() {
             self.dropping = None;
             self.over = None;
+            self.disk.over = None;
             self.setup.over = None;
         }
         self.refresh_page(cx);
         self.refresh_libraries(cx);
+        self.refresh_folders(cx);
         if let Some(toast) = self.toast.as_mut().filter(|t| t.timer.is_none()) {
             toast.timer = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(TOAST).await;
@@ -892,7 +936,9 @@ impl Render for Renao {
 
         let screen = match self.screen.clone() {
             Screen::Home => self.home(cx),
+            Screen::AllFiles if self.is_real() => self.disk_libraries(cx),
             Screen::AllFiles => self.all_files(cx),
+            Screen::Folder(at) => self.disk_folder(&at, window, cx),
             Screen::Library => self.files(window, cx),
             Screen::History => self.history(cx),
             Screen::Versions(file) => self.versions(&file, cx),
@@ -914,7 +960,9 @@ impl Render for Renao {
         // Each page gets its own id, and with it its own scroll position. The
         // columns of one library are one page.
         let in_columns = self.picked("view", "List") == "Columns";
-        let page = match self.screen {
+        let page = match &self.screen {
+            Screen::Folder(at) if in_columns => format!("{:?}", self.way_to(at).first()),
+            Screen::Folder(at) => format!("{at:?}"),
             Screen::Library if !in_columns => format!("{:?}{:?}", self.library, self.path),
             _ => format!("{:?}{:?}", self.screen, self.library),
         };

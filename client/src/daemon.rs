@@ -18,11 +18,12 @@ use tonic::{
 };
 
 use proto::{
-    folder_service_client::FolderServiceClient, history_service_client::HistoryServiceClient,
+    file_service_client::FileServiceClient, folder_service_client::FolderServiceClient, history_service_client::HistoryServiceClient,
     library_service_client::LibraryServiceClient, session_service_client::SessionServiceClient,
     sync_service_client::SyncServiceClient,
 };
 
+pub mod files;
 pub mod sync;
 
 mod proto {
@@ -103,6 +104,8 @@ pub enum Error {
     BadName,
     /// This computer is too full.
     NoRoom,
+    /// The disk doesn't let the daemon do that.
+    NotAllowed,
     /// The daemon's log says why.
     Failed,
 }
@@ -137,6 +140,7 @@ struct Connection {
     libraries: LibraryServiceClient<Channel>,
     sync: SyncServiceClient<Channel>,
     history: HistoryServiceClient<Channel>,
+    files: FileServiceClient<Channel>,
 }
 
 impl Daemon {
@@ -250,6 +254,7 @@ impl Daemon {
                 libraries: LibraryServiceClient::new(channel.clone()),
                 sync: SyncServiceClient::new(channel.clone()),
                 history: HistoryServiceClient::new(channel.clone()),
+                files: FileServiceClient::new(channel.clone()),
                 client: SessionServiceClient::new(channel),
                 runtime,
             }
@@ -271,6 +276,7 @@ impl Daemon {
                 Code::AlreadyExists => Error::Taken,
                 Code::InvalidArgument => Error::BadName,
                 Code::ResourceExhausted => Error::NoRoom,
+                Code::PermissionDenied => Error::NotAllowed,
                 _ => Error::Failed,
             }),
             Err(_) => Err(Error::Failed),
@@ -392,9 +398,11 @@ pub mod tests {
             history_service_server::HistoryServiceServer,
             library_service_server::LibraryServiceServer,
             session,
+            file_service_server::FileServiceServer,
             session_service_server::{SessionService, SessionServiceServer},
             sync_service_server::SyncServiceServer,
         },
+        files::tests::Disk,
         sync::tests::Account,
         *,
     };
@@ -411,6 +419,8 @@ pub mod tests {
         pub user: Arc<Mutex<Ada>>,
         /// What syncs, and what was asked about it.
         pub account: Arc<Mutex<Account>>,
+        /// The files in the folders that sync, and what was done with them.
+        pub disk: Arc<Mutex<Disk>>,
         /// Nobody has chosen folders on this computer yet.
         new_here: bool,
     }
@@ -577,7 +587,8 @@ pub mod tests {
                 .add_service(FolderServiceServer::new(self.clone()))
                 .add_service(LibraryServiceServer::new(self.clone()))
                 .add_service(SyncServiceServer::new(self.clone()))
-                .add_service(HistoryServiceServer::new(self.clone()));
+                .add_service(HistoryServiceServer::new(self.clone()))
+                .add_service(FileServiceServer::new(self.clone()));
             runtime.spawn(server.serve_with_incoming(UnixListenerStream::new(listener)));
             runtime
         }

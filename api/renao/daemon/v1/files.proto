@@ -1,0 +1,172 @@
+// The files in the folders that sync, as they are on this computer, and what somebody
+// does with them. All paths are full ones.
+//
+// Add fields and calls freely, but never reuse or renumber them: an app and a
+// daemon of different ages have to understand each other.
+
+syntax = "proto3";
+
+package renao.daemon.v1;
+
+import "renao/daemon/v1/sync.proto";
+
+option go_package = "daemon/internal/api/daemonv1";
+
+// None of these calls need the server. They fail with NOT_FOUND if the path isn't in a folder that
+// syncs, or if there's no such folder, and with FAILED_PRECONDITION if the folder that syncs isn't
+// there, such as on a drive that isn't connected. PERMISSION_DENIED is a folder that the disk doesn't
+// let the daemon read or change.
+//
+// What they change is noticed and synced like any other change.
+service FileService {
+  // Lists what's directly in a folder, in parts and in no order, then ends. Ask again when the
+  // revision of WatchSync is another one, and after changing something: an empty folder doesn't
+  // sync, so a new one doesn't change the revision.
+  rpc ListFolder(ListFolderRequest) returns (stream ListFolderResponse);
+
+  // Counts everything in a folder, at any depth.
+  rpc GetTotals(GetTotalsRequest) returns (GetTotalsResponse);
+
+  // Makes a folder. If its name is taken, it gets a number.
+  rpc MakeFolder(MakeFolderRequest) returns (MakeFolderResponse);
+
+  // Moves files and folders into another folder, also of another library. If a name is taken there,
+  // the one that comes gets a number. To rename something, use RenameFile.
+  rpc MoveFiles(MoveFilesRequest) returns (MoveFilesResponse);
+
+  // Copies files and folders, also into the folder they're in. Names are as with MoveFiles.
+  rpc CopyFiles(CopyFilesRequest) returns (CopyFilesResponse);
+
+  // Deletes files and folders. What the server has can be restored for 30 days.
+  rpc DeleteFiles(DeleteFilesRequest) returns (DeleteFilesResponse);
+}
+
+message ListFolderRequest {
+  string path = 1;
+}
+
+message ListFolderResponse {
+  repeated FolderEntry entries = 1;
+}
+
+message FolderEntry {
+  string name = 1;
+  bool folder = 2;
+  // Of all files in it, if it's a folder.
+  int64 size = 3;
+  // When it last changed, in seconds since 1970. For a folder that's its latest file, and 0 if it
+  // has none.
+  int64 modified_at = 4;
+  // It's on this computer. If not, it's still to come from the server.
+  bool here = 5;
+
+  // Only for files.
+  FileState state = 6;
+  // Why, if the state is WAITING.
+  WaitReason waiting = 7;
+
+  // Only for folders. They count files at any depth.
+  int64 files = 8;
+  // Those that aren't on the server as they are here, with those that wait.
+  int64 to_upload = 9;
+  // Those that the server has a newer version of, or that aren't here yet.
+  int64 to_download = 10;
+  // Those that somebody has to do something about, or that are tried again later.
+  int64 waiting_files = 11;
+}
+
+enum FileState {
+  FILE_STATE_UNSPECIFIED = 0;
+  // The same here and on the server.
+  FILE_STATE_SYNCED = 1;
+  FILE_STATE_TO_UPLOAD = 2;
+  FILE_STATE_TO_DOWNLOAD = 3;
+  // It can't be uploaded or downloaded for now.
+  FILE_STATE_WAITING = 4;
+  FILE_STATE_TWO_EDITS = 5;
+}
+
+message GetTotalsRequest {
+  string path = 1;
+}
+
+message GetTotalsResponse {
+  // Only what's on this computer.
+  int64 files = 1;
+  int64 size = 2;
+  // When a file last changed, in seconds since 1970. 0 if there are none.
+  int64 modified_at = 3;
+  int64 to_upload = 4;
+  int64 to_download = 5;
+  int64 waiting_files = 6;
+}
+
+message MakeFolderRequest {
+  // The folder to make it in.
+  string folder = 1;
+  // INVALID_ARGUMENT is a name that no folder can have.
+  string name = 2;
+}
+
+message MakeFolderResponse {
+  // Where it is.
+  string path = 1;
+}
+
+message MoveFilesRequest {
+  repeated string paths = 1;
+  // The folder to move them to.
+  string folder = 2;
+}
+
+message MoveFilesResponse {
+  // One for each path, in the same order.
+  repeated FileResult results = 1;
+}
+
+message CopyFilesRequest {
+  repeated string paths = 1;
+  // The folder to copy them to.
+  string folder = 2;
+}
+
+message CopyFilesResponse {
+  // One for each path, in the same order.
+  repeated FileResult results = 1;
+}
+
+message DeleteFilesRequest {
+  repeated string paths = 1;
+  // Also delete what the server doesn't have as it is here. Nobody can restore that.
+  bool for_good = 2;
+}
+
+message DeleteFilesResponse {
+  // One for each path, in the same order.
+  repeated FileResult results = 1;
+}
+
+// FileResult is what became of one of the files or folders in a request.
+message FileResult {
+  string path = 1;
+  // Where it is now, or where its copy is. Empty after deleting it.
+  string now = 2;
+  FileProblem problem = 3;
+  // How many files the server doesn't have, if the problem is NOT_SENT.
+  int64 not_sent = 4;
+}
+
+enum FileProblem {
+  FILE_PROBLEM_UNSPECIFIED = 0;
+  FILE_PROBLEM_NOT_THERE = 1;
+  // The disk doesn't allow it, or the daemon may not read or write there. A part of a folder may be
+  // done.
+  FILE_PROBLEM_NOT_ALLOWED = 2;
+  // A folder can't go into itself.
+  FILE_PROBLEM_INTO_ITSELF = 3;
+  FILE_PROBLEM_NO_ROOM = 4;
+  // Deleting it would lose something for good, so nothing was deleted. See for_good.
+  FILE_PROBLEM_NOT_SENT = 5;
+  // Somebody changed it meanwhile. That's still there.
+  FILE_PROBLEM_CHANGED = 6;
+}

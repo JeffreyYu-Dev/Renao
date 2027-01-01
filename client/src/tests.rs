@@ -14,7 +14,11 @@ use crate::{
     libraries,
     Assets, Naming, Renao, Screen, bind_keys,
     blocks::Line,
-    daemon::{self, Daemon, Failure, Folders, Provider, Session, State, User, sync::Reason},
+    daemon::{
+        self, Daemon, Error, Failure, Folders, Provider, Session, State, User,
+        files::{Counts, Entry, FileState, Kind, Trouble},
+        sync::Reason,
+    },
     data::{self, BlockKind, Data, Sheet},
     dialogs::Dialog,
     files::Sort,
@@ -72,11 +76,15 @@ impl Ui {
     }
 
     fn change<R>(&mut self, f: impl FnOnce(&mut Renao) -> R) -> R {
+        self.update(|ui, _| f(ui))
+    }
+
+    fn update<R>(&mut self, f: impl FnOnce(&mut Renao, &mut gpui::Context<Renao>) -> R) -> R {
         let result = self
             .window
             .update(&mut self.cx, |ui, _, cx| {
                 cx.notify();
-                f(ui)
+                f(ui, cx)
             })
             .unwrap();
         self.draw();
@@ -733,10 +741,10 @@ fn deleting_can_be_undone_and_put_back() {
     });
     ui.answer();
     ui.save("toast");
-    ui.change(|ui| {
+    ui.update(|ui, cx| {
         assert!(ui.here().iter().all(|f| f.name != "Soil report.docx"));
         assert_ne!(ui.library().files_count, before);
-        ui.undo();
+        ui.undo(cx);
         assert!(ui.here().iter().any(|f| f.name == "Soil report.docx"));
         assert_eq!(ui.library().files_count, before);
         ui.selected = names(&["Soil report.docx"]);
@@ -1142,9 +1150,13 @@ impl Syncs {
     }
 
     fn with(fake: daemon::tests::Fake) -> Self {
+        Self::sized(WIDE, fake)
+    }
+
+    fn sized(size: (f32, f32), fake: daemon::tests::Fake) -> Self {
         let folder = daemon::tests::Folder::new();
         let server = fake.serve(&folder.socket());
-        let mut ui = Ui::open(WIDE);
+        let mut ui = Ui::open(size);
         let daemon = folder.daemon();
         ui.window.update(&mut ui.cx, |ui, _, cx| ui.connect(daemon, cx)).unwrap();
         Self { ui, fake, _folder: folder, _server: server }
@@ -1241,6 +1253,104 @@ impl Syncs {
         assert_eq!((toast.title.as_ref(), toast.detail.as_ref()), (title, detail));
     }
 }
+
+const PARK: &str = "/Users/priya/Renao/Harbour Park";
+const DRAWINGS: &str = "/Users/priya/Renao/Harbour Park/Drawings";
+
+fn on_disk(name: &str, size: u64, state: FileState) -> Entry {
+    let now = jiff::Timestamp::now().as_second();
+    Entry { name: name.into(), size, changed: Some(now), here: state != FileState::ToDownload, kind: Kind::File(state) }
+}
+
+fn folder_on_disk(name: &str, size: u64, counts: Counts) -> Entry {
+    Entry { kind: Kind::Folder(counts), ..on_disk(name, size, FileState::Synced) }
+}
+
+/// Three libraries with the files that the designs show, one of them on a drive that isn't there.
+impl Syncs {
+    fn with_files(size: (f32, f32)) -> Self {
+        let mut app = Self::sized(size, daemon::tests::Fake::default());
+        app.ui.until(|ui| ui.screen == Screen::Home && ui.news.how.is_some());
+        app.ui.change(|ui| ui.libraries.home = "/Users/priya".into());
+        let all = |files| Counts { files, ..Counts::default() };
+        app.disk(|disk| {
+            use FileState::*;
+            disk.put(PARK, vec![
+                folder_on_disk("Drawings", 2_100_000_000, Counts { files: 18, to_upload: 3, ..Counts::default() }),
+                folder_on_disk("Drone footage", 18_400_000_000, Counts { files: 6, to_download: 5, ..Counts::default() }),
+                folder_on_disk("Reference photos", 3_600_000_000, all(140)),
+                on_disk("Contractor invoice 0418.pdf", 340_000, Synced),
+                on_disk("Night lighting sketch.psd", 96_000_000, Waits(Reason::Failing)),
+                on_disk("Site survey 2026.pdf", 212_000_000, ToDownload),
+                on_disk("Soil report.docx", 1_200_000, ToDownload),
+            ]);
+            disk.put(DRAWINGS, vec![
+                folder_on_disk("Details", 71_000_000, all(6)),
+                folder_on_disk("Superseded", 1_700_000_000, all(5)),
+                on_disk("Drainage layout.dwg", 36_000_000, Synced),
+                on_disk("Lighting layout.dwg", 41_000_000, Synced),
+                on_disk("Paving setting-out.dwg", 58_000_000, ToUpload),
+                on_disk("Planting plan v7.dwg", 48_000_000, TwoEdits),
+                on_disk("Section through lawn.dwg", 29_000_000, Synced),
+                on_disk("Tree pit detail.pdf", 3_400_000, Synced),
+                on_disk("Walkway option B.dwg", 46_000_000, ToUpload),
+            ]);
+            disk.put(&format!("{DRAWINGS}/Details"), vec![on_disk("Bench.dwg", 2_000_000, Synced)]);
+            disk.put(&format!("{DRAWINGS}/Superseded"), Vec::new());
+            disk.put("/Users/priya/Documents/Plant library", vec![folder_on_disk("Trees", 14_000_000_000, all(1120))]);
+        });
+        app.account(|account| {
+            account.libraries = vec![
+                library("Harbour Park", Some(PARK)),
+                library("Old projects", None),
+                library("Site archive", None),
+            ];
+            for path in LIBRARIES {
+                account.syncs(path.as_ref(), path.starts_with("/Volumes"));
+            }
+        });
+        app._server.block_on(app.fake.sync_only(LIBRARIES.map(String::from).into()));
+        app.ui.until(|ui| ui.data.settings.folders.len() == 3 && ui.news.how.as_ref().is_some_and(|how| how.folders.len() == 3));
+        app.ui.until(|ui| ui.listing(PARK.as_ref()).is_some() && ui.used_here().is_some());
+        app
+    }
+
+    fn disk<R>(&self, change: impl FnOnce(&mut daemon::files::tests::Disk) -> R) -> R {
+        change(&mut self.fake.disk.lock().unwrap())
+    }
+
+    /// Opens a folder and waits until it's listed.
+    fn enter(&mut self, at: &str) {
+        self.ui.change(|ui| ui.open_folder(at.into()));
+        self.ui.until(|ui| ui.listing(at.as_ref()).is_some());
+    }
+
+    /// Lists the open folder again after a test changed what's in it.
+    fn look(&mut self, at: &str, entries: Vec<Entry>) {
+        let n = entries.len();
+        self.disk(|disk| disk.put(at, entries));
+        self.ui.change(|ui| ui.list_again());
+        self.ui.until(|ui| ui.entries(at.as_ref()).len() == n);
+    }
+
+    fn select(&mut self, files: &[&str]) {
+        self.ui.change(|ui| ui.selected = names(files));
+    }
+
+    /// Waits until the daemon was asked to change something, and that it was exactly this.
+    fn did(&mut self, want: &[&str]) {
+        let disk = self.fake.disk.clone();
+        self.ui.until(|_| disk.lock().unwrap().asked.len() >= want.len());
+        assert_eq!(disk.lock().unwrap().asked(), want);
+    }
+
+    fn undo(&mut self) {
+        self.ui.until(|ui| ui.toast.as_ref().is_some_and(|toast| toast.undo.is_some()));
+        self.update(|ui, cx| ui.undo(cx));
+    }
+}
+
+const LIBRARIES: [&str; 3] = [PARK, "/Users/priya/Documents/Plant library", "/Volumes/Work/Photos"];
 
 fn library(name: &str, folder: Option<&str>) -> daemon::sync::Library {
     daemon::sync::Library { id: name.to_lowercase(), name: name.into(), folder: folder.map(Into::into) }
@@ -2225,6 +2335,467 @@ fn libraries_draw() {
     }
 }
 
+impl Ui {
+    fn double_click(&mut self, x: f32, y: f32) {
+        self.click(x, y);
+        let position = point(px(x), px(y));
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        self.send(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 2, first_mouse: false }));
+        self.send(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 2 }));
+    }
+}
+
+fn at_folder(path: &str) -> Screen {
+    Screen::Folder(path.into())
+}
+
+#[test]
+fn real_libraries_open_from_everywhere() {
+    let mut app = Syncs::with_files(WIDE);
+    // In the sidebar, with the mouse.
+    app.ui.click(90., 368.);
+    assert_eq!(app.ui.change(|ui| ui.screen.clone()), at_folder(PARK));
+    // Its chevron shows the folders in it, and one of those opens.
+    app.ui.click(213., 368.);
+    assert!(app.ui.change(|ui| ui.disk.unfolded.contains(std::path::Path::new(PARK))));
+    app.ui.click(90., 398.);
+    assert_eq!(app.ui.change(|ui| ui.screen.clone()), at_folder(DRAWINGS));
+    app.ui.until(|ui| ui.listing(DRAWINGS.as_ref()).is_some());
+    // "Details", with two clicks. One only selects it.
+    app.ui.click(360., 220.);
+    assert_eq!(app.ui.change(|ui| ui.selected.clone()), names(&["Details"]));
+    app.ui.double_click(360., 220.);
+    assert_eq!(app.ui.change(|ui| ui.screen.clone()), at_folder(&format!("{DRAWINGS}/Details")));
+    // The arrow leads back, and the link above the files up.
+    app.ui.click(272., 72.);
+    assert_eq!(app.ui.change(|ui| ui.screen.clone()), at_folder(DRAWINGS));
+    app.ui.click(360., 83.);
+    assert_eq!(app.ui.change(|ui| ui.screen.clone()), at_folder(PARK));
+    // From All files.
+    app.ui.change(|ui| ui.go(Screen::AllFiles));
+    app.ui.click(360., 236.);
+    assert_eq!(app.ui.change(|ui| ui.screen.clone()), at_folder(LIBRARIES[1]));
+}
+
+#[test]
+fn a_real_file_opens() {
+    let mut app = Syncs::with_files(WIDE);
+    app.enter(DRAWINGS);
+    let file = |name: &str| std::path::PathBuf::from(format!("{DRAWINGS}/{name}"));
+    let opened = |app: &mut Syncs| app.ui.change(|ui| std::mem::take(&mut ui.opened));
+    app.ui.double_click(380., 308.);
+    assert_eq!(opened(&mut app), [file("Drainage layout.dwg")]);
+    app.ui.press("cmd-o");
+    assert_eq!(opened(&mut app), [file("Drainage layout.dwg")]);
+    // The button in the panel.
+    app.ui.click(1205., 427.);
+    assert_eq!(opened(&mut app), [file("Drainage layout.dwg")]);
+    app.account(|account| account.versions(&format!("{DRAWINGS}/Drainage layout.dwg"), vec![edit(1, "iMac", false)]));
+    app.ui.press("cmd-y");
+    app.ui.until(|ui| matches!(ui.screen, Screen::Versions(_)));
+
+    // One that isn't here yet can't, and that's said.
+    app.enter(PARK);
+    app.select(&["Soil report.docx"]);
+    for act in [Act::Open, Act::Rename, Act::Duplicate, Act::Move, Act::Delete] {
+        app.ui.act(act);
+        app.toast("Soil report.docx is still syncing", "Try again in a moment");
+    }
+    assert!(opened(&mut app).is_empty() && app.disk(|disk| disk.asked().is_empty()));
+    // What's only for the sample does nothing.
+    app.ui.press("space cmd-u alt-cmd-c");
+    assert!(app.ui.change(|ui| ui.dialog.is_none() && ui.toast.is_none()));
+}
+
+#[test]
+fn real_folders_are_made_and_renamed() {
+    let mut app = Syncs::with_files(WIDE);
+    app.enter(DRAWINGS);
+    app.ui.press("shift-cmd-n");
+    app.ui.write("Photos");
+    app.ui.press("enter");
+    app.did(&[&format!("make {DRAWINGS}/Photos")]);
+    app.ui.until(|ui| ui.selected == names(&["Photos"]) && ui.naming.is_none());
+
+    // With files in it, which can be undone.
+    app.select(&["Drainage layout.dwg", "Tree pit detail.pdf"]);
+    app.ui.act(Act::NewFolderWith);
+    app.ui.write("New");
+    app.ui.press("enter");
+    app.did(&[
+        &format!("make {DRAWINGS}/New"),
+        &format!("move {DRAWINGS}/Drainage layout.dwg, {DRAWINGS}/Tree pit detail.pdf to {DRAWINGS}/New"),
+    ]);
+    app.toast("2 files moved to New", "");
+
+    app.select(&["Drainage layout.dwg"]);
+    app.ui.press("enter");
+    app.ui.write("Drains.dwg");
+    app.ui.press("enter");
+    app.asked(&[&format!("rename {DRAWINGS}/Drainage layout.dwg to Drains.dwg")]);
+    app.ui.until(|ui| ui.selected == names(&["Drains.dwg"]));
+
+    // Names that can't be.
+    for (code, why) in [
+        (tonic::Code::AlreadyExists, "Something else has that name already"),
+        (tonic::Code::InvalidArgument, "It can't be called that"),
+        (tonic::Code::FailedPrecondition, "The disk doesn't allow it"),
+    ] {
+        app.account(|account| account.refuses = Some(code));
+        app.select(&["Lighting layout.dwg"]);
+        app.ui.act(Act::Rename);
+        app.ui.write("x");
+        app.ui.press("enter");
+        app.toast("Couldn't rename Lighting layout.dwg", why);
+    }
+    // Escape leaves it as it is.
+    app.ui.act(Act::Rename);
+    app.ui.press("escape");
+    assert!(app.ui.change(|ui| ui.naming.is_none() && ui.toast.is_none()));
+    app.disk(|disk| (disk.refuses, _) = (Some(tonic::Code::PermissionDenied), disk.asked()));
+    app.ui.press("shift-cmd-n enter");
+    app.toast("Couldn't make Untitled folder", "The disk doesn't allow it");
+}
+
+#[test]
+fn real_files_move_and_go_back() {
+    let mut app = Syncs::with_files(WIDE);
+    app.enter(DRAWINGS);
+    let (file, details) = (format!("{DRAWINGS}/Drainage layout.dwg"), format!("{DRAWINGS}/Details"));
+    // Dragged onto a folder.
+    app.ui.down(MouseButton::Left, 380., 308.);
+    app.ui.drag(380., 290.);
+    app.ui.drag(380., 222.);
+    app.ui.save("wide-real-dragging");
+    app.ui.let_go(380., 222.);
+    app.did(&[&format!("move {file} to {details}")]);
+    app.undo();
+    app.did(&[&format!("move {details}/Drainage layout.dwg to {DRAWINGS}")]);
+
+    // In the dialog, into another library.
+    app.select(&["Drainage layout.dwg", "Tree pit detail.pdf"]);
+    app.ui.press("shift-cmd-m");
+    assert_eq!(app.ui.change(|ui| (ui.dialog.clone(), ui.disk.to.clone())), (Some(Dialog::MoveOnDisk), DRAWINGS.into()));
+    app.ui.save("wide-real-move");
+    // The name that's typed can be in a folder that nobody has looked into yet.
+    app.disk(|disk| disk.put("/Users/priya/Documents/Plant library/Trees", vec![folder_on_disk("Oaks", 5, Counts::default())]));
+    app.ui.write("oak");
+    let oaks = "/Users/priya/Documents/Plant library/Trees";
+    app.ui.until(|ui| ui.entries(oaks.as_ref()).len() == 1);
+    app.ui.save("wide-real-move-find");
+    app.ui.change(|ui| ui.disk.to = format!("{oaks}/Oaks").into());
+    app.ui.click(877., 548.);
+    app.did(&[&format!("move {file}, {DRAWINGS}/Tree pit detail.pdf to {oaks}/Oaks")]);
+    app.toast("2 files moved to Oaks", "");
+
+    // A copy goes again.
+    app.update(|ui, cx| ui.move_on_disk(vec![file.clone().into()], details.clone().into(), true, cx));
+    app.did(&[&format!("copy {file} to {details}")]);
+    app.undo();
+    app.did(&[&format!("delete {details}/Drainage layout.dwg for good")]);
+    app.select(&["Drainage layout.dwg"]);
+    app.ui.press("cmd-d");
+    app.did(&[&format!("copy {file} to {DRAWINGS}")]);
+
+    // Nothing happens where it is already, or for a folder in itself.
+    app.update(|ui, cx| {
+        ui.move_on_disk(vec![file.clone().into()], DRAWINGS.into(), false, cx);
+        ui.move_on_disk(vec![details.clone().into()], format!("{details}/More").into(), false, cx);
+    });
+    for (trouble, why) in [
+        (Trouble::NoRoom, "There isn't enough space on that drive"),
+        (Trouble::NotThere, "It isn't there any more"),
+        (Trouble::NotAllowed, "The disk doesn't allow it"),
+        (Trouble::Changed, "It was changed just now"),
+    ] {
+        app.disk(|disk| disk.fails(Some(trouble)));
+        app.update(|ui, cx| ui.move_on_disk(vec![file.clone().into()], details.clone().into(), false, cx));
+        app.ui.until(|ui| ui.toast.is_some());
+        assert!(app.ui.change(|ui| ui.toast.as_ref().is_some_and(|toast| toast.undo.is_none())));
+        app.toast("Couldn't move Drainage layout.dwg", why);
+    }
+    assert_eq!(app.disk(|disk| disk.asked().len()), 4);
+}
+
+#[test]
+fn real_files_are_deleted_and_put_back() {
+    let mut app = Syncs::with_files(WIDE);
+    app.enter(DRAWINGS);
+    let gone = |name: &str, at| daemon::sync::Deleted { folder: PARK.into(), path: format!("Drawings/{name}"), size: 1, at, gone_at: i64::MAX };
+    // An earlier file with that name was deleted before. That one stays deleted.
+    app.account(|account| account.deleted(vec![gone("Tree pit detail.pdf", 1)]));
+    app.select(&["Drainage layout.dwg", "Tree pit detail.pdf"]);
+    app.ui.press("cmd-backspace");
+    app.did(&[&format!("delete {DRAWINGS}/Drainage layout.dwg, {DRAWINGS}/Tree pit detail.pdf")]);
+    app.ui.until(|ui| ui.toast.is_some());
+    app.ui.save("wide-real-deleted");
+    let toast = app.ui.change(|ui| ui.toast.as_ref().map(|toast| (toast.title.clone(), toast.detail.clone())));
+    assert_eq!(toast, Some(("2 files deleted".into(), "You can put them back for 30 days".into())));
+    app.undo();
+    app.ui.wait(600);
+    assert!(app.account(|account| account.asked.is_empty()));
+    // The server hears about one, and then about the other.
+    app.account(|account| account.deleted(vec![gone("Tree pit detail.pdf", 1), gone("Drainage layout.dwg", 5)]));
+    app.listed(|ui| ui.toast.is_none());
+    for _ in 0..500 {
+        app.ui.wait(600);
+        if app.account(|account| !account.asked.is_empty()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.asked(&[&format!("restore {DRAWINGS}/Drainage layout.dwg 0")]);
+    app.account(|account| account.deleted(vec![gone("Tree pit detail.pdf", 7)]));
+    app.listed(|ui| ui.toast.is_some());
+    app.asked(&[&format!("restore {DRAWINGS}/Tree pit detail.pdf 0")]);
+    app.toast("2 files put back", "");
+
+    // Offline there's nothing to bring back yet.
+    app.account(|account| account.now(|how| how.offline = true));
+    app.ui.until(|ui| !ui.data.online);
+    app.select(&["Drainage layout.dwg", "Tree pit detail.pdf"]);
+    app.ui.press("cmd-backspace");
+    app.ui.until(|ui| ui.toast.is_some());
+    app.ui.save("wide-real-deleted-offline");
+    assert!(app.ui.change(|ui| ui.toast.as_ref().is_some_and(|toast| toast.undo.is_none())));
+    app.toast("2 files deleted", "You can put them back once you're online");
+}
+
+#[test]
+fn deleting_what_isnt_backed_up_asks_first() {
+    let mut app = Syncs::with_files(WIDE);
+    app.enter(DRAWINGS);
+    _ = app.disk(|disk| disk.asked());
+    app.select(&["Drainage layout.dwg", "Section through lawn.dwg", "Walkway option B.dwg"]);
+    app.ui.press("cmd-backspace");
+    assert!(app.ui.change(|ui| matches!(ui.dialog, Some(Dialog::DeleteOnDisk { .. }))));
+    app.ui.save("wide-real-delete");
+    app.ui.press("escape");
+    assert!(app.disk(|disk| disk.asked().is_empty()));
+    app.ui.press("cmd-backspace");
+    app.ui.answer();
+    app.did(&[&format!("delete {DRAWINGS}/Drainage layout.dwg, {DRAWINGS}/Section through lawn.dwg, {DRAWINGS}/Walkway option B.dwg for good")]);
+    app.toast("3 files deleted", "You can put 2 of them back for 30 days");
+
+    // The daemon knows better than the list.
+    app.disk(|disk| disk.fails(Some(Trouble::NotSent(1))));
+    app.select(&["Drainage layout.dwg"]);
+    app.ui.press("cmd-backspace");
+    app.ui.until(|ui| matches!(&ui.dialog, Some(Dialog::DeleteOnDisk { unsent, .. }) if unsent.len() == 1 && !unsent[0].folder));
+    app.did(&[&format!("delete {DRAWINGS}/Drainage layout.dwg")]);
+    app.disk(|disk| disk.fails(None));
+    app.ui.answer();
+    app.did(&[&format!("delete {DRAWINGS}/Drainage layout.dwg for good")]);
+    app.toast("Drainage layout.dwg deleted", "");
+}
+
+#[test]
+fn an_empty_folder_that_was_deleted_is_made_again() {
+    let mut app = Syncs::with_files(WIDE);
+    app.look(PARK, vec![folder_on_disk("Empty", 0, Counts::default())]);
+    app.enter(PARK);
+    app.ui.save("wide-real-empty-folder");
+    app.select(&["Empty"]);
+    app.ui.press("cmd-backspace");
+    app.did(&[&format!("delete {PARK}/Empty")]);
+    app.undo();
+    app.did(&[&format!("make {PARK}/Empty")]);
+    app.toast("Empty is back in Harbour Park", "");
+}
+
+#[test]
+fn a_folder_that_goes_away_closes() {
+    let mut app = Syncs::with_files(WIDE);
+    let details = format!("{DRAWINGS}/Details");
+    app.enter(&details);
+    app.disk(|disk| _ = disk.folders.remove(&details));
+    app.ui.change(|ui| ui.list_again());
+    app.ui.until(|ui| ui.screen == at_folder(DRAWINGS));
+    // The library stops syncing.
+    app._server.block_on(app.fake.sync_only(vec![LIBRARIES[1].into()]));
+    app.ui.until(|ui| ui.screen == Screen::AllFiles);
+    // News from the daemon lists everything again, after a little while.
+    app.enter(LIBRARIES[1]);
+    app.disk(|disk| disk.put(LIBRARIES[1], vec![on_disk("New.pdf", 1, FileState::Synced)]));
+    app.account(|account| account.now(|how| how.revision += 1));
+    app.listed(|ui| ui.entries(LIBRARIES[1].as_ref()).iter().any(|entry| entry.name == "New.pdf"));
+}
+
+#[test]
+fn real_files_are_forgotten_after_signing_out() {
+    let mut app = Syncs::with_files(WIDE);
+    app.enter(DRAWINGS);
+    app.ui.change(|ui| ui.session_changed(Session { state: State::SignedOut, ..ui.sign_in.session.clone().unwrap() }));
+    assert!(app.ui.change(|ui| ui.screen == Screen::SignIn && ui.entries(DRAWINGS.as_ref()).is_empty() && ui.back.is_empty()));
+}
+
+#[test]
+fn a_library_syncs_here_from_all_files() {
+    let mut app = Syncs::with_files(WIDE);
+    app.ui.change(|ui| ui.go(Screen::AllFiles));
+    app.ui.until(|ui| ui.elsewhere().len() == 2);
+    // "Sync here", next to "Old projects".
+    app.ui.click(1273., 379.);
+    app.ui.until(|ui| ui.elsewhere().len() == 1);
+    assert!(app.folders().iter().any(|folder| folder.ends_with("Old projects")));
+    // A new folder could be the one that's left, and Cancel leads back here and not to Settings.
+    app.update(|ui, cx| ui.add_sync_folders(vec!["/Users/priya/New".into()], cx));
+    assert_eq!(app.ui.change(|ui| ui.dialog.clone()), Some(Dialog::WhichLibrary));
+    app.ui.press("escape");
+    assert!(app.ui.change(|ui| ui.dialog.is_none() && ui.screen == Screen::AllFiles));
+}
+
+#[test]
+fn real_files_are_narrowed_down_and_sorted() {
+    let mut app = Syncs::with_files(WIDE);
+    app.enter(DRAWINGS);
+    let shown = |app: &mut Syncs| app.ui.change(|ui| ui.shown_entries(DRAWINGS.as_ref()).map(|entry| entry.name.clone()).collect::<Vec<_>>());
+    // "Not backed up"
+    app.ui.click(384., 139.);
+    assert_eq!(shown(&mut app), ["Paving setting-out.dwg", "Planting plan v7.dwg", "Walkway option B.dwg"]);
+    // ⌘A takes only those that show, and nothing happens to files that another filter hides.
+    app.ui.press("cmd-a");
+    assert_eq!(app.ui.change(|ui| ui.selected.len()), 3);
+    // "Not here yet"
+    app.ui.click(500., 139.);
+    assert!(shown(&mut app).is_empty());
+    app.ui.press("cmd-backspace");
+    assert!(app.ui.change(|ui| ui.chosen_entries().is_empty() && ui.dialog.is_none()));
+    app.ui.save("wide-real-no-match");
+    app.ui.click(290., 139.);
+    // A click beside the files lets go of them.
+    app.ui.click(600., 720.);
+    assert!(app.ui.change(|ui| ui.selected.is_empty()));
+    // "Name" turns the order around, and "Status" puts what needs somebody first.
+    app.ui.click(290., 178.);
+    assert_eq!(shown(&mut app)[..3], ["Superseded", "Details", "Walkway option B.dwg"]);
+    app.ui.click(993., 178.);
+    assert_eq!(app.ui.change(|ui| ui.sort), (Sort::Status, false));
+    assert_eq!(shown(&mut app)[2], "Planting plan v7.dwg");
+}
+
+#[test]
+fn the_bar_in_a_small_window_works() {
+    let mut app = Syncs::with_files(SMALL);
+    app.enter(DRAWINGS);
+    app.select(&["Drainage layout.dwg"]);
+    app.ui.click(498., 545.);
+    assert_eq!(app.ui.change(|ui| ui.opened.len()), 1);
+    app.select(&["Drainage layout.dwg", "Tree pit detail.pdf"]);
+    app.ui.click(660., 545.);
+    assert_eq!(app.ui.change(|ui| ui.dialog.clone()), Some(Dialog::MoveOnDisk));
+    app.ui.press("escape");
+    app.ui.click(755., 545.);
+    app.did(&[&format!("delete {DRAWINGS}/Drainage layout.dwg, {DRAWINGS}/Tree pit detail.pdf")]);
+}
+
+#[test]
+fn many_real_files_scroll() {
+    let mut app = Syncs::with_files(WIDE);
+    let many: Vec<_> = (0..20_000).map(|i| on_disk(&format!("{i:05}.jpg"), 1000, FileState::Synced)).collect();
+    app.disk(|disk| disk.put(LIBRARIES[1], many));
+    app.ui.change(|ui| ui.open_folder(LIBRARIES[1].into()));
+    app.ui.change(|ui| ui.list_again());
+    app.ui.until(|ui| ui.entries(LIBRARIES[1].as_ref()).len() == 20_000);
+    for view in ["List", "Columns", "Gallery"] {
+        app.ui.act(Act::View(view));
+        let began = std::time::Instant::now();
+        for _ in 0..10 {
+            app.ui.draw();
+        }
+        println!("{view}: {:?} to draw 20,000 files", began.elapsed() / 10);
+    }
+    app.ui.act(Act::View("List"));
+    app.ui.scroll(600., 500., -44_000.);
+    app.ui.click(360., 300.);
+    let chosen = app.ui.change(|ui| ui.selected.clone());
+    assert!(chosen.len() == 1 && chosen[0].as_ref() > "00900.jpg", "{chosen:?}");
+}
+
+fn every_real_screen(size: (f32, f32), kind: &str) {
+    let mut app = Syncs::with_files(size);
+    let save = |app: &mut Syncs, name: &str| app.ui.save(&format!("{kind}-real-{name}"));
+    app.account(|account| account.now(|how| {
+        how.folders[0].changes = 3;
+        how.folders[0].to_download = 1;
+        how.transfers = vec![daemon::sync::tests::transfer(PARK, "Drawings/Paving setting-out.dwg", false, 72), daemon::sync::tests::transfer(PARK, "Site survey 2026.pdf", true, 35)];
+    }));
+    app.ui.until(|ui| ui.news.how.as_ref().is_some_and(|how| how.transfers.len() == 2));
+    app.ui.change(|ui| ui.go(Screen::AllFiles));
+    app.ui.until(|ui| ui.elsewhere().len() == 2);
+    save(&mut app, "all-files");
+    app.ui.change(|ui| _ = ui.disk.unfolded.insert(PARK.into()));
+    app.enter(PARK);
+    save(&mut app, "library");
+    app.ui.change(|ui| ui.open_menu_at(MenuKind::DiskLibrary(PARK.into()), 90., 368.));
+    save(&mut app, "library-menu");
+    app.select(&["Soil report.docx"]);
+    save(&mut app, "not-here");
+    app.enter(DRAWINGS);
+    app.select(&["Drainage layout.dwg"]);
+    for view in ["Columns", "Gallery", "List"] {
+        app.ui.act(Act::View(view));
+        app.select(&["Drainage layout.dwg"]);
+        save(&mut app, view);
+        app.ui.act(Act::NewFolder);
+        save(&mut app, &format!("{view}-new-folder"));
+        app.ui.press("escape");
+        app.ui.act(Act::Rename);
+        save(&mut app, &format!("{view}-rename"));
+        app.ui.press("escape");
+    }
+    for (name, files) in [("file", &["Drainage layout.dwg"][..]), ("folder", &["Details"]), ("several", &["Drainage layout.dwg", "Section through lawn.dwg", "Walkway option B.dwg"])] {
+        app.select(files);
+        app.ui.change(|ui| ui.open_menu_at(MenuKind::Files, 480., 300.));
+        save(&mut app, &format!("menu-{name}"));
+        app.ui.press("escape");
+        save(&mut app, &format!("chosen-{name}"));
+    }
+    app.ui.change(|ui| ui.open_menu_at(MenuKind::Empty, 480., 300.));
+    save(&mut app, "menu-empty");
+    app.ui.press("escape");
+    app.ui.act(Act::Delete);
+    save(&mut app, "delete");
+    app.ui.press("escape");
+    app.enter(&format!("{DRAWINGS}/Superseded"));
+    save(&mut app, "empty");
+    app.ui.change(|ui| ui.open_folder(LIBRARIES[2].into()));
+    save(&mut app, "away");
+    app.disk(|disk| disk.refuses = Some(tonic::Code::PermissionDenied));
+    app.enter(&format!("{DRAWINGS}/Details"));
+    app.ui.until(|ui| ui.listing(format!("{DRAWINGS}/Details").as_ref()).is_some_and(|listing| listing.entries == Err(Error::NotAllowed)));
+    save(&mut app, "not-allowed");
+    app.disk(|disk| disk.refuses = Some(tonic::Code::Internal));
+    app.ui.change(|ui| ui.open_folder(format!("{PARK}/Drone footage").into()));
+    save(&mut app, "opening");
+    app.disk(|disk| disk.refuses = None);
+
+    app.account(|account| account.refuses = Some(tonic::Code::Unavailable));
+    app.ui.change(|ui| {
+        ui.libraries.list = None;
+        ui.go(Screen::AllFiles);
+    });
+    app.ui.until(|ui| ui.libraries.failed);
+    save(&mut app, "cant-load");
+    app.account(|account| account.refuses = None);
+    app._server.block_on(app.fake.sync_only(Vec::new()));
+    app.ui.until(|ui| ui.data.settings.folders.is_empty());
+    app.account(|account| account.libraries.clear());
+    app.ui.change(|ui| ui.load_libraries_again());
+    app.ui.until(|ui| ui.libraries.list.as_ref().is_some_and(Vec::is_empty));
+    save(&mut app, "no-libraries");
+}
+
+#[test]
+fn real_screens_draw_wide() {
+    every_real_screen(WIDE, "wide");
+}
+
+#[test]
+fn real_screens_draw_small() {
+    every_real_screen(SMALL, "small");
+}
+
 fn nothing_chosen() -> Folders {
     Folders { paths: Vec::new(), chosen: false, user: None }
 }
@@ -2779,13 +3350,13 @@ fn a_note_is_deleted_and_put_back() {
         ui.go(Screen::Deleted);
     });
     ui.save("wide-deleted-note");
-    ui.change(|ui| {
+    ui.update(|ui, cx| {
         ui.selected = names(&["North border"]);
         ui.put_back(None);
         assert_eq!(ui.data.notes.len(), all);
         assert!(ui.note_at("tufted-sedge").is_some());
         ui.delete_note(&"north-border".into());
-        ui.undo();
+        ui.undo(cx);
         assert_eq!(ui.data.notes.len(), all);
         assert!(ui.data.deleted.iter().all(|d| d.notes.is_empty()));
     });
@@ -2918,9 +3489,9 @@ fn devices_connect_and_disconnect() {
     let at = ui.change(|ui| ui.device);
     ui.act(Act::Disconnect(at));
     ui.answer();
-    ui.change(|ui| {
+    ui.update(|ui, cx| {
         assert_eq!(ui.data.devices.len(), count);
-        ui.undo();
+        ui.undo(cx);
         assert_eq!(ui.data.devices.len(), count + 1);
     });
     ui.act(Act::RenameDevice(1));
@@ -2975,9 +3546,9 @@ fn labels_gather_files() {
 
     // A suggestion, and changing one's mind.
     ui.act(Act::Suggest(0, Some("Drafts".into())));
-    ui.change(|ui| {
+    ui.update(|ui, cx| {
         assert_eq!(ui.data.unlabelled.len(), 3);
-        ui.undo();
+        ui.undo(cx);
         assert_eq!(ui.data.unlabelled.len(), 4);
     });
 }
@@ -3013,10 +3584,10 @@ fn labels_are_made_changed_and_deleted() {
     assert_eq!(label_of(&mut ui, "Soil report.docx"), "Customer");
     ui.act(Act::DeleteLabel("Customer".into()));
     assert_eq!(label_of(&mut ui, "Soil report.docx"), "");
-    ui.change(|ui| {
+    ui.update(|ui, cx| {
         assert_eq!(ui.screen, Screen::Labels);
         assert!(ui.data.labels.iter().all(|l| l.name != "Approved"));
-        ui.undo();
+        ui.undo(cx);
         assert!(ui.data.labels.iter().any(|l| l.name == "Approved"));
     });
     assert_eq!(label_of(&mut ui, "Soil report.docx"), "Customer");
@@ -3063,7 +3634,7 @@ fn files_are_dropped_on_a_label() {
     ui.let_go(90., 604.);
     assert_eq!(label_of(&mut ui, "Soil report.docx"), "Finance");
     assert_eq!(label_files(&mut ui, "Finance"), count + 1);
-    ui.change(|ui| ui.undo());
+    ui.update(|ui, cx| ui.undo(cx));
     assert_eq!(label_of(&mut ui, "Soil report.docx"), "In review");
 }
 

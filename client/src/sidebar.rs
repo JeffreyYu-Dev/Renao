@@ -125,7 +125,7 @@ impl Renao {
     pub fn rail(&self, cx: &mut Context<Self>) -> Div {
         let item = |icon_name, label: &'static str, screen: Screen, cx: &mut Context<Self>| {
             // The rail has no libraries, so an open library counts as files.
-            let on = self.at_place(&screen) || screen == Screen::AllFiles && self.in_library();
+            let on = self.at_place(&screen) || screen == Screen::AllFiles && (self.in_library() || self.open_path_now().is_some());
             nav_row(label, on)
                 .size(px(36.))
                 .justify_center()
@@ -194,7 +194,12 @@ impl Renao {
         // Notes have their own tree in place of the libraries.
         let notes = self.at_place(&Screen::Notes);
         let mut libraries: Vec<AnyElement> = if notes { self.notes_tree(cx) } else { Vec::new() };
-        for (g, group) in self.data.groups.iter().enumerate().filter(|_| !notes) {
+        let real = self.is_real();
+        if real && !notes {
+            libraries = self.disk_tree(cx);
+        }
+        let titled = !notes && !(real && libraries.is_empty());
+        for (g, group) in self.data.groups.iter().enumerate().filter(|_| !notes && !real) {
             libraries.push(
                 nav_row(group.name.clone(), false)
                     .when(g > 0, |d| d.mt(px(2.)))
@@ -219,15 +224,19 @@ impl Renao {
             }
         }
 
-        let usage = |icon_name, label, used: String, total: String| {
+        let usage = |icon_name, label, used: String| {
             row()
                 .px(px(8.))
                 .gap(px(10.))
                 .child(icon(icon_name, 14., MUTE))
                 .child(text(SMALL, MUTE, label).flex_1())
-                .child(text(SMALL, MUTE, format!("{used} of {total} GB")))
+                .child(text(SMALL, MUTE, used))
         };
         let data::Storage { computer, cloud } = &self.data.storage;
+        let on_computer = match real {
+            true => self.used_here().unwrap_or_default(),
+            false => format!("{} of {} GB", computer.used, self.data.settings.limit),
+        };
         let user = self.person(&self.data.user);
         let settings = matches!(self.dialog, Some(Dialog::Settings(_)));
         let account_menu = self.viewport.height - px(52.);
@@ -248,7 +257,7 @@ impl Renao {
                     .overflow_y_scroll()
                     .py_3()
                     .child(col().flex_none().gap(px(2.)).children(nav))
-                    .when(!notes, |d| {
+                    .when(titled, |d| {
                         d.child(
                             text(SMALL, MUTE, "Libraries")
                                 .flex_none()
@@ -271,8 +280,8 @@ impl Renao {
                     .border_color(rgb(LINE))
                     // Settings show this too, so a short window gives the room to the libraries.
                     .when(self.viewport.height >= px(640.), |d| {
-                        d.child(usage("laptop", "This computer", computer.used.to_string(), self.data.settings.limit.to_string()))
-                            .child(usage("cloud", "Cloud", data::gb(cloud.used), data::gb(cloud.total)))
+                        d.child(usage("laptop", "This computer", on_computer))
+                            .child(usage("cloud", "Cloud", format!("{} of {} GB", data::gb(cloud.used), data::gb(cloud.total))))
                     })
                     .child(
                         row()
@@ -438,7 +447,7 @@ pub fn nav_row(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
 /// The line from a group to one of its libraries, or from a library to one of
 /// its folders. It fills the row's full height, so it runs unbroken from the
 /// first to the last.
-fn connector(width: f32, at: f32, last: bool) -> Div {
+pub fn connector(width: f32, at: f32, last: bool) -> Div {
     let line = || div().absolute().left(px(at)).top_0().border_color(rgb(LINE2));
     div()
         .relative()

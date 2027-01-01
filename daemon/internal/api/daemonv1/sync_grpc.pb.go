@@ -51,7 +51,7 @@ type SyncServiceClient interface {
 	Settle(ctx context.Context, in *SettleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SettleResponse], error)
 	// Tries what waits again soon, and not only when its time comes. It doesn't wait for how that goes.
 	TryNow(ctx context.Context, in *TryNowRequest, opts ...grpc.CallOption) (*TryNowResponse, error)
-	// Gives a file here another name in the same folder, such as when its name is taken. It never takes
+	// Gives a file or folder here another name in the same folder, such as when its name is taken. It never takes
 	// the name of another one: that's ALREADY_EXISTS. INVALID_ARGUMENT is a name that no file can have, and
 	// FAILED_PRECONDITION is a disk that doesn't allow it.
 	RenameFile(ctx context.Context, in *RenameFileRequest, opts ...grpc.CallOption) (*RenameFileResponse, error)
@@ -194,7 +194,7 @@ type SyncServiceServer interface {
 	Settle(*SettleRequest, grpc.ServerStreamingServer[SettleResponse]) error
 	// Tries what waits again soon, and not only when its time comes. It doesn't wait for how that goes.
 	TryNow(context.Context, *TryNowRequest) (*TryNowResponse, error)
-	// Gives a file here another name in the same folder, such as when its name is taken. It never takes
+	// Gives a file or folder here another name in the same folder, such as when its name is taken. It never takes
 	// the name of another one: that's ALREADY_EXISTS. INVALID_ARGUMENT is a name that no file can have, and
 	// FAILED_PRECONDITION is a disk that doesn't allow it.
 	RenameFile(context.Context, *RenameFileRequest) (*RenameFileResponse, error)

@@ -160,7 +160,7 @@ impl Renao {
     }
 
     /// Opens a file in its own app.
-    fn open_path(&mut self, at: &Path, cx: &mut Context<Self>) {
+    pub fn open_path(&mut self, at: &Path, cx: &mut Context<Self>) {
         #[cfg(test)]
         self.opened.push(at.into());
         #[cfg(not(test))]

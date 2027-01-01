@@ -23,9 +23,9 @@ const (
 	selectEdited = `SELECT server_file FROM edits WHERE folder_id = ? AND server_file > ? AND branch = '' ORDER BY server_file LIMIT ?`
 
 	// The rows of those.
-	isApart = `server_file <> '' AND EXISTS (SELECT 1 FROM edits
-		WHERE edits.folder_id = files.folder_id AND edits.server_file = files.server_file AND edits.branch = '')
-		AND (dir, name) > (?, ?) ORDER BY dir, name LIMIT ?`
+	hasTwoEdits = `server_file <> '' AND EXISTS (SELECT 1 FROM edits
+		WHERE edits.folder_id = files.folder_id AND edits.server_file = files.server_file AND edits.branch = '')`
+	isApart = hasTwoEdits + ` AND (dir, name) > (?, ?) ORDER BY dir, name LIMIT ?`
 )
 
 // setEdits saves which versions of a file somebody has to choose from, or that there's nothing to

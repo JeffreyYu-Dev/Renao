@@ -42,6 +42,9 @@ var whyNot = map[error]codes.Code{
 	syncengine.ErrBadLabel:     codes.InvalidArgument,
 	syncengine.ErrNoSpace:      codes.ResourceExhausted,
 	syncengine.ErrDamaged:      codes.DataLoss,
+	syncengine.ErrNoDir:        codes.NotFound,
+	syncengine.ErrAway:         codes.FailedPrecondition,
+	syncengine.ErrNotAllowed:   codes.PermissionDenied,
 }
 
 func answerHistory(what string, err error) error {

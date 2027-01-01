@@ -6,7 +6,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"path"
-	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -20,8 +21,8 @@ var (
 	ErrCantRename = errors.New("the file can't be renamed here")
 )
 
-// Rename gives a file here another name in the same folder. It never takes the name of another file, here or
-// on the server.
+// Rename gives a file or folder here another name in the same folder. It never takes the name of another one,
+// here or on the server.
 func (g *Group) Rename(ctx context.Context, file, name string) error {
 	h, inside, err := g.historian(file)
 	if err != nil {
@@ -39,26 +40,21 @@ func (g *Group) Rename(ctx context.Context, file, name string) error {
 	if err != nil {
 		return err
 	}
-	if mine == nil || mine.Change == Deleted {
-		return ErrNoFile
+	if inside == "" || !fs.ValidPath(inside) {
+		return ErrNoFile // it's the library itself, which has its name from the server
 	}
-	to := path.Join(parent(mine.Path), name)
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") || len(name) > maxNameLength ||
-		len(to) > maxPathLength || isClutter(name) {
-		return ErrBadName
-	}
-	if err := e.nameIsFree(ctx, *mine, to); err != nil {
-		return err
+	from := inside
+	if mine != nil && mine.Change != Deleted {
+		from = mine.Path
+	} else {
+		mine = &row{} // it can be a folder. The table has only files
 	}
 	ground, err := openGround(e.folder)
 	if err != nil {
 		return errors.Join(ErrCantRename, err)
 	}
 	defer ground.close()
-	if ground.ignores(parent(to), name) {
-		return ErrBadName
-	}
-	at, old, err := ground.place(mine.Path, false)
+	at, old, err := ground.place(from, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ErrNoFile
 	}
@@ -69,8 +65,17 @@ func (g *Group) Rename(ctx context.Context, file, name string) error {
 	switch {
 	case err != nil:
 		return errors.Join(ErrCantRename, err)
-	case found == nil || !found.Mode().IsRegular():
+	case found == nil, !found.IsDir() && (mine.Path == "" || !found.Mode().IsRegular()):
 		return ErrNoFile
+	case found.IsDir() && system(found).Dev != system(ground.info).Dev:
+		return errors.Join(ErrCantRename, unix.EXDEV)
+	}
+	if isBadName(ground, parent(from), name) {
+		return ErrBadName
+	}
+	to := path.Join(parent(from), name)
+	if err := e.nameIsFree(ctx, *mine, to); err != nil {
+		return err
 	}
 	switch err := renameNew(at, at, old, name); {
 	case errors.Is(err, fs.ErrExist):
@@ -78,7 +83,7 @@ func (g *Group) Rename(ctx context.Context, file, name string) error {
 	case err != nil:
 		return errors.Join(ErrCantRename, err)
 	}
-	e.asks.add(nil, []string{mine.Path, to}) // not every drive says so
+	e.asks.add(nil, []string{from, to}) // not every drive says so
 	if err := flush(at); err != nil {
 		slog.Warn("a new name may not survive a power failure", "folder", e.folder.Path, "err", err)
 	}

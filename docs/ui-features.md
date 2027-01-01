@@ -1,16 +1,16 @@
 # What the app shows, and what's behind it
 
 Checked against the code on 2026-12-30, at commit `445bd11`. File sync was checked again on
-2026-12-31, when it was connected.
+2026-12-31, when it was connected, and libraries and files on 2027-01-01.
 
 The whole interface of the desktop app is built, but most of it runs on sample data. This
 lists every feature in it, what works, and what's left to build. When you connect a
 feature, change its row here in the same commit.
 
-**In short:** signing in, the first steps after it, choosing libraries and folders, how syncing
+**In short:** signing in, the first steps after it, libraries and the files in them, how syncing
 goes, and bringing files back are real. Everything else is sample data, and changes to it are gone
-when the app quits. The libraries in the sidebar and their files are sample data too, so a real
-file is only reached from Home, Syncing and Recently deleted.
+when the app quits. Without a daemon, such as after "Continue offline", the libraries and files are
+sample data too. "Real" in this list means with a daemon.
 
 | Word | Meaning |
 | ---- | ------- |
@@ -30,8 +30,8 @@ Contents: [Overview](#overview) · [Decide first](#decide-first) ·
 | ---- | --- | ------------------ |
 | [Signing in and setting up](#signing-in-and-setting-up) | Real | [Sign-in](superpowers/specs/2026-12-30-auth-design.md), [daemon API](superpowers/specs/2026-12-30-daemon-api-design.md) |
 | [Window, sidebar and menus](#window-sidebar-and-menus) | Partly | |
-| [Home](#home) | Sample, but for the sync card | Only that card, [piece 7](superpowers/specs/2026-12-30-file-sync/7-app.md) |
-| [Libraries and files](#libraries-and-files) | Sample | [Pieces 1 to 4](superpowers/specs/2026-12-30-file-sync/README.md), but not the file commands |
+| [Home](#home) | Sample, but for the sync card and two edits | Only that card, [piece 7](superpowers/specs/2026-12-30-file-sync/7-app.md) |
+| [Libraries and files](#libraries-and-files) | Mostly real | [Pieces 1 to 4](superpowers/specs/2026-12-30-file-sync/README.md), but not the file commands |
 | [Adding files](#adding-files) | Sample | Name clashes, [piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md) |
 | [Syncing and offline](#syncing-and-offline) | Real | [Pieces 3 to 5 and 7](superpowers/specs/2026-12-30-file-sync/README.md) |
 | [History and deleted files](#history-and-deleted-files) | Partly | [Piece 6](superpowers/specs/2026-12-30-file-sync/6-cleanup.md), but not comparing |
@@ -52,7 +52,8 @@ The file sync specs are approved, and pieces 1 to 6 are built.
   `SetName`, `SetPicture`, `GetPicture`, `CheckFolder`, `SetFolders`, `WatchFolders`,
   `ListLibraries`, `ConnectLibrary`, `GetStorage`, `WatchSync`, `ListChanges`, `ListFinished`, `Settle`,
   `TryNow`, `RenameFile`, `SetPaused`, `SetUploadLimit`, `ListVersions`, `ListDeleted`, `ListEdits`,
-  `OpenVersion`, `Restore`, and `NameVersion`, which the app doesn't use yet.
+  `OpenVersion`, `Restore`, `NameVersion`, `ListFolder`, `GetTotals`, `MakeFolder`, `MoveFiles`,
+  `CopyFiles` and `DeleteFiles`.
 - **Server**: sign-in, the user's name and picture, sessions, libraries, and the files in them with
   their history. `GET /sessions`,
   `DELETE /sessions/:id` and `POST /auth/logout-all` work, but the app doesn't use them.
@@ -70,7 +71,7 @@ one changes what gets built.
 | 2 | Is a library a folder you chose, or something you make? | [Piece 2](superpowers/specs/2026-12-30-file-sync/2-libraries-and-keys.md) says each chosen folder is a library, and setup and Settings work like that. The New library dialog, which is still a sample, asks for a name and people, and never for a folder |
 | 3 | Do two edits become two files, or get merged? | **Decided and built.** They stay one file with a side branch until somebody keeps one or makes two files. Merging the contents by itself comes later. See [piece 5](superpowers/specs/2026-12-30-file-sync/5-conflicts.md) |
 | 4 | Files that are only in the cloud: now or later? | The specs leave them for later. The app has them everywhere: Status, Keep on this computer, Cloud only, the space limit, and which libraries a device keeps |
-| 5 | Do empty folders sync? | The specs say no. The app has New folder in many places, and a new folder starts empty |
+| 5 | Do empty folders sync? | The specs say no, and it's built like that: a new folder is on other computers once there's a file in it. An empty one has no status in the list |
 | 6 | How does a device get connected? | Signing in already adds one. The app also has a code to type and devices waiting nearby, but the sign-in screen has nowhere to enter a code |
 | 7 | Do labels and favourites belong to a person or to a library? | It decides who sees them, and where they're stored. The interface suggests labels are shared and favourites are personal |
 | 8 | Is a note a file in a library, or a record on the server? | It decides whether notes work through file sync, and how several people write in one |
@@ -91,8 +92,8 @@ Most features need these, so they come first.
   of `WatchSession` and `WatchFolders`: the daemon sends the current state, then changes.
 - [ ] **Waiting, and failing.** Sample changes are instant and always work. Real ones need
   a state for loading and one for an error. New ones need a design.
-- [ ] **Undo.** It puts back a copy of the sample data. Real undo has to do the opposite
-  action, such as restoring a deleted file.
+- [x] **Undo.** For real files it does the opposite action, such as restoring a deleted file.
+  For the sample it puts back a copy of the data.
 - [ ] **A place for settings.** Nothing chosen in the app is kept, not even the theme.
   Settings of this computer fit in the daemon's `settings` table.
 
@@ -107,8 +108,8 @@ A suggestion. Each step is useful by itself.
 2. **Small things that need no sync**: keep settings and themes, remove a folder in
    Settings, change the name and picture after setup, open a file in its own app, Show in
    Finder.
-3. **Real libraries and files** in the sidebar and All files. How they sync, two edits, history and
-   deleted files are done, pieces 1 to 7.
+3. **Real libraries and files** in the sidebar and All files. Done, and so are how they sync, two
+   edits, history and deleted files, pieces 1 to 7. Adding files from the app is left.
 4. **Comparing versions** of documents and pictures.
 5. **Devices**, since the server already has sessions.
 6. **Favourites, pins and labels**, and searching by name.
@@ -144,14 +145,14 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 | Back and forward, hiding the sidebar, icon rail, small window | Real | |
 | The user's name, email and picture | Real | |
 | Sync status: Not running, Offline, stuck, Paused, Synced, Syncing | Real | |
-| List of libraries and folders, with drag and drop | Sample | Libraries from the daemon |
+| List of libraries and folders, with drag and drop | Real | Which ones are unfolded isn't kept |
 | Labels with counts | Sample | See [labels](#favourites-pins-and-labels) |
-| Space used on this computer and in the cloud | Partly | The cloud is real. Bytes used on this computer |
+| Space used on this computer and in the cloud | Real | The limit for this computer is only in the sample |
 | Switching between a team and Personal, New team | Nothing | Teams on the server |
 | Pause and resume syncing | Real | |
 | Appear away | Sample | See [Team](#team) |
 | Help | Nothing | Decide where it goes |
-| Messages with Undo, for 8 seconds | Sample | Real undo, see above |
+| Messages with Undo, for 8 seconds | Partly | Real for real files. Putting back what was just deleted takes about 2 seconds, and nothing shows meanwhile |
 
 ### Home
 
@@ -171,37 +172,36 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 
 ### Libraries and files
 
-`browser.rs`, `files.rs`, `screens.rs`, `menus.rs`
+`disk_browser.rs` and `disk.rs` for real files, `browser.rs` and `files.rs` for the sample, `screens.rs`, `menus.rs`
 
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
-| All files: every library with size, status and latest change | Sample | Pieces 2 to 4. The "My libraries" and shared groups need sharing |
-| New library: name, where to keep it, people | Sample | Piece 2, and a folder to use |
+| All files: every library with size, status and latest change, and those in the account that aren't here | Real | Shared groups need sharing |
+| New library: name, where to keep it, people | Sample | Hidden with a daemon. There, a library is a folder you choose, with Add a folder |
 | Rename a library | Sample | `PATCH /libraries/:id`, piece 2 |
 | Delete a library | Sample | Not in the specs. The dialog says it goes for good for everyone, history included, and can't be undone. Check that against the 30 days for files |
 | Leave a library | Sample | Sharing |
-| Folders, path at the top, back and forward | Sample | Read folders from the daemon |
-| List, Columns and Gallery | Sample | Pictures of files. The daemon has to make them. Remember the choice |
-| Filters: All, On this computer, Cloud only, Not backed up, and labels | Sample | The state of each file |
-| Sort by name, date, label, status and size | Sample | Bytes and times |
+| Folders, path at the top, back and forward | Real | |
+| List, Columns and Gallery | Partly | Pictures of files: real ones show their type. The daemon has to make them. Remember the choice |
+| Filters: All, Not backed up, Not here yet | Real | The sample has On this computer, Cloud only and labels. Real ones need files only in the cloud, and labels |
+| Sort by name, date, status and size | Real | By label, with real labels. Remember the choice |
 | Select several, with ⌘, Shift and ⌘A | Real | |
-| Open a file | Sample | Only shows Quick look. Has to start the file's own app |
+| Open a file | Real | In the sample it only shows Quick look |
 | Open with | Nothing | List the apps that can open it |
-| Quick look | Sample | Shows a bundled picture or an icon. Needs real previews |
-| New folder, New folder with these | Sample | Make it on disk. Decide about empty folders |
-| Rename, Duplicate, Move, drag, ⌥-drag to copy | Sample | Do it on disk, and handle a name that's taken or a file that's in use |
-| Delete, with a question if others have it open | Sample | Do it on disk. The question needs presence |
+| Quick look | Sample | Shows a bundled picture or an icon. Needs real previews. Does nothing for real files |
+| New folder, New folder inside, New folder with these | Real | |
+| Rename, Duplicate, Move, drag, ⌥-drag to copy | Real | |
+| Delete, with a question if something isn't backed up yet | Real | The sample asks if others have it open. That needs presence |
 | Paste | Nothing | It's always off, and there's no way to copy a file to paste |
-| Show in Finder | Nothing | Ask the system to show it |
+| Show in Finder | Real | Does nothing in the sample |
 | Keep on this computer, for a file, folder or library | Sample | Files only in the cloud |
-| Status: here, in the cloud, uploading, arriving | Sample | `WatchSync` |
-| Details panel: changed, added by, shared with | Sample | Who changed what, from the server |
+| Status: synced, uploading, downloading, waiting, two edits, needs you | Real | |
+| Details panel: where, changed, and if it's here and backed up | Real | Added by and shared with are only in the sample. They need who changed what, from the server |
 | Details panel: who has it open, Join | Sample | Presence |
-| Empty library, and the numbers under the list | Sample | Follows from real files |
+| Empty library, and the numbers under the list | Real | |
 
-File commands need one decision: whether the app changes the folder itself, or asks the
-daemon to. The daemon notices either way. Asking the daemon keeps one place that knows
-which files are being downloaded or locked.
+The app never changes the folder itself. It asks the daemon to, so one place knows which files
+are being downloaded. See [Files](../daemon/README.md#files).
 
 ### Adding files
 
@@ -209,7 +209,7 @@ which files are being downloaded or locked.
 
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
-| Choose files and folders, or drop them on the window | Partly | Picking them, and their names and sizes, is real. Nothing is copied, and folders aren't looked into |
+| Choose files and folders, or drop them on the window | Sample | Gone with a daemon: there, files are added in Finder. In the sample, picking them, and their names and sizes, is real. Nothing is copied, and folders aren't looked into |
 | Places to drop: this folder, cloud only, another library, new library | Sample | Copying. Cloud only needs decision 4 |
 | Hold over a folder to open it | Real | |
 | Choose the folder and label, keep on this computer | Sample | The dialog starts with sample files |
@@ -245,7 +245,7 @@ which files are being downloaded or locked.
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
 | Library history: month chart, pick a day, filter by person | Sample | A list of changes in a library. Piece 6 only lists a file's versions. The month is fixed |
-| Versions of a file, with side branches | Partly | Real for deleted files, and for those that finished syncing today. For other files it needs the real libraries |
+| Versions of a file, with side branches | Real | |
 | Compare documents: inline or side by side | Sample | Read text out of both versions. Only the newest sample has changes |
 | Compare drawings: on top, side by side or a slider | Sample | Pictures of both versions. The buttons change nothing. For real files the page says that it can't show what changed |
 | Go back to this version | Partly | Real for real files. For the sample it says it did, and changes nothing |
@@ -410,7 +410,7 @@ menus work, not buttons.
 | Button | Where |
 | ------ | ----- |
 | Default app, Choose an app… | Right-click a file, Open with |
-| Show in Finder | Right-click an empty place in a library |
+| Show in Finder | Right-click an empty place in a library of the sample |
 | Paste (always off) | The same |
 | Name this version | Right-click a version of a sample file |
 | Page history | Right-click a note |

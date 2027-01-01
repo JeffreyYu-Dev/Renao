@@ -341,6 +341,10 @@ impl Renao {
 
     /// Like `rename_chosen`, but typed in the panel instead of the list.
     pub fn rename_in_details(&mut self) {
+        // A real file has to be here first.
+        if self.chosen_entries().iter().any(|entry| !entry.here) {
+            return;
+        }
         self.rename_chosen();
         if let Some(Naming::File(name)) = self.naming.take() {
             self.naming = Some(Naming::Details(name));

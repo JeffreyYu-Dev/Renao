@@ -442,15 +442,24 @@ impl Daemon {
         call: impl Future<Output = Result<Response<Streaming<P>>, Status>> + Send + 'static,
         read: impl Fn(P) -> Vec<T> + Send + 'static,
     ) -> Result<Vec<T>, Error> {
+        self.gather_up_to(MOST, call, read).await
+    }
+
+    pub(super) async fn gather_up_to<P: Send + 'static, T: Send + 'static>(
+        &self,
+        most: usize,
+        call: impl Future<Output = Result<Response<Streaming<P>>, Status>> + Send + 'static,
+        read: impl Fn(P) -> Vec<T> + Send + 'static,
+    ) -> Result<Vec<T>, Error> {
         let all = async move {
             let mut parts = call.await?.into_inner();
             let mut all = Vec::new();
-            while all.len() < MOST
+            while all.len() < most
                 && let Some(part) = parts.message().await?
             {
                 all.extend(read(part));
             }
-            all.truncate(MOST);
+            all.truncate(most);
             Ok(Response::new(all))
         };
         self.finish(all).await
@@ -483,16 +492,16 @@ async fn follow_sync(
     }
 }
 
-fn written(path: &Path) -> String {
+pub(super) fn written(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
 /// Sizes and counts are never below 0.
-fn count(n: i64) -> u64 {
+pub(super) fn count(n: i64) -> u64 {
     n.try_into().unwrap_or(0)
 }
 
-fn time(at: i64) -> Option<i64> {
+pub(super) fn time(at: i64) -> Option<i64> {
     Some(at).filter(|at| *at != 0)
 }
 
@@ -506,9 +515,10 @@ fn waiting(folder: &Path, change: proto::FileChange) -> Option<Waiting> {
     fine.then(|| Waiting { folder: folder.into(), path: change.path, size: count(change.size), added })
 }
 
-fn stuck(folder: &Path, change: proto::FileChange) -> Option<Stuck> {
-    use proto::{ChangeKind, WaitReason};
-    let reason = match WaitReason::try_from(change.waiting) {
+/// Nothing if it doesn't wait.
+pub(super) fn reason(waiting: i32) -> Option<Reason> {
+    use proto::WaitReason;
+    Some(match WaitReason::try_from(waiting) {
         Ok(WaitReason::Unspecified) => return None,
         Ok(WaitReason::Outdated) => Reason::TwoEdits,
         Ok(WaitReason::NameTaken) => Reason::NameTaken,
@@ -519,7 +529,12 @@ fn stuck(folder: &Path, change: proto::FileChange) -> Option<Stuck> {
         Ok(WaitReason::StorageFull) => Reason::StorageFull,
         // Or something that only a newer daemon knows.
         Ok(WaitReason::Failing) | Err(_) => Reason::Failing,
-    };
+    })
+}
+
+fn stuck(folder: &Path, change: proto::FileChange) -> Option<Stuck> {
+    use proto::ChangeKind;
+    let reason = reason(change.waiting)?;
     let what = match change.kind() {
         ChangeKind::Download => What::Download,
         ChangeKind::Folder => What::Folder,
@@ -692,6 +707,11 @@ pub mod tests {
             self.asked.push(what);
             self.refuses.map_or(Ok(()), |code| Err(Status::new(code, "no")))
         }
+    }
+
+    /// A file on its way, by how many percent of it there are.
+    pub fn transfer(folder: &str, path: &str, download: bool, percent: i64) -> Transfer {
+        Transfer { folder: folder.into(), path: path.into(), download, done: percent, total: 100 }
     }
 
     pub fn cant_open(path: &str) -> ConnectLibraryResponse {

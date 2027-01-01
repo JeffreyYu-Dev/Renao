@@ -41,7 +41,9 @@ func TestRename(t *testing.T) {
 		{"d/photo.JPG", "other", ErrNameTaken},
 		{"d/photo.JPG", "folder", ErrNameTaken},
 		{"d/nothing", "x", ErrNoFile},
-		{"d", "x", ErrNoFile},
+		{"d/new", "x", ErrNoFile},
+		{"", "x", ErrNoFile},
+		{"d", "../x", ErrBadName},
 		{"../elsewhere", "x", ErrNoFolder},
 	} {
 		if err := c.group.Rename(t.Context(), full(test.file), test.name); err != test.want {
@@ -71,4 +73,21 @@ func TestRename(t *testing.T) {
 			t.Errorf("got %v", err)
 		}
 	}
+}
+
+func TestRenameFolder(t *testing.T) {
+	t.Parallel()
+	server, a, b := twoComputers(t, map[string]string{"old/x": "x", "old/in/y": "y", "other/z": "z"})
+	full := func(p string) string { return filepath.Join(a.folder.Path, p) }
+	if err := a.group.Rename(t.Context(), full("old"), "other"); err != ErrNameTaken {
+		t.Errorf("got %v", err)
+	}
+	if err := a.group.Rename(t.Context(), full("old"), "new"); err != nil {
+		t.Fatal(err)
+	}
+	expectAgreed(t, server, map[string]string{"new/x": "x", "new/in/y": "y", "other/z": "z"}, a, b)
+	if err := a.group.Rename(t.Context(), full("new"), "NEW"); err != nil {
+		t.Fatal(err)
+	}
+	expectAgreed(t, server, map[string]string{"NEW/x": "x", "NEW/in/y": "y", "other/z": "z"}, a)
 }

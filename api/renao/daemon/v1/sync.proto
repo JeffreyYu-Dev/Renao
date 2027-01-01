@@ -28,7 +28,7 @@ service SyncService {
   // Tries what waits again soon, and not only when its time comes. It doesn't wait for how that goes.
   rpc TryNow(TryNowRequest) returns (TryNowResponse);
 
-  // Gives a file here another name in the same folder, such as when its name is taken. It never takes
+  // Gives a file or folder here another name in the same folder, such as when its name is taken. It never takes
   // the name of another one: that's ALREADY_EXISTS. INVALID_ARGUMENT is a name that no file can have, and
   // FAILED_PRECONDITION is a disk that doesn't allow it.
   rpc RenameFile(RenameFileRequest) returns (RenameFileResponse);

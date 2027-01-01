@@ -36,6 +36,8 @@ pub struct Libraries {
     pub unmoved: HashMap<PathBuf, (PathBuf, Why)>,
     /// Folders that are about to sync, if it has to be said which library each one is.
     pub queue: Vec<PathBuf>,
+    /// They were chosen in Settings, so that's where it goes on.
+    from_settings: bool,
     /// What was said about the ones before. Without a library, it's a new one.
     answers: Vec<(PathBuf, Option<Library>)>,
     /// The user's own folder.
@@ -53,6 +55,7 @@ impl Default for Libraries {
             apart: HashMap::new(),
             unmoved: HashMap::new(),
             queue: Vec::new(),
+            from_settings: false,
             answers: Vec::new(),
             home,
         }
@@ -61,7 +64,7 @@ impl Default for Libraries {
 
 impl Libraries {
     /// Where the daemon makes a folder for a library.
-    fn made_in(&self, name: &str) -> PathBuf {
+    pub fn made_in(&self, name: &str) -> PathBuf {
         self.home.join("Renao").join(name.replace('/', "-"))
     }
 }
@@ -106,7 +109,7 @@ pub fn warning(size: f32, content: impl Into<SharedString>) -> Div {
 }
 
 /// Takes the place of a row's detail.
-fn warned(title: impl Into<SharedString>, content: impl Into<SharedString>) -> Div {
+pub fn warned(title: impl Into<SharedString>, content: impl Into<SharedString>) -> Div {
     col().flex_1().min_w_0().child(name(title).line_height(px(18.))).child(warning(NOTE, content).line_height(px(16.)))
 }
 
@@ -169,7 +172,7 @@ pub fn why_apart(problem: Problem) -> String {
     }
 }
 
-fn pick_folders(cx: &mut Context<Renao>, done: impl FnOnce(&mut Renao, Vec<PathBuf>, &mut Context<Renao>) + 'static) {
+pub fn pick_folders(cx: &mut Context<Renao>, done: impl FnOnce(&mut Renao, Vec<PathBuf>, &mut Context<Renao>) + 'static) {
     let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
     let paths = cx.prompt_for_paths(options);
     cx.spawn(async move |this, cx| {
@@ -193,7 +196,7 @@ impl Renao {
     pub fn refresh_libraries(&mut self, cx: &mut Context<Self>) {
         let signed_in = self.sign_in.session.as_ref().is_some_and(|session| matches!(session.state, State::SignedIn(_)));
         let setup = self.screen == Screen::Setup;
-        let open = setup || matches!(self.dialog, Some(Dialog::Settings(Tab::Folders) | Dialog::WhichLibrary));
+        let open = setup || self.screen == Screen::AllFiles || matches!(self.dialog, Some(Dialog::Settings(Tab::Folders) | Dialog::WhichLibrary));
         let of = (open && signed_in && self.sign_in.daemon.is_some()).then(|| (setup, self.synced_paths()));
         if self.libraries.asking || self.libraries.of == of {
             return;
@@ -309,7 +312,7 @@ impl Renao {
         let path = self.libraries.queue.remove(0);
         self.libraries.answers.push((path, library));
         if self.dialog == Some(Dialog::WhichLibrary) {
-            self.open(Dialog::Settings(Tab::Folders));
+            self.close_which();
         }
         self.ask_next(cx);
     }
@@ -319,17 +322,26 @@ impl Renao {
         self.libraries.queue.clear();
         self.libraries.answers.clear();
         if self.screen != Screen::Setup {
-            self.open(Dialog::Settings(Tab::Folders));
+            self.close_which();
         }
     }
 
-    // ---- In Settings ----
+    /// Back to where the folders were chosen.
+    fn close_which(&mut self) {
+        match self.libraries.from_settings {
+            true => self.open(Dialog::Settings(Tab::Folders)),
+            false => self.dialog = None,
+        }
+    }
 
-    /// Adds folders in Settings.
+    // ---- In Settings and on All files ----
+
+    /// Adds folders that sync.
     pub fn add_sync_folders(&mut self, new: Vec<PathBuf>, cx: &mut Context<Self>) {
         let known = self.synced_paths();
         let new: Vec<_> = new.into_iter().filter(|path| !known.contains(path)).collect();
         if !new.is_empty() && self.libraries_known() {
+            self.libraries.from_settings = self.shows_folders();
             self.ask_which(new, cx);
         }
     }
@@ -370,7 +382,7 @@ impl Renao {
 
     /// Says why a library doesn't sync: below it, if it can be seen.
     fn library_apart(&mut self, id: String, name: &str, why: Why) {
-        if self.shows_folders() {
+        if self.shows_folders() || self.screen == Screen::AllFiles && self.dialog.is_none() {
             self.libraries.apart.insert(id, why);
         } else {
             self.say_apart(name, why);
@@ -388,7 +400,7 @@ impl Renao {
     }
 
     /// Syncs a library with this folder.
-    fn sync_in(&mut self, library: Library, folder: PathBuf, cx: &mut Context<Self>) {
+    pub fn sync_in(&mut self, library: Library, folder: PathBuf, cx: &mut Context<Self>) {
         self.connect_libraries(vec![(library, Some(folder))], Vec::new(), cx);
     }
 

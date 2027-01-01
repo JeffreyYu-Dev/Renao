@@ -221,6 +221,11 @@ func nameWith(name, added string) string {
 	if stem == "" {
 		stem, ending = name, ""
 	}
+	return joinName(stem, added, ending)
+}
+
+// joinName puts a name together, and cuts its stem if that's too long.
+func joinName(stem, added, ending string) string {
 	for len(stem)+len(added)+len(ending) > maxNameLength && stem != "" {
 		_, size := utf8.DecodeLastRuneInString(stem)
 		stem = stem[:len(stem)-size]

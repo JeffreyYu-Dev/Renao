@@ -218,13 +218,8 @@ impl Renao {
         screen(header, content.flex_1().min_h_0())
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let count = |filter| {
-            let found = self.here().iter().filter(|f| matches(f.place, filter)).count();
-            let more = if matches!(filter, "All" | "Cloud only") { self.unlisted() } else { 0 };
-            (filter, Some(found + more))
-        };
-        let places = ["All", "On this computer", "Cloud only", "Not backed up"].map(count);
+    /// Switches between the list, the columns and the cards.
+    pub fn view_buttons(&self, cx: &mut Context<Self>) -> Div {
         let view = self.picked("view", "List");
         let views = [("list", "List"), ("columns-3", "Columns"), ("layout-grid", "Gallery")].map(|(icon_name, label)| {
             let on = view == label;
@@ -243,14 +238,23 @@ impl Renao {
                 .child(icon(icon_name, 15., if on { INK } else { MUTE }))
                 .on_click(Self::run(cx, Act::View(label)))
         });
-        let views = row().h(px(30.)).p(px(3.)).gap(px(2.)).rounded(px(8.)).bg(rgb(HOVER)).children(views);
+        row().h(px(30.)).p(px(3.)).gap(px(2.)).rounded(px(8.)).bg(rgb(HOVER)).children(views)
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let count = |filter| {
+            let found = self.here().iter().filter(|f| matches(f.place, filter)).count();
+            let more = if matches!(filter, "All" | "Cloud only") { self.unlisted() } else { 0 };
+            (filter, Some(found + more))
+        };
+        let places = ["All", "On this computer", "Cloud only", "Not backed up"].map(count);
         row()
             .justify_between()
             .gap_2()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.segments("place", &places, cx))
             .child(
-                row().flex_none().gap_2().child(views).child(self.select("label", "All labels", &self.label_options(), 105., cx)),
+                row().flex_none().gap_2().child(self.view_buttons(cx)).child(self.select("label", "All labels", &self.label_options(), 105., cx)),
             )
     }
 
@@ -278,6 +282,11 @@ impl Renao {
             _ if self.selected.is_empty() => (items, size),
             _ => (format!("{items}, {} selected", self.selected.len()), size),
         };
+        self.footer_bar(left, right, pad)
+    }
+
+    /// The line below the files.
+    pub fn footer_bar(&self, left: String, right: String, pad: f32) -> Div {
         row()
             .h(px(36.))
             .px(px(pad))
@@ -699,8 +708,8 @@ impl Renao {
     }
 
     /// The file's name in the panel. A click turns it into a field.
-    fn panel_name(&self, file: &File, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.naming == Some(Naming::Details(file.name.clone())) {
+    pub fn panel_name(&self, file: &SharedString, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.naming == Some(Naming::Details(file.clone())) {
             // Pulled out by its own padding, so the words stay where they were.
             return self.name_field(window, cx).h(px(26.)).ml(px(-9.)).mt(px(-5.)).mb(px(-3.)).into_any_element();
         }
@@ -712,7 +721,7 @@ impl Renao {
             .cursor_pointer()
             .aria_label("Rename")
             .tooltip(tip("Rename"))
-            .child(heading(file.name.clone()))
+            .child(heading(file.clone()))
             .child(div().flex_none().invisible().group_hover("panel-name", |s| s.visible()).child(icon("pencil", 13., MUTE)))
             .on_click(Self::on(cx, Self::rename_in_details))
             .into_any_element()
@@ -779,7 +788,7 @@ impl Renao {
                     .flex_none()
                     .gap_3()
                     .child(self.thumb(&file.name, file.folder, true))
-                    .child(col().flex_1().min_w_0().child(self.panel_name(file, window, cx)).child(note(about))),
+                    .child(col().flex_1().min_w_0().child(self.panel_name(&file.name, window, cx)).child(note(about))),
             )
             .children(file.arriving.as_ref().map(arriving))
             .children(self.open_now(file, cx))

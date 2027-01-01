@@ -85,6 +85,11 @@ func dial(t *testing.T, fake *fakeSession, folders Folders, sync Sync) *grpc.Cli
 func dialAll(t *testing.T, fake *fakeSession, folders Folders, sync Sync, history History, libraries Libraries) *grpc.ClientConn {
 	t.Helper()
 	fake.left = make(chan struct{})
+	return dialServer(t, NewServer(fake, folders, sync, history, libraries, nil))
+}
+
+func dialServer(t *testing.T, srv *grpc.Server) *grpc.ClientConn {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "renao") // t.TempDir is too long for a socket
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +100,6 @@ func dialAll(t *testing.T, fake *fakeSession, folders Folders, sync Sync, histor
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(fake, folders, sync, history, libraries)
 	go srv.Serve(l)
 	t.Cleanup(srv.Stop)
 

@@ -1,7 +1,7 @@
 # Renao
 
-A file sync app. `client/` is the desktop app (Rust, GPUI). Signing in and
-syncing are real, and the rest runs on sample data for now. `docs/ui-features.md` says which. `daemon/` (Go) runs on each computer, with the
+A file sync app. `client/` is the desktop app (Rust, GPUI). Signing in,
+syncing, and the libraries with their files are real, and the rest runs on sample data for now. `docs/ui-features.md` says which. `daemon/` (Go) runs on each computer, with the
 sync engine and this computer's session. `server/` (Go) has users, sign-in and
 sessions, on Postgres. See `server/README.md`.
 
@@ -87,7 +87,9 @@ All of it is in `client/src/`.
 | Buttons, cards, tags, switches, tables, text sizes                  | `ui.rs`                                          |
 | Colours and themes                                                  | `theme.rs`                                       |
 | Title bar, sidebar, icon rail                                       | `sidebar.rs`                                     |
-| Library, file list and file details panel                           | `browser.rs`                                     |
+| Real libraries and their files: All files, sidebar, list, details   | `disk_browser.rs`                                |
+| What happens to real files: renaming, moving, deleting, undo        | `disk.rs`                                        |
+| The same screens for the sample, and the parts that both use        | `browser.rs`                                     |
 | Home, Labels, Devices, Notes                                        | `home.rs`, `labels.rs`, `devices.rs`, `notes.rs` |
 | All files, Favourites, Syncing, history, Search, Ask, Team          | `screens.rs`                                     |
 | Signing in and out, and who is signed in                            | `sign_in.rs`                                     |
@@ -101,10 +103,10 @@ All of it is in `client/src/`.
 | Files that wait: two edits, a taken name, a folder that isn't there | `fixes.rs`                                       |
 | Command palette                                                     | `command.rs`                                     |
 | Dragging and dropping                                               | `drop.rs`                                        |
-| What happens to files: sorting, renaming, moving, deleting          | `files.rs`                                       |
+| What happens to the sample's files                                  | `files.rs`                                       |
 | What the UI shows, and its sample data                              | `data.rs`, `data.json`, `moments.json`           |
 | App state, text fields, navigation                                  | `main.rs`                                        |
-| Talking to the daemon                                               | `daemon.rs`, and `daemon/` for syncing           |
+| Talking to the daemon                                               | `daemon.rs`, and `daemon/` for syncing and files |
 
 ### Adding things
 

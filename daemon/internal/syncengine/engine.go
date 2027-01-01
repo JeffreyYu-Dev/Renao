@@ -134,6 +134,8 @@ type engine struct {
 	fileMode  fs.FileMode // what new files get here
 	// The versions that a download is putting together. The news may be about newer ones by now.
 	underWay map[*downloader][]string
+	// The copies that are being made in .renao/incoming.
+	copying map[string]bool
 
 	looker looker
 	queue  *queue
@@ -158,6 +160,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 		freeSpace: free,
 		fileMode:  0o644,
 		underWay:  map[*downloader][]string{},
+		copying:   map[string]bool{},
 		workers:   &workers{},
 		pause:     newPause(),
 		traffic:   newTraffic(),

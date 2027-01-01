@@ -192,6 +192,11 @@ impl Renao {
         }
     }
 
+    /// Asks once more for what the page shows.
+    pub fn page_again(&mut self) {
+        self.page.of = None;
+    }
+
     /// News can come often, so the next question waits a little.
     fn page_asked(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {

@@ -27,22 +27,29 @@ pub struct Dragged {
 
 /// What hangs on the pointer while files are dragged.
 pub struct Preview {
-    dragged: Dragged,
+    first: SharedString,
+    count: usize,
+    /// Whether the first one is a folder.
+    folder: bool,
     /// From the corner of the row to where it was grabbed.
     grabbed: Point<Pixels>,
 }
 
 impl Preview {
     pub fn new(dragged: &Dragged, grabbed: Point<Pixels>, _: &mut Window, cx: &mut App) -> Entity<Self> {
-        let dragged = dragged.clone();
-        cx.new(|_| Self { dragged, grabbed })
+        let first = dragged.names.first().cloned().unwrap_or_default();
+        Self::of(first, dragged.names.len(), dragged.folder, grabbed, cx)
+    }
+
+    pub fn of(first: impl Into<SharedString>, count: usize, folder: bool, grabbed: Point<Pixels>, cx: &mut App) -> Entity<Self> {
+        let first = first.into();
+        cx.new(|_| Self { first, count, folder, grabbed })
     }
 }
 
 impl Render for Preview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let first = self.dragged.names.first().cloned().unwrap_or_default();
-        let count = self.dragged.names.len();
+        let (first, count) = (self.first.clone(), self.count);
         div().pl(self.grabbed.x + px(12.)).pt(self.grabbed.y + px(14.)).child(
             row()
                 .h(px(40.))
@@ -55,7 +62,7 @@ impl Render for Preview {
                 .bg(rgb(HOVER))
                 .shadow(shadow(8., 24., 0.35))
                 .font_family("Inter")
-                .child(type_icon(&first, self.dragged.folder, true, 28.))
+                .child(type_icon(&first, self.folder, true, 28.))
                 .child(name(first))
                 .when(count > 1, |d| d.child(pill(count))),
         )
@@ -97,7 +104,9 @@ const PAUSE: Duration = Duration::from_millis(800);
 impl Renao {
     /// Another app's files moved over the window.
     pub fn files_over_window(&mut self, e: &DragMoveEvent<ExternalPaths>, _: &mut Window, cx: &mut Context<Self>) {
-        if self.dropping.is_some() || self.dialog.is_some() || !self.in_app() {
+        // Files can't be added to real libraries here yet, only in the Finder.
+        let real = self.is_real() && matches!(self.screen, Screen::AllFiles | Screen::Folder(_));
+        if real || self.dropping.is_some() || self.dialog.is_some() || !self.in_app() {
             return;
         }
         let items = dropped(e.drag(cx).paths());
