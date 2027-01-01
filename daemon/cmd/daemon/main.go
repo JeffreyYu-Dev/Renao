@@ -82,6 +82,9 @@ func run(ctx context.Context, cfg config.Config, store session.Store, socketPath
 	server := cloud.New(cfg.ServerURL, account)
 	keeper := cloud.NewKeeper(server)
 	group := syncengine.NewGroup(db, server, keeper.WaitForKeys, syncengine.Limits{AtOnce: cfg.UploadsAtOnce, Upload: int64(cfg.UploadLimit)})
+	if err := group.OpenIn(cfg.Opened); err != nil {
+		slog.Warn("can't remove old versions that were opened", "err", err)
+	}
 	// It has to be done before the database closes.
 	var syncing sync.WaitGroup
 	defer syncing.Wait()

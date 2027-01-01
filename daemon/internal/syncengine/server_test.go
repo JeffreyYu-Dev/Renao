@@ -82,6 +82,7 @@ type memoryVersion struct {
 	id             string
 	parent, merged string // or empty
 	device         string
+	title, tag     string
 	content        []byte
 	executable     bool
 	modified       int64
@@ -700,13 +701,22 @@ func (s *memoryServer) answered() (calls []string, refused int) {
 	return calls, refused
 }
 
-// asked returns how many calls there were, of any kind.
+// damageAll damages every chunk that's there.
+func (s *memoryServer) damageAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name := range s.bucket {
+		s.damaged[name] = true
+	}
+}
+
 func (s *memoryServer) setFull(full bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.full = full
 }
 
+// asked returns how many calls there were, of any kind.
 func (s *memoryServer) asked() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -74,6 +74,22 @@ func (c *Client) Libraries(ctx context.Context) ([]Library, error) {
 	return reply.Libraries, err
 }
 
+// Storage returns how many bytes whoever is signed in uses on the server, old versions included, and how many
+// they may.
+func (c *Client) Storage(ctx context.Context) (used, limit int64, err error) {
+	var reply struct {
+		Used  int64 `json:"used_bytes"`
+		Limit int64 `json:"limit_bytes"`
+	}
+	if err := c.call(ctx, http.MethodGet, "me/storage", nil, &reply); err != nil {
+		return 0, 0, err
+	}
+	if reply.Used < 0 || reply.Limit < 1 {
+		return 0, 0, invalid("GET /me/storage", "that can't be right")
+	}
+	return reply.Used, reply.Limit, nil
+}
+
 // MakeLibrary makes a library for user. It's safe to try again.
 func (c *Client) MakeLibrary(ctx context.Context, user string, library Library) error {
 	var made Library
@@ -91,7 +107,7 @@ func (c *Client) LibraryKey(ctx context.Context, library string) ([]byte, error)
 	return reply.Key, err
 }
 
-// call sends in as JSON, if there's any, and reads the reply into out. Its errors
+// call sends in as JSON, if there's any, and reads the reply into out, unless that's nil. Its errors
 // never have anything from the reply, because that can be a key.
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
 	return c.callWith(ctx, usual, method, path, in, out)
@@ -159,6 +175,7 @@ func (c *Client) try(ctx context.Context, most limits, method, path, token strin
 		}
 		json.NewDecoder(io.LimitReader(resp.Body, most.reply)).Decode(&reply) // it's full either way
 		err = fmt.Errorf("%w: %d bytes are missing", syncengine.ErrStorageFull, reply.Missing)
+	case resp.StatusCode == http.StatusNoContent && out == nil:
 	case resp.StatusCode != http.StatusOK:
 		err = errors.New(resp.Status)
 	case json.NewDecoder(io.LimitReader(resp.Body, most.reply)).Decode(out) != nil:

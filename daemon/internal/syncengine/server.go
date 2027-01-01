@@ -117,6 +117,9 @@ type FileVersion struct {
 	Title, Tag string
 	Newest     bool   // on the main line
 	Branch     string // the open side branch that it's the newest of, or empty
+	Parent     string // the id of the one that it was made from, or empty
+	Merged     string // the id of the one from a side branch that it brought in, or empty
+	Here       bool   // it's what the file on this computer is, or was before it was edited here
 }
 
 // DeletedFile is one that can still be brought back.
@@ -162,6 +165,8 @@ type Server interface {
 	// Restore makes a version the newest again, and brings the file back if it's deleted. Without a
 	// version it's the newest.
 	Restore(ctx context.Context, file, version string) (Outcome, error)
+	// Label gives a version a title or a tag, and leaves what's nil as it is.
+	Label(ctx context.Context, version string, title, tag *string) error
 
 	// ChangesAfter returns the files that changed after a number, the oldest change first. If
 	// there are maxListed, there may be more.

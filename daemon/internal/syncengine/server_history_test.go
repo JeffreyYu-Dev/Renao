@@ -24,7 +24,8 @@ func (s *memoryServer) History(ctx context.Context, file string, before int) (li
 				continue
 			}
 			at := slices.IndexFunc(f.branches, func(b memoryBranch) bool { return b.version == v.id })
-			next := FileVersion{ID: v.id, Number: i + 1, Size: int64(len(v.content)), CreatedAt: day, Device: v.device, Newest: v.id == f.newest().id}
+			next := FileVersion{ID: v.id, Number: i + 1, Size: int64(len(v.content)), CreatedAt: day, Device: v.device, Newest: v.id == f.newest().id,
+				Title: v.title, Tag: v.tag, Parent: v.parent, Merged: v.merged}
 			if at >= 0 {
 				next.Branch = f.branches[at].id
 			}
@@ -32,6 +33,27 @@ func (s *memoryServer) History(ctx context.Context, file string, before int) (li
 		}
 		list = list[:min(len(list), maxListed)]
 		return nil
+	})
+}
+
+func (s *memoryServer) Label(ctx context.Context, version string, title, tag *string) error {
+	return s.call(ctx, "label", func() error {
+		for _, f := range s.files {
+			for i := range f.history {
+				if v := &f.history[i]; v.id == version && !f.gone {
+					for text, to := range map[*string]*string{title: &v.title, tag: &v.tag} {
+						if text != nil && len(*text) > 100 {
+							return ErrInvalid
+						}
+						if text != nil {
+							*to = *text
+						}
+					}
+					return nil
+				}
+			}
+		}
+		return ErrNotThere
 	})
 }
 

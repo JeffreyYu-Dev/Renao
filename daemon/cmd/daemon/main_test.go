@@ -88,6 +88,7 @@ func testConfig(dir string) config.Config {
 		SyncFolder: filepath.Join(dir, "missing"),
 		Database:   filepath.Join(dir, "renao.db"),
 		Base:       filepath.Join(dir, "Renao"),
+		Opened:     filepath.Join(dir, "opened"),
 	}
 }
 

@@ -46,6 +46,8 @@ const usage = `usage: renao <command>
   settle <file> theirs <computer>
                          the same, if there are more than two
   history <file>         list the versions of a file, also of a deleted one
+  name <file> <version> <title>
+                         give a version a title, or take it away with ""
   deleted                list the deleted files that can still be brought back
   restore <file> [version]
                          bring a deleted file back, or make an old version the
@@ -101,6 +103,9 @@ func run(ctx context.Context, args []string, socketPath string, open func(url st
 			version = args[2]
 		}
 		return explain(restore(ctx, history, args[1], version, out))
+	}
+	if len(args) == 4 && args[0] == "name" {
+		return explain(nameVersion(ctx, history, args[1], args[2], args[3], out))
 	}
 	if len(args) == 2 && args[0] == "limit" {
 		return explain(limitUploads(ctx, daemonv1.NewSyncServiceClient(conn), args[1], out))

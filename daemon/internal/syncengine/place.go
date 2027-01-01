@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -338,20 +337,11 @@ func (p *placer) keep(g *ground, name string, at *spot, beside string) error {
 
 // keptName is what a file is called that's kept beside another.
 func keptName(name string, at time.Time, nth int) string {
-	ending := path.Ext(name)
-	stem := strings.TrimSuffix(name, ending)
-	if stem == "" {
-		stem, ending = name, ""
-	}
 	added := at.Format(" (kept 2006-01-02 15.04)")
 	if nth > 1 {
 		added += fmt.Sprint(" ", nth)
 	}
-	for len(stem)+len(added)+len(ending) > 255 && stem != "" {
-		_, size := utf8.DecodeLastRuneInString(stem)
-		stem = stem[:len(stem)-size]
-	}
-	return stem + added + ending
+	return nameWith(name, added)
 }
 
 // savePut saves the row of a file that was put in place. After a crash, the place may be gone.

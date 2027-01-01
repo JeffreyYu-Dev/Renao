@@ -30,11 +30,12 @@ func TestHistoryCalls(t *testing.T) {
 
 	reply = `{"file_id": "f", "path": "a", "versions": [
 		{"id": "w", "number": 2, "size": 5, "content_id": "AA==", "created_at": "2026-12-01T10:04:00Z", "device": "iMac", "newest": true,
-			"branch": "00000000-0000-0000-0000-000000000000"},
-		{"id": "v", "number": 1, "size": 4, "created_at": "2026-12-01T10:04:00Z", "device": "Mini", "title": "First", "tag": "sent", "branch": "b"}]}`
+			"branch": "00000000-0000-0000-0000-000000000000", "parent_id": "v", "merged_id": "u"},
+		{"id": "v", "number": 1, "size": 4, "created_at": "2026-12-01T10:04:00Z", "device": "Mini", "title": "First", "tag": "sent", "branch": "b",
+			"parent_id": "00000000-0000-0000-0000-000000000000", "merged_id": "00000000-0000-0000-0000-000000000000"}]}`
 	versions, err := c.History(t.Context(), "f/x", 0)
 	expect("GET /files/f%2Fx/versions?before=0", slices.Equal(versions, []syncengine.FileVersion{
-		{ID: "w", Number: 2, Size: 5, CreatedAt: at, Device: "iMac", Newest: true},
+		{ID: "w", Number: 2, Size: 5, CreatedAt: at, Device: "iMac", Newest: true, Parent: "v", Merged: "u"},
 		{ID: "v", Number: 1, Size: 4, CreatedAt: at, Device: "Mini", Title: "First", Tag: "sent", Branch: "b"}}), err)
 	_, err = c.History(t.Context(), "f", 3)
 	expect("GET /files/f/versions?before=3", true, err)
@@ -81,6 +82,8 @@ func TestHistoryIsChecked(t *testing.T) {
 		version("v", 9, `, "title": "a\u0007"`):         false,
 		version("v", 9, `, "tag": "a\n"`):               false,
 		version("v", 9, `, "branch": "../b"`):           false,
+		version("v", 9, `, "parent_id": "../b"`):        false,
+		version("v", 9, `, "merged_id": "../b"`):        false,
 	} {
 		reply = `{"versions": [` + list + `]}`
 		_, err := c.History(t.Context(), "f", 10)
@@ -107,6 +110,37 @@ func TestHistoryIsChecked(t *testing.T) {
 	reply = `{"result": "committed", "file_id": "../f", "version_id": "v"}`
 	_, err := c.Restore(t.Context(), "f", "")
 	check(reply, false, err)
+}
+
+func TestLabelAndStorage(t *testing.T) {
+	var got, reply string
+	code := http.StatusNoContent
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = strings.TrimSpace(r.Method + " " + r.URL.RequestURI() + " " + string(body))
+		w.WriteHeader(code)
+		io.WriteString(w, reply)
+	})
+	title, none := "Final", ""
+	if err := c.Label(t.Context(), "v/x", &title, nil); err != nil || got != `PATCH /versions/v%2Fx {"title":"Final"}` {
+		t.Errorf("asked %s, and got %v", got, err)
+	}
+	if err := c.Label(t.Context(), "v", nil, &none); err != nil || got != `PATCH /versions/v {"tag":""}` {
+		t.Errorf("asked %s, and got %v", got, err)
+	}
+	code = http.StatusBadRequest
+	if err := c.Label(t.Context(), "v", &title, nil); !errors.Is(err, syncengine.ErrInvalid) {
+		t.Errorf("got %v", err)
+	}
+	code, reply = http.StatusOK, `{"used_bytes": 60500000000, "limit_bytes": 100000000000}`
+	if used, limit, err := c.Storage(t.Context()); err != nil || used != 60_500_000_000 || limit != 100_000_000_000 || got != "GET /me/storage" {
+		t.Errorf("asked %s, and got %d, %d, %v", got, used, limit, err)
+	}
+	for _, reply = range []string{`{}`, `{"used_bytes": -1, "limit_bytes": 5}`, `no`} {
+		if _, _, err := c.Storage(t.Context()); err == nil {
+			t.Errorf("%s was accepted", reply)
+		}
+	}
 }
 
 func TestStorageFull(t *testing.T) {

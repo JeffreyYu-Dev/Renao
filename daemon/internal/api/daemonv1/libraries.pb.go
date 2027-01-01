@@ -347,6 +347,95 @@ func (x *ConnectLibraryResponse) GetOtherFolder() string {
 	return ""
 }
 
+type GetStorageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStorageRequest) Reset() {
+	*x = GetStorageRequest{}
+	mi := &file_renao_daemon_v1_libraries_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStorageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStorageRequest) ProtoMessage() {}
+
+func (x *GetStorageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_libraries_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStorageRequest.ProtoReflect.Descriptor instead.
+func (*GetStorageRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_libraries_proto_rawDescGZIP(), []int{5}
+}
+
+type GetStorageResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// With old versions and deleted files.
+	UsedBytes     int64 `protobuf:"varint,1,opt,name=used_bytes,json=usedBytes,proto3" json:"used_bytes,omitempty"`
+	LimitBytes    int64 `protobuf:"varint,2,opt,name=limit_bytes,json=limitBytes,proto3" json:"limit_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStorageResponse) Reset() {
+	*x = GetStorageResponse{}
+	mi := &file_renao_daemon_v1_libraries_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStorageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStorageResponse) ProtoMessage() {}
+
+func (x *GetStorageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_libraries_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStorageResponse.ProtoReflect.Descriptor instead.
+func (*GetStorageResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_libraries_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GetStorageResponse) GetUsedBytes() int64 {
+	if x != nil {
+		return x.UsedBytes
+	}
+	return 0
+}
+
+func (x *GetStorageResponse) GetLimitBytes() int64 {
+	if x != nil {
+		return x.LimitBytes
+	}
+	return 0
+}
+
 var File_renao_daemon_v1_libraries_proto protoreflect.FileDescriptor
 
 const file_renao_daemon_v1_libraries_proto_rawDesc = "" +
@@ -366,17 +455,25 @@ const file_renao_daemon_v1_libraries_proto_rawDesc = "" +
 	"\x16ConnectLibraryResponse\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x129\n" +
 	"\aproblem\x18\x02 \x01(\x0e2\x1f.renao.daemon.v1.ConnectProblemR\aproblem\x12!\n" +
-	"\fother_folder\x18\x03 \x01(\tR\votherFolder*\xd1\x01\n" +
+	"\fother_folder\x18\x03 \x01(\tR\votherFolder\"\x13\n" +
+	"\x11GetStorageRequest\"T\n" +
+	"\x12GetStorageResponse\x12\x1d\n" +
+	"\n" +
+	"used_bytes\x18\x01 \x01(\x03R\tusedBytes\x12\x1f\n" +
+	"\vlimit_bytes\x18\x02 \x01(\x03R\n" +
+	"limitBytes*\xd1\x01\n" +
 	"\x0eConnectProblem\x12\x1f\n" +
 	"\x1bCONNECT_PROBLEM_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19CONNECT_PROBLEM_NOT_FOUND\x10\x01\x12\x1d\n" +
 	"\x19CONNECT_PROBLEM_CANT_OPEN\x10\x02\x12\x1c\n" +
 	"\x18CONNECT_PROBLEM_OVERLAPS\x10\x03\x12 \n" +
 	"\x1cCONNECT_PROBLEM_ALREADY_HERE\x10\x04\x12 \n" +
-	"\x1cCONNECT_PROBLEM_NEEDS_FOLDER\x10\x052\xd3\x01\n" +
+	"\x1cCONNECT_PROBLEM_NEEDS_FOLDER\x10\x052\xaa\x02\n" +
 	"\x0eLibraryService\x12^\n" +
 	"\rListLibraries\x12%.renao.daemon.v1.ListLibrariesRequest\x1a&.renao.daemon.v1.ListLibrariesResponse\x12a\n" +
-	"\x0eConnectLibrary\x12&.renao.daemon.v1.ConnectLibraryRequest\x1a'.renao.daemon.v1.ConnectLibraryResponseB\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
+	"\x0eConnectLibrary\x12&.renao.daemon.v1.ConnectLibraryRequest\x1a'.renao.daemon.v1.ConnectLibraryResponse\x12U\n" +
+	"\n" +
+	"GetStorage\x12\".renao.daemon.v1.GetStorageRequest\x1a#.renao.daemon.v1.GetStorageResponseB\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
 
 var (
 	file_renao_daemon_v1_libraries_proto_rawDescOnce sync.Once
@@ -391,7 +488,7 @@ func file_renao_daemon_v1_libraries_proto_rawDescGZIP() []byte {
 }
 
 var file_renao_daemon_v1_libraries_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_renao_daemon_v1_libraries_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_renao_daemon_v1_libraries_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_renao_daemon_v1_libraries_proto_goTypes = []any{
 	(ConnectProblem)(0),            // 0: renao.daemon.v1.ConnectProblem
 	(*Library)(nil),                // 1: renao.daemon.v1.Library
@@ -399,16 +496,20 @@ var file_renao_daemon_v1_libraries_proto_goTypes = []any{
 	(*ListLibrariesResponse)(nil),  // 3: renao.daemon.v1.ListLibrariesResponse
 	(*ConnectLibraryRequest)(nil),  // 4: renao.daemon.v1.ConnectLibraryRequest
 	(*ConnectLibraryResponse)(nil), // 5: renao.daemon.v1.ConnectLibraryResponse
+	(*GetStorageRequest)(nil),      // 6: renao.daemon.v1.GetStorageRequest
+	(*GetStorageResponse)(nil),     // 7: renao.daemon.v1.GetStorageResponse
 }
 var file_renao_daemon_v1_libraries_proto_depIdxs = []int32{
 	1, // 0: renao.daemon.v1.ListLibrariesResponse.libraries:type_name -> renao.daemon.v1.Library
 	0, // 1: renao.daemon.v1.ConnectLibraryResponse.problem:type_name -> renao.daemon.v1.ConnectProblem
 	2, // 2: renao.daemon.v1.LibraryService.ListLibraries:input_type -> renao.daemon.v1.ListLibrariesRequest
 	4, // 3: renao.daemon.v1.LibraryService.ConnectLibrary:input_type -> renao.daemon.v1.ConnectLibraryRequest
-	3, // 4: renao.daemon.v1.LibraryService.ListLibraries:output_type -> renao.daemon.v1.ListLibrariesResponse
-	5, // 5: renao.daemon.v1.LibraryService.ConnectLibrary:output_type -> renao.daemon.v1.ConnectLibraryResponse
-	4, // [4:6] is the sub-list for method output_type
-	2, // [2:4] is the sub-list for method input_type
+	6, // 4: renao.daemon.v1.LibraryService.GetStorage:input_type -> renao.daemon.v1.GetStorageRequest
+	3, // 5: renao.daemon.v1.LibraryService.ListLibraries:output_type -> renao.daemon.v1.ListLibrariesResponse
+	5, // 6: renao.daemon.v1.LibraryService.ConnectLibrary:output_type -> renao.daemon.v1.ConnectLibraryResponse
+	7, // 7: renao.daemon.v1.LibraryService.GetStorage:output_type -> renao.daemon.v1.GetStorageResponse
+	5, // [5:8] is the sub-list for method output_type
+	2, // [2:5] is the sub-list for method input_type
 	2, // [2:2] is the sub-list for extension type_name
 	2, // [2:2] is the sub-list for extension extendee
 	0, // [0:2] is the sub-list for field type_name
@@ -425,7 +526,7 @@ func file_renao_daemon_v1_libraries_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_renao_daemon_v1_libraries_proto_rawDesc), len(file_renao_daemon_v1_libraries_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

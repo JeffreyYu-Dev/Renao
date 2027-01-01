@@ -24,6 +24,25 @@ type fakeLibraries struct {
 
 func (f *fakeLibraries) Libraries(context.Context) ([]cloud.Library, error) { return f.list, f.err }
 
+func (f *fakeLibraries) Storage(context.Context) (int64, int64, error) {
+	return 60_500_000_000, 100_000_000_000, f.err
+}
+
+func TestGetStorage(t *testing.T) {
+	server := &fakeLibraries{}
+	client := daemonv1.NewLibraryServiceClient(dialAll(t, &fakeSession{}, nil, nil, nil, server))
+	got, err := client.GetStorage(t.Context(), &daemonv1.GetStorageRequest{})
+	if err != nil || got.GetUsedBytes() != 60_500_000_000 || got.GetLimitBytes() != 100_000_000_000 {
+		t.Errorf("got %v, %v", got, err)
+	}
+	for err, want := range map[error]codes.Code{cloud.ErrSignedOut: codes.Unauthenticated, errors.New("secret-token"): codes.FailedPrecondition} {
+		server.err = err
+		if _, got := client.GetStorage(t.Context(), &daemonv1.GetStorageRequest{}); status.Code(got) != want || strings.Contains(got.Error(), "secret") {
+			t.Errorf("%v: got %v", err, got)
+		}
+	}
+}
+
 func TestLibraries(t *testing.T) {
 	chosen := &fakeFolders{status: folders.Status{User: "ada", Folders: []folders.Folder{{Path: "/a", Library: "1"}, {Path: "/b"}}}}
 	server := &fakeLibraries{list: []cloud.Library{{ID: "1", Name: "Documents"}, {ID: "2", Name: "Projects"}}}

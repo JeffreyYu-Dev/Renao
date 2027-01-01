@@ -96,9 +96,9 @@ func left(seconds int64) string {
 func restore(ctx context.Context, client daemonv1.HistoryServiceClient, path, version string, out io.Writer) error {
 	req := &daemonv1.RestoreRequest{}
 	if version != "" {
-		number, err := strconv.ParseInt(strings.TrimPrefix(version, "v"), 10, 32)
-		if err != nil || number < 1 {
-			return fmt.Errorf("%q isn't a version. To list them: renao history <file>", version)
+		number, err := versionNumber(version)
+		if err != nil {
+			return err
 		}
 		req.Version = number
 	}
@@ -117,6 +117,36 @@ func restore(ctx context.Context, client daemonv1.HistoryServiceClient, path, ve
 		fmt.Fprintf(out, "%s is version %d\n", name, req.Version)
 	default:
 		fmt.Fprintf(out, "%s is as it was in version %d. That's version %d now\n", name, req.Version, resp.GetVersion())
+	}
+	return nil
+}
+
+// versionNumber reads a version as it's in the history, such as v7.
+func versionNumber(version string) (int64, error) {
+	number, err := strconv.ParseInt(strings.TrimPrefix(version, "v"), 10, 32)
+	if err != nil || number < 1 {
+		return 0, fmt.Errorf("%q isn't a version. To list them: renao history <file>", version)
+	}
+	return number, nil
+}
+
+// nameVersion gives a version a title, or takes that away if it's empty.
+func nameVersion(ctx context.Context, client daemonv1.HistoryServiceClient, path, version, title string, out io.Writer) error {
+	number, err := versionNumber(version)
+	if err != nil {
+		return err
+	}
+	full, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	if _, err := client.NameVersion(ctx, &daemonv1.NameVersionRequest{Path: full, Version: number, Title: &title}); err != nil {
+		return err
+	}
+	if title == "" {
+		fmt.Fprintf(out, "Version %d of %s has no title now\n", number, printable(path))
+	} else {
+		fmt.Fprintf(out, "Version %d of %s is called %s now\n", number, printable(path), printable(title))
 	}
 	return nil
 }

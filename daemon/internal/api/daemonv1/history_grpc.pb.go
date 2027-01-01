@@ -27,6 +27,9 @@ const (
 	HistoryService_ListVersions_FullMethodName = "/renao.daemon.v1.HistoryService/ListVersions"
 	HistoryService_ListDeleted_FullMethodName  = "/renao.daemon.v1.HistoryService/ListDeleted"
 	HistoryService_Restore_FullMethodName      = "/renao.daemon.v1.HistoryService/Restore"
+	HistoryService_ListEdits_FullMethodName    = "/renao.daemon.v1.HistoryService/ListEdits"
+	HistoryService_OpenVersion_FullMethodName  = "/renao.daemon.v1.HistoryService/OpenVersion"
+	HistoryService_NameVersion_FullMethodName  = "/renao.daemon.v1.HistoryService/NameVersion"
 )
 
 // HistoryServiceClient is the client API for HistoryService service.
@@ -41,6 +44,14 @@ type HistoryServiceClient interface {
 	// Makes an old version of a file the newest, or brings a deleted file back. That's a new version,
 	// so it can be undone in the same way. The file here changes a moment later.
 	Restore(ctx context.Context, in *RestoreRequest, opts ...grpc.CallOption) (*RestoreResponse, error)
+	// Lists the versions that somebody can choose from if a file has two edits, and only the newest one if
+	// it hasn't. The one on this computer comes first.
+	ListEdits(ctx context.Context, in *ListEditsRequest, opts ...grpc.CallOption) (*ListEditsResponse, error)
+	// Downloads a version to look at it. The file that it answers with can only be read, and is removed
+	// after a day. RESOURCE_EXHAUSTED means that this computer is too full.
+	OpenVersion(ctx context.Context, in *OpenVersionRequest, opts ...grpc.CallOption) (*OpenVersionResponse, error)
+	// Gives a version a title or a tag. A version with either stays as long as its file.
+	NameVersion(ctx context.Context, in *NameVersionRequest, opts ...grpc.CallOption) (*NameVersionResponse, error)
 }
 
 type historyServiceClient struct {
@@ -99,6 +110,36 @@ func (c *historyServiceClient) Restore(ctx context.Context, in *RestoreRequest, 
 	return out, nil
 }
 
+func (c *historyServiceClient) ListEdits(ctx context.Context, in *ListEditsRequest, opts ...grpc.CallOption) (*ListEditsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEditsResponse)
+	err := c.cc.Invoke(ctx, HistoryService_ListEdits_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *historyServiceClient) OpenVersion(ctx context.Context, in *OpenVersionRequest, opts ...grpc.CallOption) (*OpenVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenVersionResponse)
+	err := c.cc.Invoke(ctx, HistoryService_OpenVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *historyServiceClient) NameVersion(ctx context.Context, in *NameVersionRequest, opts ...grpc.CallOption) (*NameVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NameVersionResponse)
+	err := c.cc.Invoke(ctx, HistoryService_NameVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // HistoryServiceServer is the server API for HistoryService service.
 // All implementations must embed UnimplementedHistoryServiceServer
 // for forward compatibility.
@@ -111,6 +152,14 @@ type HistoryServiceServer interface {
 	// Makes an old version of a file the newest, or brings a deleted file back. That's a new version,
 	// so it can be undone in the same way. The file here changes a moment later.
 	Restore(context.Context, *RestoreRequest) (*RestoreResponse, error)
+	// Lists the versions that somebody can choose from if a file has two edits, and only the newest one if
+	// it hasn't. The one on this computer comes first.
+	ListEdits(context.Context, *ListEditsRequest) (*ListEditsResponse, error)
+	// Downloads a version to look at it. The file that it answers with can only be read, and is removed
+	// after a day. RESOURCE_EXHAUSTED means that this computer is too full.
+	OpenVersion(context.Context, *OpenVersionRequest) (*OpenVersionResponse, error)
+	// Gives a version a title or a tag. A version with either stays as long as its file.
+	NameVersion(context.Context, *NameVersionRequest) (*NameVersionResponse, error)
 	mustEmbedUnimplementedHistoryServiceServer()
 }
 
@@ -129,6 +178,15 @@ func (UnimplementedHistoryServiceServer) ListDeleted(*ListDeletedRequest, grpc.S
 }
 func (UnimplementedHistoryServiceServer) Restore(context.Context, *RestoreRequest) (*RestoreResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Restore not implemented")
+}
+func (UnimplementedHistoryServiceServer) ListEdits(context.Context, *ListEditsRequest) (*ListEditsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEdits not implemented")
+}
+func (UnimplementedHistoryServiceServer) OpenVersion(context.Context, *OpenVersionRequest) (*OpenVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenVersion not implemented")
+}
+func (UnimplementedHistoryServiceServer) NameVersion(context.Context, *NameVersionRequest) (*NameVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method NameVersion not implemented")
 }
 func (UnimplementedHistoryServiceServer) mustEmbedUnimplementedHistoryServiceServer() {}
 func (UnimplementedHistoryServiceServer) testEmbeddedByValue()                        {}
@@ -191,6 +249,60 @@ func _HistoryService_Restore_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _HistoryService_ListEdits_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEditsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HistoryServiceServer).ListEdits(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HistoryService_ListEdits_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HistoryServiceServer).ListEdits(ctx, req.(*ListEditsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _HistoryService_OpenVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HistoryServiceServer).OpenVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HistoryService_OpenVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HistoryServiceServer).OpenVersion(ctx, req.(*OpenVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _HistoryService_NameVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NameVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HistoryServiceServer).NameVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HistoryService_NameVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HistoryServiceServer).NameVersion(ctx, req.(*NameVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // HistoryService_ServiceDesc is the grpc.ServiceDesc for HistoryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -201,6 +313,18 @@ var HistoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Restore",
 			Handler:    _HistoryService_Restore_Handler,
+		},
+		{
+			MethodName: "ListEdits",
+			Handler:    _HistoryService_ListEdits_Handler,
+		},
+		{
+			MethodName: "OpenVersion",
+			Handler:    _HistoryService_OpenVersion_Handler,
+		},
+		{
+			MethodName: "NameVersion",
+			Handler:    _HistoryService_NameVersion_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

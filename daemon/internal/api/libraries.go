@@ -18,6 +18,7 @@ import (
 // Libraries is what the API needs to know which libraries there are.
 type Libraries interface {
 	Libraries(ctx context.Context) ([]cloud.Library, error)
+	Storage(ctx context.Context) (used, limit int64, err error)
 }
 
 type libraryService struct {
@@ -92,13 +93,26 @@ var errSignedOut = status.Error(codes.Unauthenticated, "not signed in")
 // list asks the server, and turns its errors into what the caller should know.
 func (s *libraryService) list(ctx context.Context) ([]cloud.Library, error) {
 	list, err := s.libraries.Libraries(ctx)
-	if errors.Is(err, session.ErrSignedOut) || errors.Is(err, cloud.ErrSignedOut) {
-		return nil, errSignedOut
-	}
+	return list, reached("list the libraries", err)
+}
+
+func (s *libraryService) GetStorage(ctx context.Context, _ *daemonv1.GetStorageRequest) (*daemonv1.GetStorageResponse, error) {
+	used, limit, err := s.libraries.Storage(ctx)
 	if err != nil {
-		slog.Warn("can't list the libraries", "err", err)
-		// Not Unavailable, which means that the daemon isn't running.
-		return nil, status.Error(codes.FailedPrecondition, "can't reach the server")
+		return nil, reached("see how much is stored", err)
 	}
-	return list, nil
+	return &daemonv1.GetStorageResponse{UsedBytes: used, LimitBytes: limit}, nil
+}
+
+// reached turns an error from the server into one for the caller. what is what it was asked for.
+func reached(what string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, session.ErrSignedOut), errors.Is(err, cloud.ErrSignedOut):
+		return errSignedOut
+	}
+	slog.Warn("can't "+what, "err", err)
+	// Not Unavailable, which means that the daemon isn't running.
+	return status.Error(codes.FailedPrecondition, "can't reach the server")
 }

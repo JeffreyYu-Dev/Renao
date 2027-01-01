@@ -22,6 +22,8 @@ type Config struct {
 	Database string
 	// Base is where folders are made for libraries from other computers: ~/Renao.
 	Base string
+	// Opened is where old versions go that somebody opens. It's emptied when the daemon starts.
+	Opened string
 	// UploadsAtOnce is how many chunks of files are sent at once.
 	UploadsAtOnce int // RENAO_UPLOADS_AT_ONCE
 	// UploadLimit is how many bytes a second all uploads may take, until somebody chooses that. 0 is
@@ -57,6 +59,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return Config{}, err
+	}
 	name := "renao"
 	if runtime.GOOS == "darwin" {
 		name = "Renao"
@@ -66,6 +72,7 @@ func Load() (Config, error) {
 		SyncFolder: folder,
 		Database:   filepath.Join(dir, name, "renao.db"),
 		Base:       filepath.Join(home, "Renao"),
+		Opened:     filepath.Join(cache, name, "versions"),
 
 		UploadsAtOnce: atOnce,
 		UploadLimit:   limit * 1000,

@@ -27,19 +27,22 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	LibraryService_ListLibraries_FullMethodName  = "/renao.daemon.v1.LibraryService/ListLibraries"
 	LibraryService_ConnectLibrary_FullMethodName = "/renao.daemon.v1.LibraryService/ConnectLibrary"
+	LibraryService_GetStorage_FullMethodName     = "/renao.daemon.v1.LibraryService/GetStorage"
 )
 
 // LibraryServiceClient is the client API for LibraryService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// Both calls ask the server. They fail with UNAUTHENTICATED if nobody is signed in, and
+// All calls ask the server. They fail with UNAUTHENTICATED if nobody is signed in, and
 // with FAILED_PRECONDITION if the server can't be reached.
 type LibraryServiceClient interface {
 	ListLibraries(ctx context.Context, in *ListLibrariesRequest, opts ...grpc.CallOption) (*ListLibrariesResponse, error)
 	// Syncs a folder on this computer with a library that exists. A folder that's
 	// chosen already leaves the library it had.
 	ConnectLibrary(ctx context.Context, in *ConnectLibraryRequest, opts ...grpc.CallOption) (*ConnectLibraryResponse, error)
+	// Says how much room the account has on the server, for all libraries together.
+	GetStorage(ctx context.Context, in *GetStorageRequest, opts ...grpc.CallOption) (*GetStorageResponse, error)
 }
 
 type libraryServiceClient struct {
@@ -70,17 +73,29 @@ func (c *libraryServiceClient) ConnectLibrary(ctx context.Context, in *ConnectLi
 	return out, nil
 }
 
+func (c *libraryServiceClient) GetStorage(ctx context.Context, in *GetStorageRequest, opts ...grpc.CallOption) (*GetStorageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetStorageResponse)
+	err := c.cc.Invoke(ctx, LibraryService_GetStorage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // LibraryServiceServer is the server API for LibraryService service.
 // All implementations must embed UnimplementedLibraryServiceServer
 // for forward compatibility.
 //
-// Both calls ask the server. They fail with UNAUTHENTICATED if nobody is signed in, and
+// All calls ask the server. They fail with UNAUTHENTICATED if nobody is signed in, and
 // with FAILED_PRECONDITION if the server can't be reached.
 type LibraryServiceServer interface {
 	ListLibraries(context.Context, *ListLibrariesRequest) (*ListLibrariesResponse, error)
 	// Syncs a folder on this computer with a library that exists. A folder that's
 	// chosen already leaves the library it had.
 	ConnectLibrary(context.Context, *ConnectLibraryRequest) (*ConnectLibraryResponse, error)
+	// Says how much room the account has on the server, for all libraries together.
+	GetStorage(context.Context, *GetStorageRequest) (*GetStorageResponse, error)
 	mustEmbedUnimplementedLibraryServiceServer()
 }
 
@@ -96,6 +111,9 @@ func (UnimplementedLibraryServiceServer) ListLibraries(context.Context, *ListLib
 }
 func (UnimplementedLibraryServiceServer) ConnectLibrary(context.Context, *ConnectLibraryRequest) (*ConnectLibraryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConnectLibrary not implemented")
+}
+func (UnimplementedLibraryServiceServer) GetStorage(context.Context, *GetStorageRequest) (*GetStorageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetStorage not implemented")
 }
 func (UnimplementedLibraryServiceServer) mustEmbedUnimplementedLibraryServiceServer() {}
 func (UnimplementedLibraryServiceServer) testEmbeddedByValue()                        {}
@@ -154,6 +172,24 @@ func _LibraryService_ConnectLibrary_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LibraryService_GetStorage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetStorageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LibraryServiceServer).GetStorage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LibraryService_GetStorage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LibraryServiceServer).GetStorage(ctx, req.(*GetStorageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // LibraryService_ServiceDesc is the grpc.ServiceDesc for LibraryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -168,6 +204,10 @@ var LibraryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ConnectLibrary",
 			Handler:    _LibraryService_ConnectLibrary_Handler,
+		},
+		{
+			MethodName: "GetStorage",
+			Handler:    _LibraryService_GetStorage_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

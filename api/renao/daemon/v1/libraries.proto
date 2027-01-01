@@ -10,7 +10,7 @@ package renao.daemon.v1;
 
 option go_package = "daemon/internal/api/daemonv1";
 
-// Both calls ask the server. They fail with UNAUTHENTICATED if nobody is signed in, and
+// All calls ask the server. They fail with UNAUTHENTICATED if nobody is signed in, and
 // with FAILED_PRECONDITION if the server can't be reached.
 service LibraryService {
   rpc ListLibraries(ListLibrariesRequest) returns (ListLibrariesResponse);
@@ -18,6 +18,9 @@ service LibraryService {
   // Syncs a folder on this computer with a library that exists. A folder that's
   // chosen already leaves the library it had.
   rpc ConnectLibrary(ConnectLibraryRequest) returns (ConnectLibraryResponse);
+
+  // Says how much room the account has on the server, for all libraries together.
+  rpc GetStorage(GetStorageRequest) returns (GetStorageResponse);
 }
 
 message Library {
@@ -60,4 +63,12 @@ enum ConnectProblem {
   // There's no folder to make, because of the library's name or because there's
   // already something in that folder. One has to be given.
   CONNECT_PROBLEM_NEEDS_FOLDER = 5;
+}
+
+message GetStorageRequest {}
+
+message GetStorageResponse {
+  // With old versions and deleted files.
+  int64 used_bytes = 1;
+  int64 limit_bytes = 2;
 }

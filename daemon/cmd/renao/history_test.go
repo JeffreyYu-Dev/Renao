@@ -22,6 +22,7 @@ type fakeHistory struct {
 	path     string // what it was asked about
 	restored *daemonv1.RestoreRequest
 	newest   int64
+	named    *daemonv1.NameVersionRequest
 	err      error
 }
 
@@ -47,6 +48,26 @@ func (f *fakeHistory) ListDeleted(_ *daemonv1.ListDeletedRequest, stream grpc.Se
 func (f *fakeHistory) Restore(_ context.Context, req *daemonv1.RestoreRequest) (*daemonv1.RestoreResponse, error) {
 	f.restored = req
 	return &daemonv1.RestoreResponse{Version: f.newest}, f.err
+}
+
+func (f *fakeHistory) NameVersion(_ context.Context, req *daemonv1.NameVersionRequest) (*daemonv1.NameVersionResponse, error) {
+	f.named = req
+	return &daemonv1.NameVersionResponse{}, f.err
+}
+
+func TestName(t *testing.T) {
+	for title, want := range map[string]string{"Final draft": "Version 3 of a b is called Final draft now\n", "": "Version 3 of a b has no title now\n"} {
+		fake := &fakeHistory{}
+		got, _, err := try(t, &fakeDaemon{history: fake}, "name", "a b", "v3", title)
+		if err != nil || got != want || fake.named.GetVersion() != 3 || fake.named.Title == nil || *fake.named.Title != title || fake.named.Tag != nil ||
+			!filepath.IsAbs(fake.named.GetPath()) || !strings.HasSuffix(fake.named.GetPath(), "/a b") {
+			t.Errorf("got %q, %v and asked %v", got, err, fake.named)
+		}
+	}
+	fake := &fakeHistory{}
+	if _, _, err := try(t, &fakeDaemon{history: fake}, "name", "a", "last", "x"); err == nil || !strings.Contains(err.Error(), "isn't a version") || fake.named != nil {
+		t.Errorf("got %v", err)
+	}
 }
 
 func TestHistory(t *testing.T) {

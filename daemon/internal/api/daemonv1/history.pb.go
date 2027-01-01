@@ -130,7 +130,14 @@ type FileVersion struct {
 	// It's what the file is now, or was when it was deleted.
 	Newest bool `protobuf:"varint,7,opt,name=newest,proto3" json:"newest,omitempty"`
 	// It's the newest of another edit, and nobody has settled that yet.
-	OtherEdit     bool `protobuf:"varint,8,opt,name=other_edit,json=otherEdit,proto3" json:"other_edit,omitempty"`
+	OtherEdit bool   `protobuf:"varint,8,opt,name=other_edit,json=otherEdit,proto3" json:"other_edit,omitempty"`
+	Id        string `protobuf:"bytes,9,opt,name=id,proto3" json:"id,omitempty"`
+	// The ids of the version that it was made from, and of the other edit that it brought in. Either may be
+	// empty, or that version may be gone.
+	ParentId string `protobuf:"bytes,10,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
+	MergedId string `protobuf:"bytes,11,opt,name=merged_id,json=mergedId,proto3" json:"merged_id,omitempty"`
+	// It's what the file on this computer is, or was before it was edited here.
+	Here          bool `protobuf:"varint,12,opt,name=here,proto3" json:"here,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -221,6 +228,328 @@ func (x *FileVersion) GetOtherEdit() bool {
 	return false
 }
 
+func (x *FileVersion) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *FileVersion) GetParentId() string {
+	if x != nil {
+		return x.ParentId
+	}
+	return ""
+}
+
+func (x *FileVersion) GetMergedId() string {
+	if x != nil {
+		return x.MergedId
+	}
+	return ""
+}
+
+func (x *FileVersion) GetHere() bool {
+	if x != nil {
+		return x.Here
+	}
+	return false
+}
+
+type ListEditsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The full path of a file.
+	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEditsRequest) Reset() {
+	*x = ListEditsRequest{}
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEditsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEditsRequest) ProtoMessage() {}
+
+func (x *ListEditsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEditsRequest.ProtoReflect.Descriptor instead.
+func (*ListEditsRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ListEditsRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+type ListEditsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// If the one on this computer isn't on the server yet, it has no number. Then nobody can choose yet.
+	Versions      []*FileVersion `protobuf:"bytes,1,rep,name=versions,proto3" json:"versions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEditsResponse) Reset() {
+	*x = ListEditsResponse{}
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEditsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEditsResponse) ProtoMessage() {}
+
+func (x *ListEditsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEditsResponse.ProtoReflect.Descriptor instead.
+func (*ListEditsResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ListEditsResponse) GetVersions() []*FileVersion {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+type OpenVersionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The full path of a file, or of where it was.
+	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Version       int64  `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenVersionRequest) Reset() {
+	*x = OpenVersionRequest{}
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenVersionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenVersionRequest) ProtoMessage() {}
+
+func (x *OpenVersionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenVersionRequest.ProtoReflect.Descriptor instead.
+func (*OpenVersionRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *OpenVersionRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *OpenVersionRequest) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+type OpenVersionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The full path.
+	File          string `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenVersionResponse) Reset() {
+	*x = OpenVersionResponse{}
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenVersionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenVersionResponse) ProtoMessage() {}
+
+func (x *OpenVersionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenVersionResponse.ProtoReflect.Descriptor instead.
+func (*OpenVersionResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *OpenVersionResponse) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+type NameVersionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The full path of a file, or of where it was.
+	Path    string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Version int64  `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	// What isn't given stays as it is, and what's empty is taken away. Up to 100 letters each.
+	Title         *string `protobuf:"bytes,3,opt,name=title,proto3,oneof" json:"title,omitempty"`
+	Tag           *string `protobuf:"bytes,4,opt,name=tag,proto3,oneof" json:"tag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NameVersionRequest) Reset() {
+	*x = NameVersionRequest{}
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NameVersionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NameVersionRequest) ProtoMessage() {}
+
+func (x *NameVersionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NameVersionRequest.ProtoReflect.Descriptor instead.
+func (*NameVersionRequest) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *NameVersionRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *NameVersionRequest) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *NameVersionRequest) GetTitle() string {
+	if x != nil && x.Title != nil {
+		return *x.Title
+	}
+	return ""
+}
+
+func (x *NameVersionRequest) GetTag() string {
+	if x != nil && x.Tag != nil {
+		return *x.Tag
+	}
+	return ""
+}
+
+type NameVersionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NameVersionResponse) Reset() {
+	*x = NameVersionResponse{}
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NameVersionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NameVersionResponse) ProtoMessage() {}
+
+func (x *NameVersionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NameVersionResponse.ProtoReflect.Descriptor instead.
+func (*NameVersionResponse) Descriptor() ([]byte, []int) {
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{8}
+}
+
 type ListDeletedRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -229,7 +558,7 @@ type ListDeletedRequest struct {
 
 func (x *ListDeletedRequest) Reset() {
 	*x = ListDeletedRequest{}
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[3]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -241,7 +570,7 @@ func (x *ListDeletedRequest) String() string {
 func (*ListDeletedRequest) ProtoMessage() {}
 
 func (x *ListDeletedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[3]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -254,7 +583,7 @@ func (x *ListDeletedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeletedRequest.ProtoReflect.Descriptor instead.
 func (*ListDeletedRequest) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{3}
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{9}
 }
 
 type ListDeletedResponse struct {
@@ -268,7 +597,7 @@ type ListDeletedResponse struct {
 
 func (x *ListDeletedResponse) Reset() {
 	*x = ListDeletedResponse{}
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[4]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -280,7 +609,7 @@ func (x *ListDeletedResponse) String() string {
 func (*ListDeletedResponse) ProtoMessage() {}
 
 func (x *ListDeletedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[4]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -293,7 +622,7 @@ func (x *ListDeletedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeletedResponse.ProtoReflect.Descriptor instead.
 func (*ListDeletedResponse) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{4}
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListDeletedResponse) GetFolder() string {
@@ -324,7 +653,7 @@ type DeletedFile struct {
 
 func (x *DeletedFile) Reset() {
 	*x = DeletedFile{}
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[5]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -336,7 +665,7 @@ func (x *DeletedFile) String() string {
 func (*DeletedFile) ProtoMessage() {}
 
 func (x *DeletedFile) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[5]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -349,7 +678,7 @@ func (x *DeletedFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletedFile.ProtoReflect.Descriptor instead.
 func (*DeletedFile) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{5}
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *DeletedFile) GetPath() string {
@@ -392,7 +721,7 @@ type RestoreRequest struct {
 
 func (x *RestoreRequest) Reset() {
 	*x = RestoreRequest{}
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[6]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -404,7 +733,7 @@ func (x *RestoreRequest) String() string {
 func (*RestoreRequest) ProtoMessage() {}
 
 func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[6]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -417,7 +746,7 @@ func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
 func (*RestoreRequest) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{6}
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RestoreRequest) GetPath() string {
@@ -444,7 +773,7 @@ type RestoreResponse struct {
 
 func (x *RestoreResponse) Reset() {
 	*x = RestoreResponse{}
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[7]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -456,7 +785,7 @@ func (x *RestoreResponse) String() string {
 func (*RestoreResponse) ProtoMessage() {}
 
 func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_renao_daemon_v1_history_proto_msgTypes[7]
+	mi := &file_renao_daemon_v1_history_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -469,7 +798,7 @@ func (x *RestoreResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreResponse.ProtoReflect.Descriptor instead.
 func (*RestoreResponse) Descriptor() ([]byte, []int) {
-	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{7}
+	return file_renao_daemon_v1_history_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RestoreResponse) GetVersion() int64 {
@@ -487,7 +816,7 @@ const file_renao_daemon_v1_history_proto_rawDesc = "" +
 	"\x13ListVersionsRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\"P\n" +
 	"\x14ListVersionsResponse\x128\n" +
-	"\bversions\x18\x01 \x03(\v2\x1c.renao.daemon.v1.FileVersionR\bversions\"\xd3\x01\n" +
+	"\bversions\x18\x01 \x03(\v2\x1c.renao.daemon.v1.FileVersionR\bversions\"\xb1\x02\n" +
 	"\vFileVersion\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x1d\n" +
@@ -498,7 +827,29 @@ const file_renao_daemon_v1_history_proto_rawDesc = "" +
 	"\x03tag\x18\x06 \x01(\tR\x03tag\x12\x16\n" +
 	"\x06newest\x18\a \x01(\bR\x06newest\x12\x1d\n" +
 	"\n" +
-	"other_edit\x18\b \x01(\bR\totherEdit\"\x14\n" +
+	"other_edit\x18\b \x01(\bR\totherEdit\x12\x0e\n" +
+	"\x02id\x18\t \x01(\tR\x02id\x12\x1b\n" +
+	"\tparent_id\x18\n" +
+	" \x01(\tR\bparentId\x12\x1b\n" +
+	"\tmerged_id\x18\v \x01(\tR\bmergedId\x12\x12\n" +
+	"\x04here\x18\f \x01(\bR\x04here\"&\n" +
+	"\x10ListEditsRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"M\n" +
+	"\x11ListEditsResponse\x128\n" +
+	"\bversions\x18\x01 \x03(\v2\x1c.renao.daemon.v1.FileVersionR\bversions\"B\n" +
+	"\x12OpenVersionRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x03R\aversion\")\n" +
+	"\x13OpenVersionResponse\x12\x12\n" +
+	"\x04file\x18\x01 \x01(\tR\x04file\"\x86\x01\n" +
+	"\x12NameVersionRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x19\n" +
+	"\x05title\x18\x03 \x01(\tH\x00R\x05title\x88\x01\x01\x12\x15\n" +
+	"\x03tag\x18\x04 \x01(\tH\x01R\x03tag\x88\x01\x01B\b\n" +
+	"\x06_titleB\x06\n" +
+	"\x04_tag\"\x15\n" +
+	"\x13NameVersionResponse\"\x14\n" +
 	"\x12ListDeletedRequest\"a\n" +
 	"\x13ListDeletedResponse\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x122\n" +
@@ -513,11 +864,14 @@ const file_renao_daemon_v1_history_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\"+\n" +
 	"\x0fRestoreResponse\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x03R\aversion2\x99\x02\n" +
+	"\aversion\x18\x01 \x01(\x03R\aversion2\xa1\x04\n" +
 	"\x0eHistoryService\x12]\n" +
 	"\fListVersions\x12$.renao.daemon.v1.ListVersionsRequest\x1a%.renao.daemon.v1.ListVersionsResponse0\x01\x12Z\n" +
 	"\vListDeleted\x12#.renao.daemon.v1.ListDeletedRequest\x1a$.renao.daemon.v1.ListDeletedResponse0\x01\x12L\n" +
-	"\aRestore\x12\x1f.renao.daemon.v1.RestoreRequest\x1a .renao.daemon.v1.RestoreResponseB\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
+	"\aRestore\x12\x1f.renao.daemon.v1.RestoreRequest\x1a .renao.daemon.v1.RestoreResponse\x12R\n" +
+	"\tListEdits\x12!.renao.daemon.v1.ListEditsRequest\x1a\".renao.daemon.v1.ListEditsResponse\x12X\n" +
+	"\vOpenVersion\x12#.renao.daemon.v1.OpenVersionRequest\x1a$.renao.daemon.v1.OpenVersionResponse\x12X\n" +
+	"\vNameVersion\x12#.renao.daemon.v1.NameVersionRequest\x1a$.renao.daemon.v1.NameVersionResponseB\x1eZ\x1cdaemon/internal/api/daemonv1b\x06proto3"
 
 var (
 	file_renao_daemon_v1_history_proto_rawDescOnce sync.Once
@@ -531,31 +885,44 @@ func file_renao_daemon_v1_history_proto_rawDescGZIP() []byte {
 	return file_renao_daemon_v1_history_proto_rawDescData
 }
 
-var file_renao_daemon_v1_history_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_renao_daemon_v1_history_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_renao_daemon_v1_history_proto_goTypes = []any{
 	(*ListVersionsRequest)(nil),  // 0: renao.daemon.v1.ListVersionsRequest
 	(*ListVersionsResponse)(nil), // 1: renao.daemon.v1.ListVersionsResponse
 	(*FileVersion)(nil),          // 2: renao.daemon.v1.FileVersion
-	(*ListDeletedRequest)(nil),   // 3: renao.daemon.v1.ListDeletedRequest
-	(*ListDeletedResponse)(nil),  // 4: renao.daemon.v1.ListDeletedResponse
-	(*DeletedFile)(nil),          // 5: renao.daemon.v1.DeletedFile
-	(*RestoreRequest)(nil),       // 6: renao.daemon.v1.RestoreRequest
-	(*RestoreResponse)(nil),      // 7: renao.daemon.v1.RestoreResponse
+	(*ListEditsRequest)(nil),     // 3: renao.daemon.v1.ListEditsRequest
+	(*ListEditsResponse)(nil),    // 4: renao.daemon.v1.ListEditsResponse
+	(*OpenVersionRequest)(nil),   // 5: renao.daemon.v1.OpenVersionRequest
+	(*OpenVersionResponse)(nil),  // 6: renao.daemon.v1.OpenVersionResponse
+	(*NameVersionRequest)(nil),   // 7: renao.daemon.v1.NameVersionRequest
+	(*NameVersionResponse)(nil),  // 8: renao.daemon.v1.NameVersionResponse
+	(*ListDeletedRequest)(nil),   // 9: renao.daemon.v1.ListDeletedRequest
+	(*ListDeletedResponse)(nil),  // 10: renao.daemon.v1.ListDeletedResponse
+	(*DeletedFile)(nil),          // 11: renao.daemon.v1.DeletedFile
+	(*RestoreRequest)(nil),       // 12: renao.daemon.v1.RestoreRequest
+	(*RestoreResponse)(nil),      // 13: renao.daemon.v1.RestoreResponse
 }
 var file_renao_daemon_v1_history_proto_depIdxs = []int32{
-	2, // 0: renao.daemon.v1.ListVersionsResponse.versions:type_name -> renao.daemon.v1.FileVersion
-	5, // 1: renao.daemon.v1.ListDeletedResponse.files:type_name -> renao.daemon.v1.DeletedFile
-	0, // 2: renao.daemon.v1.HistoryService.ListVersions:input_type -> renao.daemon.v1.ListVersionsRequest
-	3, // 3: renao.daemon.v1.HistoryService.ListDeleted:input_type -> renao.daemon.v1.ListDeletedRequest
-	6, // 4: renao.daemon.v1.HistoryService.Restore:input_type -> renao.daemon.v1.RestoreRequest
-	1, // 5: renao.daemon.v1.HistoryService.ListVersions:output_type -> renao.daemon.v1.ListVersionsResponse
-	4, // 6: renao.daemon.v1.HistoryService.ListDeleted:output_type -> renao.daemon.v1.ListDeletedResponse
-	7, // 7: renao.daemon.v1.HistoryService.Restore:output_type -> renao.daemon.v1.RestoreResponse
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2,  // 0: renao.daemon.v1.ListVersionsResponse.versions:type_name -> renao.daemon.v1.FileVersion
+	2,  // 1: renao.daemon.v1.ListEditsResponse.versions:type_name -> renao.daemon.v1.FileVersion
+	11, // 2: renao.daemon.v1.ListDeletedResponse.files:type_name -> renao.daemon.v1.DeletedFile
+	0,  // 3: renao.daemon.v1.HistoryService.ListVersions:input_type -> renao.daemon.v1.ListVersionsRequest
+	9,  // 4: renao.daemon.v1.HistoryService.ListDeleted:input_type -> renao.daemon.v1.ListDeletedRequest
+	12, // 5: renao.daemon.v1.HistoryService.Restore:input_type -> renao.daemon.v1.RestoreRequest
+	3,  // 6: renao.daemon.v1.HistoryService.ListEdits:input_type -> renao.daemon.v1.ListEditsRequest
+	5,  // 7: renao.daemon.v1.HistoryService.OpenVersion:input_type -> renao.daemon.v1.OpenVersionRequest
+	7,  // 8: renao.daemon.v1.HistoryService.NameVersion:input_type -> renao.daemon.v1.NameVersionRequest
+	1,  // 9: renao.daemon.v1.HistoryService.ListVersions:output_type -> renao.daemon.v1.ListVersionsResponse
+	10, // 10: renao.daemon.v1.HistoryService.ListDeleted:output_type -> renao.daemon.v1.ListDeletedResponse
+	13, // 11: renao.daemon.v1.HistoryService.Restore:output_type -> renao.daemon.v1.RestoreResponse
+	4,  // 12: renao.daemon.v1.HistoryService.ListEdits:output_type -> renao.daemon.v1.ListEditsResponse
+	6,  // 13: renao.daemon.v1.HistoryService.OpenVersion:output_type -> renao.daemon.v1.OpenVersionResponse
+	8,  // 14: renao.daemon.v1.HistoryService.NameVersion:output_type -> renao.daemon.v1.NameVersionResponse
+	9,  // [9:15] is the sub-list for method output_type
+	3,  // [3:9] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_renao_daemon_v1_history_proto_init() }
@@ -563,13 +930,14 @@ func file_renao_daemon_v1_history_proto_init() {
 	if File_renao_daemon_v1_history_proto != nil {
 		return
 	}
+	file_renao_daemon_v1_history_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_renao_daemon_v1_history_proto_rawDesc), len(file_renao_daemon_v1_history_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

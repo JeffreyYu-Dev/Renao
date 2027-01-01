@@ -24,6 +24,9 @@ func (c *Client) History(ctx context.Context, file string, before int) ([]syncen
 			Tag       string    `json:"tag"`
 			Newest    bool      `json:"newest"`
 			Branch    string    `json:"branch"`
+			Parent    string    `json:"parent_id"`
+			Merged    string    `json:"merged_id"`
+			Here      bool      `json:"-"`
 		} `json:"versions"`
 	}
 	if err := c.long(ctx, http.MethodGet, fmt.Sprint(path, "?before=", before), nil, &reply); err != nil {
@@ -35,11 +38,14 @@ func (c *Client) History(ctx context.Context, file string, before int) ([]syncen
 		last = math.MaxInt
 	}
 	for i, v := range reply.Versions {
-		if v.Branch == noID {
-			v.Branch = ""
+		for _, id := range []*string{&v.Branch, &v.Parent, &v.Merged} {
+			if *id == noID {
+				*id = ""
+			}
 		}
 		if !plainID(v.ID) || v.Number < 1 || v.Number >= last || v.Size < 0 || v.Size > maxFileSize || !plainName(v.Device) ||
-			!plainName(v.Title) || !plainName(v.Tag) || v.Branch != "" && !plainID(v.Branch) {
+			!plainName(v.Title) || !plainName(v.Tag) || v.Branch != "" && !plainID(v.Branch) ||
+			v.Parent != "" && !plainID(v.Parent) || v.Merged != "" && !plainID(v.Merged) {
 			return nil, invalid("GET /"+path, "a version can't be right")
 		}
 		last, versions[i] = v.Number, syncengine.FileVersion(v)
@@ -91,4 +97,12 @@ func (c *Client) Restore(ctx context.Context, file, version string) (syncengine.
 		return syncengine.Outcome{}, err
 	}
 	return list[0], nil
+}
+
+func (c *Client) Label(ctx context.Context, version string, title, tag *string) error {
+	body := struct {
+		Title *string `json:"title,omitempty"`
+		Tag   *string `json:"tag,omitempty"`
+	}{title, tag}
+	return c.call(ctx, http.MethodPatch, "versions/"+url.PathEscape(version), body, nil)
 }

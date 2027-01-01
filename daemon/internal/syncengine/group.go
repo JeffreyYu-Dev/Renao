@@ -3,6 +3,7 @@ package syncengine
 import (
 	"context"
 	"database/sql"
+	"os"
 	"reflect"
 	"slices"
 	"sync"
@@ -25,7 +26,9 @@ type Group struct {
 	times     timing
 	pause     *pause
 	traffic   *traffic
-	choosing  sync.Mutex // held while a setting changes
+	opened    string                            // where versions go that somebody opens
+	freeSpace func(dir *os.File) (int64, error) // free, but for tests
+	choosing  sync.Mutex                        // held while a setting changes
 
 	mu          sync.Mutex
 	states      []State       // nil until the folders are known
@@ -62,7 +65,7 @@ func (o Overview) equal(other Overview) bool {
 // NewGroup returns a Group that remembers files in db, and keeps them the same as on server.
 // Without a server it only notices what changes.
 func NewGroup(db *sql.DB, server Server, keys Keys, limits Limits) *Group {
-	g := &Group{db: db, server: server, times: usual, pause: newPause(), traffic: newTraffic(), changed: make(chan struct{}), engines: map[int64]*engine{}}
+	g := &Group{db: db, server: server, times: usual, pause: newPause(), traffic: newTraffic(), changed: make(chan struct{}), engines: map[int64]*engine{}, freeSpace: free}
 	if server != nil {
 		g.uploads, g.downloads = newUploads(server, keys, limits), newDownloads(server, keys, limits)
 		g.downloads.news.online = g.setOnline
