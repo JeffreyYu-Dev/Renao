@@ -95,6 +95,11 @@ pub fn reason(why: &Why) -> String {
     }
 }
 
+/// Why a folder that was chosen for one that isn't there can't be it.
+pub fn couldnt_use((chosen, why): &(PathBuf, Why)) -> String {
+    format!("Couldn't use {}. {}", folder_name(chosen), reason(why))
+}
+
 /// What went wrong, with a warning before it.
 pub fn warning(size: f32, content: impl Into<SharedString>) -> Div {
     row().min_w_0().gap(px(6.)).child(icon("triangle-alert", 12., WARN)).child(text(size, MUTE, content).min_w_0())
@@ -636,7 +641,8 @@ impl Renao {
                     }
                 });
             }));
-            let about = match self.libraries.unmoved.get(&folder.location()).filter(|_| !away) {
+            let about = match self.libraries.unmoved.get(&folder.location()) {
+                Some(tried) if away => warned(folder.name.clone(), couldnt_use(tried)),
                 Some((to, why)) => warned(folder.name.clone(), format!("Couldn't move to {}. {}", folder_name(to), reason(why))),
                 None => stack(folder.name.clone(), folder.path.clone()).flex_1().min_w_0(),
             };

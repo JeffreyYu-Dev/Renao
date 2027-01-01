@@ -9,6 +9,7 @@ use crate::{
     Renao, Screen,
     data::{Branch, Change, Event, File, FileHistory, Fix, Kind, OfflineFile, Place, Sheet, Stuck, SyncFolder, Transfer},
     dialogs::{Dialog, field},
+    libraries::{couldnt_use, warning},
     menus::{Act, MenuKind},
     ui::*,
 };
@@ -162,6 +163,12 @@ impl Renao {
 
     pub fn syncing(&self, cx: &mut Context<Self>) -> AnyElement {
         let sync = &self.data.sync;
+        if sync.stopped {
+            let detail = "Start the daemon to go on. Changes wait here until then.";
+            let what = col().flex_1().min_w_0().child(name("Syncing isn't running on this computer")).child(note(detail));
+            let why = card_row(0, 56.).px(px(14.)).gap_3().child(tile_of("triangle-alert", WARN)).child(what);
+            return screen(header("Syncing", note(crate::sync::summary(sync)), row()), page().child(card().flex_none().child(why)));
+        }
         let narrow = self.narrow();
         let first = |i: usize, icon_name, color, title: SharedString, detail: SharedString, actions: Div| {
             card().flex_none().child(
@@ -305,7 +312,9 @@ impl Renao {
         let sample = stuck.at.is_none();
         let reason = stuck.short.as_ref().filter(|_| narrow).unwrap_or(&stuck.reason);
         let label = stuck.fix.map(|fix| match fix {
-            Fix::Space => "Free up space",
+            Fix::Space if sample => "Free up space",
+            // Nothing in the app can make room for real files yet.
+            Fix::Space => "Show storage",
             Fix::Find => "Find it",
             Fix::Retry => "Try now",
             Fix::Choose => "Choose",
@@ -380,6 +389,10 @@ impl Renao {
             cx.stop_propagation();
             this.find_folder(away.clone(), cx);
         }));
+        let about = match self.libraries.unmoved.get(&folder.location()) {
+            Some(tried) => warning(NOTE, couldnt_use(tried)),
+            None => note(format!("Its drive isn't connected. {again}")).truncate(),
+        };
         card_row(i, 56.)
             .px(px(14.))
             .gap_4()
@@ -393,7 +406,7 @@ impl Renao {
                         col()
                             .min_w_0()
                             .child(name(folder.name.clone()).truncate())
-                            .child(note(format!("Its drive isn't connected. {again}")).truncate()),
+                            .child(about),
                     ),
             )
             .children(path)

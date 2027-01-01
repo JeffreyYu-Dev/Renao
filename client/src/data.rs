@@ -690,6 +690,8 @@ pub struct Sync {
     pub eta: SharedString,
     pub eta_long: SharedString,
     pub paused: bool,
+    /// Nothing syncs, because the daemon isn't there.
+    pub stopped: bool,
     /// Finding out what there is to do.
     pub looking: bool,
     pub conflict: Option<Conflict>,
@@ -926,7 +928,7 @@ pub struct Settings {
     pub show_here: bool,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub struct SyncFolder {
     pub name: SharedString,
     pub path: SharedString,

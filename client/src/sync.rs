@@ -157,6 +157,7 @@ fn need_a_fix(n: usize) -> String {
 /// How syncing goes, at the top of the window: an icon, its colour and a word or two.
 pub fn in_title_bar(sync: &data::Sync, online: bool) -> (&'static str, Color, String) {
     match (sync.stuck_count(), sync.count()) {
+        _ if sync.stopped => ("triangle-alert", WARN, "Not running".into()),
         _ if !online => ("cloud-off", MUTE, "Offline".into()),
         (0, _) if sync.paused => ("refresh-cw", MUTE, "Paused".into()),
         (0, 0) if sync.looking => ("search", MUTE, "Checking".into()),
@@ -173,6 +174,7 @@ pub fn on_home(sync: &data::Sync, online: bool) -> (&'static str, Color, String,
         n => format!("{} waiting", files(n)),
     };
     let (title, detail) = match (sync.stuck_count(), sync.count()) {
+        _ if sync.stopped => ("Syncing isn't running".into(), String::new()),
         _ if !online => ("You're offline".into(), waiting),
         (0, _) if sync.paused => ("Paused".into(), waiting),
         (0, 0) if sync.looking => ("Looking for changes".into(), String::new()),
@@ -198,6 +200,9 @@ pub fn on_home(sync: &data::Sync, online: bool) -> (&'static str, Color, String,
 
 /// The line below the title of Syncing.
 pub fn summary(sync: &data::Sync) -> String {
+    if sync.stopped {
+        return "Not running".into();
+    }
     let (stuck, moving) = (sync.stuck_count(), sync.count());
     if stuck > 0 {
         let need = need_a_fix(stuck);
@@ -222,6 +227,20 @@ pub fn summary(sync: &data::Sync) -> String {
         n if sync.paused => format!("{}, paused", files(n)),
         n if sync.eta_long.is_empty() => files(n),
         n => format!("{}, {}", files(n), sync.eta_long),
+    }
+}
+
+/// The files that were changed in two places, if the app can settle them.
+pub fn twice(sync: &data::Sync) -> impl Iterator<Item = &Stuck> {
+    sync.stuck.iter().filter(|file| file.fix == Some(Fix::Choose) && file.at.is_some())
+}
+
+/// "iMac" or "iMac and Studio PC"
+pub fn all_of(places: &[SharedString]) -> String {
+    match places {
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
     }
 }
 
@@ -414,7 +433,11 @@ impl Renao {
 
     /// Puts the last news on the screens.
     fn show_sync(&mut self) {
-        self.data.sync = shown(&self.news, &Zoned::now());
+        let was = std::mem::replace(&mut self.data.sync, shown(&self.news, &Zoned::now()));
+        // Why a folder couldn't be used doesn't matter once it's there again.
+        for folder in was.away.iter().filter(|folder| !self.data.sync.away.contains(folder)) {
+            self.libraries.unmoved.remove(&folder.location());
+        }
         if let Some(how) = &self.news.how {
             self.picks.insert("speed".into(), speed_label(how.upload_limit).into());
         }
@@ -425,6 +448,7 @@ impl Renao {
     pub fn show_online(&mut self) {
         let Some(session) = self.sign_in.session.as_ref().filter(|_| self.sign_in.daemon.is_some()) else { return };
         let signed_in = matches!(session.state, State::SignedIn(_));
+        self.data.sync.stopped = session.state == State::NotRunning;
         self.data.online = signed_in && !self.news.how.as_ref().is_some_and(|how| how.offline);
     }
 
@@ -684,6 +708,7 @@ mod tests {
             (stuck(), true, "triangle-alert", "8 stuck", "8 files need a fix", "", "8 files need a fix"),
             (data::Sync { waiting: 1, ..stuck() }, true, "triangle-alert", "8 stuck", "8 files need a fix", "", "8 files need a fix, 1 is syncing"),
             (data::Sync { more_stuck: 1, ..busy() }, true, "triangle-alert", "1 stuck", "1 file needs a fix", "", "1 file needs a fix, 3 are syncing"),
+            (data::Sync { stopped: true, ..busy() }, false, "triangle-alert", "Not running", "Syncing isn't running", "", "Not running"),
             (busy(), false, "cloud-off", "Offline", "You're offline", "3 files waiting", "3 files, about 5 minutes left"),
         ] {
             let bar = in_title_bar(&sync, online);

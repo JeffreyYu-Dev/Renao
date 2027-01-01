@@ -245,6 +245,10 @@ fn colourful_screens(ui: &mut Ui, name: &str) {
 }
 
 const HARBOUR: (usize, usize) = (0, 0);
+/// Buttons under "Needs you", and the one at the top of Syncing.
+const HOME_SECOND: (f32, f32) = (1280., 226.);
+const HOME_THIRD: (f32, f32) = (1277., 279.);
+const PAUSE: (f32, f32) = (1275., 72.);
 
 fn names(list: &[&str]) -> Vec<SharedString> {
     list.iter().map(|n| n.to_string().into()).collect()
@@ -534,30 +538,64 @@ fn two_edits(file: &str, pictures: bool) -> Edits {
     Edits { at: std::path::Path::new("/Users/priya/Harbour Park").join(file), sides: vec![here, there] }
 }
 
-#[test]
-fn moments_draw() {
-    for (size, kind) in [(WIDE, "wide"), (SMALL, "small")] {
-        for moment in ["quiet", "after-a-crash", "stuck", "needs-you", "not-connected", "arriving"] {
-            let mut ui = Ui::with(size, data::load_moment(moment));
-            ui.save(&format!("{kind}-{moment}-home"));
-            ui.change(|ui| ui.go(Screen::Syncing));
-            ui.save(&format!("{kind}-{moment}-syncing"));
-        }
-        let mut ui = Ui::with(size, data::load_moment("needs-you"));
+fn every_moment(size: (f32, f32), kind: &str) {
+    for moment in ["quiet", "after-a-crash", "stuck", "needs-you", "not-connected", "arriving"] {
+        let mut ui = Ui::with(size, data::load_moment(moment));
+        ui.save(&format!("{kind}-{moment}-home"));
         ui.change(|ui| ui.go(Screen::Syncing));
-        let rename = ui.change(|ui| ui.data.sync.stuck[1].clone());
-        ui.fix(&rename);
-        ui.save(&format!("{kind}-rename"));
-        for file in ["Avenue.jpg", "Bench detail.skp"] {
-            let pictures = file == "Avenue.jpg";
-            ui.change(|ui| ui.edits = Some(two_edits(file, pictures)));
-            ui.change(|ui| ui.open(Dialog::Edits));
-            ui.save(&format!("{kind}-two-edits{}", if pictures { "" } else { "-no-picture" }));
-        }
-        let mut ui = Ui::with(size, data::load_moment("arriving"));
-        ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Planting plan v6.dwg".into()));
-        ui.save(&format!("{kind}-arriving-library"));
+        ui.save(&format!("{kind}-{moment}-syncing"));
     }
+    let mut ui = Ui::with(size, data::load_moment("needs-you"));
+    ui.change(|ui| ui.go(Screen::Syncing));
+    let rename = ui.change(|ui| ui.data.sync.stuck[1].clone());
+    ui.fix(&rename);
+    ui.save(&format!("{kind}-rename"));
+    for file in ["Avenue.jpg", "Bench detail.skp"] {
+        let pictures = file == "Avenue.jpg";
+        ui.change(|ui| ui.edits = Some(two_edits(file, pictures)));
+        ui.change(|ui| ui.open(Dialog::Edits));
+        ui.save(&format!("{kind}-two-edits{}", if pictures { "" } else { "-no-picture" }));
+    }
+    ui.change(|ui| {
+        let taken = ui.data.sync.stuck[1].clone();
+        ui.open(Dialog::Rename(taken));
+        ui.fill("new-name", "photo 3.jpg", false);
+        ui.name_problem = Some("There's already a file called photo 3.jpg".into());
+    });
+    ui.save(&format!("{kind}-rename-taken"));
+
+    let mut ui = Ui::open(size);
+    ui.change(|ui| {
+        ui.data.sync.conflict = None;
+        ui.data.sync.stuck = two_edits_of(&FIVE_EDITS);
+    });
+    ui.save(&format!("{kind}-home-two-edits"));
+
+    let mut ui = Ui::with(size, data::load_moment("not-connected"));
+    ui.change(|ui| {
+        let why = Ok(daemon::sync::Problem::CantOpen("/Users/priya/Archive".into()));
+        ui.libraries.unmoved.insert("/Volumes/Work/Drawings".into(), ("/Users/priya/Archive".into(), why));
+        ui.go(Screen::Syncing);
+    });
+    ui.save(&format!("{kind}-cant-use-the-folder"));
+    ui.change(|ui| ui.data.sync = data::Sync { stopped: true, ..Default::default() });
+    ui.save(&format!("{kind}-not-running"));
+    ui.change(|ui| ui.go(Screen::Home));
+    ui.save(&format!("{kind}-not-running-home"));
+
+    let mut ui = Ui::with(size, data::load_moment("arriving"));
+    ui.change(|ui| ui.show((HARBOUR, Vec::new()), "Planting plan v6.dwg".into()));
+    ui.save(&format!("{kind}-arriving-library"));
+}
+
+#[test]
+fn moments_draw_wide() {
+    every_moment(WIDE, "wide");
+}
+
+#[test]
+fn moments_draw_small() {
+    every_moment(SMALL, "small");
 }
 
 #[test]
@@ -1239,8 +1277,8 @@ fn files_that_wait_have_a_way_out() {
     assert_eq!(app.ui.change(|ui| ui.typed("new-name").to_string()), "photo 3.jpg");
     let asked = format!("rename {} to photo 3.jpg", folder.join("photo.jpg").display());
     for (code, problem) in [
-        (tonic::Code::AlreadyExists, "There's a file called photo 3.jpg already."),
-        (tonic::Code::InvalidArgument, "A file can't be called that."),
+        (tonic::Code::AlreadyExists, "There's already a file called photo 3.jpg"),
+        (tonic::Code::InvalidArgument, "A file can't be called that"),
     ] {
         app.account(|account| account.refuses = Some(code));
         app.ui.press("enter");
@@ -1325,6 +1363,61 @@ fn a_choice_settled_elsewhere_closes() {
     app.ui.until(|ui| ui.dialog.is_none());
 }
 
+/// Files with two edits, as the daemon lists them.
+fn two_edits_of(names: &[(&str, &[&str])]) -> Vec<data::Stuck> {
+    let one = |(name, computers): &(&str, &[&str])| data::Stuck {
+        name: name.to_string().into(),
+        fix: Some(data::Fix::Choose),
+        at: Some(format!("/Users/priya/Harbour Park/{name}").into()),
+        computers: computers.iter().map(|name| name.to_string().into()).collect(),
+        ..Default::default()
+    };
+    names.iter().map(one).collect()
+}
+
+const FIVE_EDITS: [(&str, &[&str]); 5] = [
+    ("Avenue.jpg", &["iMac"]),
+    ("Soil report.docx", &["iMac", "Mac mini"]),
+    ("Site plan.dwg", &["iMac"]),
+    ("Paving options.pptx", &["iMac"]),
+    ("Bench detail.skp", &["iMac"]),
+];
+
+#[test]
+fn two_edits_can_be_settled_from_home() {
+    let things = Things::new("home-edits");
+    let folder = things.folder("Projects");
+    let mut app = Syncs::new();
+    let twice = |name: &str| waits(&folder, name, Reason::TwoEdits);
+    app.stuck(vec![waits(&folder, "slow.mov", Reason::Failing), twice("a.jpg"), twice("b.jpg"), twice("c.jpg")]);
+    let b = folder.join("b.jpg").display().to_string();
+    app.account(|account| account.versions(&b, vec![edit(3, "MacBook Pro", true), edit(2, "iMac", false)]));
+    app.ui.change(|ui| ui.go(Screen::Home));
+    app.ui.save("wide-home-edits-with-a-daemon");
+    app.ui.click(HOME_SECOND.0, HOME_SECOND.1);
+    app.ui.change(|ui| {
+        assert_eq!(ui.dialog, Some(Dialog::Edits));
+        assert_eq!(ui.edits.as_ref().unwrap().at, folder.join("b.jpg"));
+        ui.close_dialog();
+    });
+    app.ui.click(HOME_THIRD.0, HOME_THIRD.1);
+    assert!(app.ui.change(|ui| ui.screen == Screen::Syncing));
+}
+
+#[test]
+fn says_that_syncing_isnt_running() {
+    let mut app = Syncs::new();
+    assert!(app.ui.change(|ui| ui.data.online && !ui.data.sync.stopped));
+    app.ui.hear(State::NotRunning, None);
+    app.ui.change(|ui| ui.sync_changed(None));
+    assert!(app.ui.change(|ui| ui.data.sync.stopped));
+    // There's nothing to pause.
+    app.ui.click(PAUSE.0, PAUSE.1);
+    app.asked(&[]);
+    app.ui.hear(State::SignedIn(ada()), None);
+    assert!(app.ui.change(|ui| !ui.data.sync.stopped));
+}
+
 #[test]
 fn a_folder_that_moved_is_found() {
     let mut app = Syncs::new();
@@ -1339,6 +1432,28 @@ fn a_folder_that_moved_is_found() {
     };
     found(&mut app, "/Volumes/Work/Drawings");
     app.asked(&["connect drawings /b/Drawings instead"]);
+    // What's wrong is said in its row, until it's tried again.
+    app.account(|account| {
+        account.problem = Some(daemon::sync::tests::cant_open("/b/Drawings"));
+        account.libraries[1].folder = Some("/Volumes/Work/Drawings".into());
+    });
+    found(&mut app, "/Volumes/Work/Drawings");
+    app.ui.until(|ui| !ui.libraries.unmoved.is_empty());
+    app.ui.save("wide-cant-use-the-folder-with-a-daemon");
+    app.unmoved("/Volumes/Work/Drawings", "Drawings", "Renao isn't allowed to open it");
+    app.account(|account| {
+        account.refuses = Some(tonic::Code::Unavailable);
+        account.asked.clear();
+    });
+    found(&mut app, "/Volumes/Work/Drawings");
+    app.ui.until(|ui| !ui.libraries.unmoved.is_empty());
+    assert!(app.ui.change(|ui| ui.toast.is_none()));
+    app.account(|account| {
+        account.refuses = None;
+        account.now(|how| how.folders.clear());
+    });
+    app.ui.until(|ui| ui.data.sync.away.is_empty());
+    assert!(app.ui.change(|ui| ui.libraries.unmoved.is_empty()), "it's there again");
     found(&mut app, "/Volumes/Gone");
     app.toast("Couldn't connect Gone", "Its library isn't in your account any more");
 }

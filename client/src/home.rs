@@ -5,11 +5,12 @@ use gpui::{AnyElement, Context, Div, MouseButton, SharedString, div, prelude::*,
 
 use crate::{
     Renao, Screen,
-    data::{Event, Pinned},
+    data::{Event, Fix, Pinned, Stuck, Sync},
     dialogs::Dialog,
     drop::Dragged,
     menus::Act,
     screens::{header, note, screen},
+    sync::{HERE, all_of},
     ui::*,
 };
 
@@ -72,6 +73,22 @@ impl Renao {
             let title = conflict.title.clone();
             rows.push(line(rows.len(), "git-merge", ORANGE, title, conflict.when.clone(), &conflict.who, actions));
         }
+        let edits = edits(&self.data.sync);
+        // A row about several files is as many things.
+        let more = crate::sync::twice(&self.data.sync).count().saturating_sub(edits.len());
+        for (i, (title, detail, file)) in edits.into_iter().enumerate() {
+            let label = if file.is_some() { "Choose" } else { "Show all" };
+            let go = button(("home-edits", i), None, label, Style::Outline).h(px(28.)).text_size(px(NOTE)).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    match &file {
+                        Some(file) => this.fix(file, cx),
+                        None => this.go(Screen::Syncing),
+                    }
+                    cx.notify();
+                },
+            ));
+            rows.push(line(rows.len(), "git-merge", ORANGE, title.into(), detail.into(), &[], row().child(go)));
+        }
         for review in &self.data.reviews {
             let link = &review.compare;
             let actions =
@@ -96,7 +113,7 @@ impl Renao {
             );
             rows.push(line(rows.len(), "tag", MUTE, title.into(), detail.into(), &[], actions));
         }
-        let count = match rows.len() {
+        let count = match rows.len() + more {
             0 => {
                 let quiet = row()
                     .h(px(44.))
@@ -115,7 +132,7 @@ impl Renao {
     /// The files the user had open last, with a look inside.
     fn left_off(&self, cx: &mut Context<Self>) -> Div {
         let narrow = self.narrow();
-        let quiet = self.data.sync.conflict.is_none() && self.data.reviews.is_empty();
+        let quiet = self.data.sync.conflict.is_none() && crate::sync::twice(&self.data.sync).next().is_none() && self.data.reviews.is_empty();
         let tall = match (narrow, quiet) {
             (true, _) => 112.,
             (_, true) => 200.,
@@ -355,4 +372,74 @@ fn titled(title: &'static str, detail: Option<impl IntoElement>) -> Div {
         .flex_none()
         .gap_2()
         .child(row().justify_between().child(heading(title)).children(detail))
+}
+
+/// Files that were changed in two places, as rows of a title, a detail and the file to
+/// choose for. The last one can be about several.
+fn edits(sync: &Sync) -> Vec<(String, String, Option<Stuck>)> {
+    let all: Vec<_> = crate::sync::twice(sync).collect();
+    let (shown, more) = all.split_at(all.len().min(2));
+    let mut rows: Vec<_> = shown
+        .iter()
+        .map(|file| {
+            let places = match file.computers.as_slice() {
+                [] => format!("{HERE} and somewhere else"),
+                [one] => format!("{HERE} and on {one}"),
+                more => all_of(&[&[HERE.into()], more].concat()),
+            };
+            (format!("{} was changed in two places", file.name), format!("On {places}"), Some((*file).clone()))
+        })
+        .collect();
+    if let [first, rest @ ..] = more {
+        let names = match rest {
+            [] => first.name.to_string(),
+            [second] => format!("{} and {}", first.name, second.name),
+            [second, others @ ..] => format!("{}, {} and {} more", first.name, second.name, others.len()),
+        };
+        let files = if rest.is_empty() { "1 more file was".to_string() } else { format!("{} more files were", more.len()) };
+        rows.push((format!("{files} changed in two places"), names, None));
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn twice(name: &str, computers: &[&str]) -> Stuck {
+        Stuck {
+            name: name.to_string().into(),
+            fix: Some(Fix::Choose),
+            at: Some(name.into()),
+            computers: computers.iter().map(|name| name.to_string().into()).collect(),
+            ..Stuck::default()
+        }
+    }
+
+    #[test]
+    fn lists_two_edits_and_how_many_more() {
+        let all = [
+            twice("a.jpg", &["iMac"]),
+            twice("b.jpg", &["iMac", "Mac mini"]),
+            twice("c.jpg", &[]),
+            twice("d.jpg", &["iMac"]),
+            twice("e.jpg", &["iMac"]),
+        ];
+        let rows = |n: usize| {
+            let other = Stuck { fix: Some(Fix::Retry), ..twice("slow.mov", &[]) };
+            let sync = Sync { stuck: std::iter::once(other).chain(all[..n].iter().cloned()).collect(), ..Sync::default() };
+            edits(&sync).into_iter().map(|(title, detail, file)| (title, detail, file.map(|file| file.name.to_string()))).collect::<Vec<_>>()
+        };
+        let here = HERE;
+        let one = ("a.jpg was changed in two places".to_string(), format!("On {here} and on iMac"), Some("a.jpg".to_string()));
+        let two = ("b.jpg was changed in two places".to_string(), format!("On {here}, iMac and Mac mini"), Some("b.jpg".to_string()));
+        let more = |title: &str, detail: &str| (format!("{title} changed in two places"), detail.to_string(), None);
+        assert_eq!(rows(0), []);
+        assert_eq!(rows(2), [one.clone(), two.clone()]);
+        assert_eq!(rows(3), [one.clone(), two.clone(), more("1 more file was", "c.jpg")]);
+        assert_eq!(rows(4), [one.clone(), two.clone(), more("2 more files were", "c.jpg and d.jpg")]);
+        assert_eq!(rows(5), [one, two, more("3 more files were", "c.jpg, d.jpg and 1 more")]);
+        let unknown = Sync { stuck: vec![twice("c.jpg", &[])], ..Sync::default() };
+        assert_eq!(edits(&unknown)[0].1, format!("On {here} and somewhere else"));
+    }
 }

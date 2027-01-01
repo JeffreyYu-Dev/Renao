@@ -892,7 +892,7 @@ impl Render for Renao {
             Screen::Library => self.files(window, cx),
             Screen::History => self.history(cx),
             Screen::Versions(file) => self.versions(&file, cx),
-            Screen::Syncing if !self.data.online => self.offline(cx),
+            Screen::Syncing if !self.data.online && !self.data.sync.stopped => self.offline(cx),
             Screen::Syncing => self.syncing(cx),
             Screen::Favourites => self.favourites(cx),
             Screen::Labels => self.labels(cx),

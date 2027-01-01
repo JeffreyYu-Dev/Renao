@@ -14,11 +14,12 @@ use crate::{
     },
     data::{Fix, Stuck, SyncFolder},
     dialogs::{Dialog, labelled, quiet_stack},
+    libraries::warning,
     picture,
     screens::note,
     settings::Tab,
     setup::folder_name,
-    sync::{HERE, HERE_FIRST, day_and_time, files, size},
+    sync::{HERE, HERE_FIRST, all_of, day_and_time, files, size},
     ui::*,
 };
 
@@ -79,15 +80,6 @@ fn free_beside(file: &Path) -> String {
 
 fn named(path: &Path) -> SharedString {
     folder_name(path).into()
-}
-
-/// "iMac" or "iMac and Studio PC"
-fn all_of(places: &[SharedString]) -> String {
-    match places {
-        [one] => one.to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-        [] => String::new(),
-    }
 }
 
 impl Edits {
@@ -181,8 +173,11 @@ impl Renao {
     pub fn rename_dialog(&self, stuck: &Stuck, window: &Window, cx: &mut Context<Self>) -> Div {
         let folder = stuck.at.as_deref().and_then(Path::parent).map(folder_name).unwrap_or_default();
         let other = stuck.other.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(&stuck.name);
-        let below = self.name_problem.clone().unwrap_or("It uploads once it's renamed.".into());
-        let body = col().child(labelled("New name", self.text_field("new-name", "Name", window, cx)).child(note(below)));
+        let below = match &self.name_problem {
+            Some(problem) => warning(NOTE, problem.clone()),
+            None => note("It uploads once it's renamed."),
+        };
+        let body = col().child(labelled("New name", self.text_field("new-name", "Name", window, cx)).child(below));
         let go = button("rename-go", None, "Rename", Style::Solid).on_click(cx.listener(|this, _, _, cx| {
             this.rename_stuck(cx);
             cx.notify();
@@ -202,8 +197,8 @@ impl Renao {
         let done = move |this: &mut Self, answer, _: &mut Context<Self>| {
             let problem = match answer {
                 Ok(()) => None,
-                Err(Error::Taken) => Some(format!("There's a file called {new} already.")),
-                Err(Error::BadName) => Some("A file can't be called that.".into()),
+                Err(Error::Taken) => Some(format!("There's already a file called {new}")),
+                Err(Error::BadName) => Some("A file can't be called that".into()),
                 Err(error) => {
                     // What can't be done on a disk isn't the server's fault.
                     let why = if error == Error::NotNow { "Its disk doesn't allow it" } else { error.why() };
@@ -426,6 +421,8 @@ impl Renao {
 
     pub fn folder_found(&mut self, away: SyncFolder, path: PathBuf, cx: &mut Context<Self>) {
         let was = away.location();
+        self.libraries.unmoved.remove(&was);
+        let (from, to) = (was.clone(), path.clone());
         let call = async move |daemon: std::rc::Rc<crate::daemon::Daemon>| {
             let libraries = daemon.libraries().await?;
             match libraries.into_iter().find(|library| library.folder.as_ref() == Some(&was)) {
@@ -433,13 +430,20 @@ impl Renao {
                 None => Ok(Err(Problem::NotFound)),
             }
         };
-        let name = away.name.clone();
-        let done = move |this: &mut Self, answer: Result<_, _>, _: &mut Context<Self>| {
-            if let Err(problem) = answer {
-                this.say_apart(&name, Ok(problem));
+        let done = move |this: &mut Self, answer: Result<Result<PathBuf, Problem>, Error>, _: &mut Context<Self>| {
+            let why = match answer {
+                Ok(Ok(_)) => return,
+                Ok(Err(problem)) => Ok(problem),
+                Err(error) => Err(error),
+            };
+            // It's said in the folder's row, as long as there's one.
+            if this.data.sync.away.contains(&away) {
+                this.libraries.unmoved.insert(from, (to, why));
+            } else {
+                this.say_apart(&away.name, why);
             }
         };
-        self.ask_daemon(format!("Couldn't connect {}", away.name), call, done, cx);
+        self.call_daemon(call, done, cx);
     }
 }
 
