@@ -433,18 +433,11 @@ impl Renao {
                 None => Ok(Err(Problem::NotFound)),
             }
         };
-        let failed = format!("Couldn't connect {}", away.name);
+        let name = away.name.clone();
         let done = move |this: &mut Self, answer: Result<_, _>, _: &mut Context<Self>| {
-            let Err(problem) = answer else { return };
-            let why = match problem {
-                Problem::NotFound => "Its library isn't in your account any more".into(),
-                Problem::CantOpen(path) => format!("Renao isn't allowed to open {}", folder_name(&path)),
-                Problem::Overlaps(path, other) if path == other => format!("{} syncs with another library", folder_name(&path)),
-                Problem::Overlaps(path, other) => format!("{} and {} are in each other", folder_name(&path), folder_name(&other)),
-                Problem::AlreadyHere(path) => format!("It's still in {}", path.display()),
-                Problem::NeedsFolder | Problem::Other => "Try again in a moment".into(),
-            };
-            this.toast = Some(Toast::new("triangle-alert", failed, why));
+            if let Err(problem) = answer {
+                this.say_apart(&name, Ok(problem));
+            }
         };
         self.ask_daemon(format!("Couldn't connect {}", away.name), call, done, cx);
     }

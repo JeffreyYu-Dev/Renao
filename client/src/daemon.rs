@@ -517,12 +517,14 @@ pub mod tests {
             if let Some(locked) = paths.iter().find(|path| path.ends_with(LOCKED)) {
                 return Ok(Response::new(SetFoldersResponse { cant_open: locked.clone() }));
             }
-            self.user.lock().unwrap().folders = Some(paths.clone());
-            let watchers = self.folder_watchers.lock().unwrap().clone();
-            for watcher in watchers {
-                let user_id = Some(proto_ada().id);
-                _ = watcher.send(Ok(WatchFoldersResponse { paths: paths.clone(), chosen: true, user_id })).await;
+            {
+                let mut account = self.account.lock().unwrap();
+                account.lists.push(paths.clone());
+                for library in &mut account.libraries {
+                    library.folder.take_if(|folder| !paths.iter().any(|path| folder.to_str() == Some(path)));
+                }
             }
+            self.sync_only(paths).await;
             Ok(Response::new(SetFoldersResponse::default()))
         }
 
@@ -539,6 +541,16 @@ pub mod tests {
     }
 
     impl Fake {
+        /// Remembers which folders sync, and tells whoever watches.
+        pub async fn sync_only(&self, paths: Vec<String>) {
+            self.user.lock().unwrap().folders = Some(paths.clone());
+            let watchers = self.folder_watchers.lock().unwrap().clone();
+            for watcher in watchers {
+                let user_id = Some(proto_ada().id);
+                _ = watcher.send(Ok(WatchFoldersResponse { paths: paths.clone(), chosen: true, user_id })).await;
+            }
+        }
+
         pub fn on_a_new_computer() -> Self {
             Self { new_here: true, ..Self::default() }
         }

@@ -1,13 +1,13 @@
 //! The settings dialog, and making a theme.
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, Bounds, Context, Div, ExternalPaths, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    PathPromptOptions, Pixels, SharedString, Window, canvas, div, prelude::*, px, relative, rgba,
+    Pixels, SharedString, Window, canvas, div, prelude::*, px, relative, rgba,
 };
 
-use crate::{MAC, Renao, Screen, data::{self, SyncFolder}, dialogs::Dialog, menus::Act, screens::note, ui::*};
+use crate::{MAC, Renao, Screen, data, dialogs::Dialog, menus::Act, screens::note, ui::*};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tab {
@@ -87,7 +87,7 @@ fn miniature(colors: Colors, scale: f32) -> Div {
         .children(rows)
 }
 
-fn group(title: &'static str, content: impl IntoElement) -> Div {
+pub fn group(title: &'static str, content: impl IntoElement) -> Div {
     col().flex_none().gap(px(8.)).child(heading(title)).child(content)
 }
 
@@ -444,16 +444,6 @@ impl Renao {
 
     fn folders_and_space(&self, cx: &mut Context<Self>) -> Div {
         let settings = &self.data.settings;
-        let folders = settings.folders.iter().enumerate().map(|(i, folder)| {
-            card_row(i, 52.)
-                .gap_3()
-                .child(icon("folder", 16., MUTE))
-                .child(stack(folder.name.clone(), folder.path.clone()).flex_1())
-                .child(button(("change-folder", i), None, "Change", Style::Outline).on_click(cx.listener(move |_, _, _, cx| {
-                    Self::pick_sync_folder(Some(i), cx);
-                })))
-        });
-        let folders: Vec<_> = folders.collect();
         let add = row()
             .id("add-folder")
             .h(px(44.))
@@ -466,10 +456,10 @@ impl Renao {
             .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(TINT)))
             .child(icon("folder-plus", 16., MUTE))
             .child(note("Add a folder, or drop one here"))
-            .on_click(cx.listener(|_, _, _, cx| Self::pick_sync_folder(None, cx)))
+            .on_click(cx.listener(|_, _, _, cx| Self::pick_new_folder(cx)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 let folders: Vec<_> = paths.paths().iter().filter(|path| path.is_dir()).cloned().collect();
-                this.set_sync_folders(None, folders, cx);
+                this.add_sync_folders(folders, cx);
                 cx.notify();
             }));
         let used = self.data.storage.computer.used;
@@ -496,29 +486,8 @@ impl Renao {
             ));
         col()
             .gap(px(20.))
-            .child(group("Folders to sync", card().children(folders).child(add)))
+            .children(self.folder_groups(add, cx))
             .child(group("Space on this computer", space))
-    }
-
-    fn pick_sync_folder(at: Option<usize>, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
-        let paths = cx.prompt_for_paths(options);
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                this.set_sync_folders(at, paths, cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Puts folders in the place of one, or adds them.
-    fn set_sync_folders(&mut self, at: Option<usize>, new: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let mut folders: Vec<_> = self.data.settings.folders.iter().map(SyncFolder::location).collect();
-        let at = at.filter(|&at| at < folders.len());
-        folders.splice(at.map_or(folders.len()..folders.len(), |at| at..at + 1), new);
-        self.change_folders(folders, cx);
     }
 
     /// The slider for the most space to use.

@@ -634,9 +634,13 @@ pub mod tests {
         versions: HashMap<PathBuf, Vec<super::Version>>,
         deleted: Vec<super::Deleted>,
         pub libraries: Vec<super::Library>,
+        /// Every list of folders that was set.
+        pub lists: Vec<Vec<String>>,
         pub storage: Option<Storage>,
         /// Why a library can't be connected.
         pub problem: Option<ConnectLibraryResponse>,
+        /// The one library that it's about, if it isn't about all.
+        pub only_for: Option<&'static str>,
         /// Why nothing can be done for now.
         pub refuses: Option<tonic::Code>,
         /// Every call that changes something, in words.
@@ -686,6 +690,14 @@ pub mod tests {
             self.asked.push(what);
             self.refuses.map_or(Ok(()), |code| Err(Status::new(code, "no")))
         }
+    }
+
+    pub fn cant_open(path: &str) -> ConnectLibraryResponse {
+        ConnectLibraryResponse { problem: ConnectProblem::CantOpen.into(), folder: path.into(), ..Default::default() }
+    }
+
+    pub fn needs_folder() -> ConnectLibraryResponse {
+        ConnectLibraryResponse { problem: ConnectProblem::NeedsFolder.into(), ..Default::default() }
     }
 
     impl Fake {
@@ -918,16 +930,31 @@ pub mod tests {
             let request = request.into_inner();
             let instead = if request.instead { " instead" } else { "" };
             self.ask(format!("connect {} {}{instead}", request.library_id, request.folder).trim())?;
-            let mut account = self.account.lock().unwrap();
-            if let Some(problem) = &account.problem {
-                return done(problem.clone());
-            }
-            let Some(library) = account.libraries.iter_mut().find(|library| library.id == request.library_id) else {
-                return done(ConnectLibraryResponse { problem: ConnectProblem::NotFound.into(), ..Default::default() });
+            let (folder, was) = {
+                let mut account = self.account.lock().unwrap();
+                // It may be about one folder only.
+                let meant = |problem: &ConnectLibraryResponse| {
+                    (problem.folder.is_empty() || request.folder.is_empty() || problem.folder == request.folder)
+                        && account.only_for.is_none_or(|id| id == request.library_id)
+                };
+                if let Some(problem) = account.problem.as_ref().filter(|problem| meant(problem)) {
+                    return done(problem.clone());
+                }
+                let Some(library) = account.libraries.iter_mut().find(|library| library.id == request.library_id) else {
+                    return done(ConnectLibraryResponse { problem: ConnectProblem::NotFound.into(), ..Default::default() });
+                };
+                let made = format!("/Users/ada/Renao/{}", library.name);
+                let folder = if request.folder.is_empty() { made } else { request.folder };
+                if let Some(other) = library.folder.as_deref().map(text).filter(|other| !request.instead && *other != folder) {
+                    return done(ConnectLibraryResponse { problem: ConnectProblem::AlreadyHere.into(), folder: other, ..Default::default() });
+                }
+                let was = library.folder.replace(folder.clone().into()).map(|was| text(&was));
+                (folder, was)
             };
-            let made = format!("/Users/ada/Renao/{}", library.name);
-            let folder = if request.folder.is_empty() { made } else { request.folder };
-            library.folder = Some(folder.clone().into());
+            let mut folders = self.user.lock().unwrap().folders.clone().unwrap_or_default();
+            folders.retain(|path| Some(path) != was.as_ref());
+            folders.push(folder.clone());
+            self.sync_only(folders).await;
             done(ConnectLibraryResponse { folder, ..Default::default() })
         }
 

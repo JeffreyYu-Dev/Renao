@@ -5,12 +5,13 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{Context, Div, DragMoveEvent, ExternalPaths, FontWeight, Image, PathPromptOptions, Task, Window, div, img, prelude::*, px};
+use gpui::{Context, Div, DragMoveEvent, ExternalPaths, FontWeight, Image, PathPromptOptions, Stateful, Task, Window, div, img, prelude::*, px};
 
 use crate::{
     MAC, Renao, Screen,
     daemon::{Error, State, User},
     data::SyncFolder,
+    libraries::Wanted,
     picture,
     screens::note,
     sign_in::{card_on_dots, inner_card, message, wide_button},
@@ -48,7 +49,9 @@ pub enum Problem {
 pub struct Setup {
     pub step: Step,
     picture: Picture,
+    /// New ones, or all if the account has no libraries.
     pub folders: Vec<SyncFolder>,
+    pub libraries: Vec<Wanted>,
     pub problem: Option<Problem>,
     /// Names the folder that's held over the window.
     pub over: Option<String>,
@@ -88,6 +91,7 @@ impl Renao {
 
     fn go_to_step(&mut self, step: Step) {
         self.setup.step = step;
+        self.libraries.queue.clear();
         self.setup.problem = None;
         self.setup.busy = None;
     }
@@ -145,7 +149,7 @@ impl Renao {
         }
     }
 
-    fn setup_failed(&mut self, problem: Problem) {
+    pub fn setup_failed(&mut self, problem: Problem) {
         self.setup.busy = None;
         self.setup.problem = Some(problem);
     }
@@ -185,34 +189,24 @@ impl Renao {
         cx.notify();
     }
 
-    fn pick_folder(cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
-        let paths = cx.prompt_for_paths(options);
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
-            _ = this.update(cx, |this, cx| this.add_folders(paths, cx));
-        })
-        .detach();
-    }
-
     /// Adds folders to the list, if the daemon can open them. Nothing syncs yet.
     pub fn add_folders(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let listed = self.setup.paths();
-        let new: Vec<_> = paths.into_iter().filter(|path| path.is_dir() && !listed.contains(path)).collect();
+        let new: Vec<_> = paths.into_iter().filter(|path| path.is_dir() && !listed.contains(path) && !self.is_wanted(path)).collect();
         if new.is_empty() || self.setup.step != Step::Folders {
             return;
         }
         self.setup.problem = None;
         let daemon = self.sign_in.daemon.clone();
         self.setup.busy = Some(cx.spawn(async move |this, cx| {
-            let mut problem = None;
+            let (mut problem, mut fine) = (None, Vec::new());
             for path in new {
                 let can_open = match &daemon {
                     Some(daemon) => daemon.can_open(&path).await,
                     None => Ok(true),
                 };
                 match can_open {
-                    Ok(true) => _ = this.update(cx, |this, _| this.setup.folders.push(SyncFolder::at(&path))),
+                    Ok(true) => fine.push(path),
                     Ok(false) => problem = Some(Problem::CantOpen(folder_name(&path))),
                     Err(_) => problem = Some(Problem::NotSaved),
                 }
@@ -220,6 +214,7 @@ impl Renao {
             _ = this.update(cx, |this, cx| {
                 this.setup.busy = None;
                 this.setup.problem = problem;
+                this.ask_which(fine, cx);
                 cx.notify();
             });
         }));
@@ -227,7 +222,7 @@ impl Renao {
     }
 
     pub fn start_syncing(&mut self, cx: &mut Context<Self>) {
-        if self.setup.folders.is_empty() || self.setup.busy.is_some() {
+        if !self.chose_something() || self.setup.busy.is_some() {
             return;
         }
         let paths = self.setup.paths();
@@ -235,6 +230,9 @@ impl Renao {
             self.data.settings.folders = std::mem::take(&mut self.setup.folders);
             return self.enter_app();
         };
+        if !self.setup.libraries.is_empty() {
+            return self.start_with_libraries(daemon, cx);
+        }
         self.setup.problem = None;
         self.setup.busy = Some(cx.spawn(async move |this, cx| {
             let set = daemon.set_folders(&paths).await;
@@ -292,6 +290,7 @@ impl Renao {
     pub fn setup_screen(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let inner = match self.setup.step {
             Step::You => self.your_name_and_picture(window, cx),
+            Step::Folders if !self.libraries.queue.is_empty() => self.which_in_setup(cx),
             Step::Folders => self.folders_to_sync(cx),
         };
         self.on_dots(card_on_dots(inner.pb(px(29.))), cx)
@@ -377,7 +376,7 @@ impl Renao {
     }
 
     fn folders_to_sync(&self, cx: &mut Context<Self>) -> Div {
-        let ready = !self.setup.folders.is_empty() && self.setup.busy.is_none();
+        let ready = self.chose_something() && self.setup.busy.is_none();
         let back = button("back", Some("arrow-left"), "", Style::Outline)
             .size(px(40.))
             .px_0()
@@ -394,7 +393,17 @@ impl Renao {
                 this.start_syncing(cx);
                 cx.notify();
             }));
-        let folders = if self.setup.folders.is_empty() { self.no_folder(cx) } else { self.chosen_folders(cx) };
+        let some = !self.setup.libraries.is_empty();
+        let (title, detail) = if some {
+            ("Choose what to sync", "These libraries are in your account.")
+        } else {
+            ("Choose a folder to sync", "Files in it stay up to date on all your devices.")
+        };
+        let folders = match () {
+            _ if some => self.libraries_to_sync(cx),
+            _ if self.setup.folders.is_empty() => self.no_folder(cx),
+            _ => self.chosen_folders(cx),
+        };
         let folders = div()
             .id("folders")
             .child(folders)
@@ -404,7 +413,7 @@ impl Renao {
                 this.add_folders(paths.paths().to_vec(), cx);
             }));
         inner_card()
-            .child(step_heading("2 of 2", "Choose a folder to sync", "Files in it stay up to date on all your devices."))
+            .child(step_heading("2 of 2", title, detail))
             .children(self.problem())
             .child(folders)
             .child(small_note("You can change this later in Settings."))
@@ -433,7 +442,7 @@ impl Renao {
                 .bg(rgb(SUB))
                 .child(
                     button("choose-folder", Some("folder-plus"), "Choose a folder", Style::Outline)
-                        .on_click(cx.listener(|_, _, _, cx| Self::pick_folder(cx))),
+                        .on_click(cx.listener(|_, _, _, cx| Self::pick_new_folder(cx))),
                 )
                 .child(small_note("Or drop one here")),
         }
@@ -470,7 +479,12 @@ impl Renao {
                 .child(remove)
         });
         let rows: Vec<_> = rows.collect();
-        let add = row()
+        // Three fit in the smallest window.
+        card().child(col().id("chosen-folders").max_h(px(153.)).overflow_y_scroll().children(rows)).child(self.add_folder_row("Add another, or drop one here", cx))
+    }
+
+    pub fn add_folder_row(&self, label: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        row()
             .id("add-folder")
             .h(px(44.))
             .px(px(14.))
@@ -481,15 +495,13 @@ impl Renao {
             .hover(|s| s.bg(rgb(SUB)))
             .when(self.setup.over.is_some(), |d| d.bg(rgb(TINT)))
             .child(icon("folder-plus", 16., MUTE))
-            .child(text(BODY, MUTE, "Add another, or drop one here"))
-            .on_click(cx.listener(|_, _, _, cx| Self::pick_folder(cx)));
-        // Three fit in the smallest window.
-        card().child(col().id("chosen-folders").max_h(px(153.)).overflow_y_scroll().children(rows)).child(add)
+            .child(text(BODY, MUTE, label))
+            .on_click(cx.listener(|_, _, _, cx| Self::pick_new_folder(cx)))
     }
 }
 
 /// Which step it is, and what it's for.
-fn step_heading(step: &'static str, title: &'static str, detail: &'static str) -> Div {
+pub fn step_heading(step: &'static str, title: &'static str, detail: impl Into<gpui::SharedString>) -> Div {
     col()
         .gap(px(14.))
         .child(row().justify_between().child(img("icons/logo.svg").size(px(40.))).child(small_note(step)))
@@ -497,10 +509,10 @@ fn step_heading(step: &'static str, title: &'static str, detail: &'static str) -
             col()
                 .gap(px(2.))
                 .child(text(20., INK, title).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD))
-                .child(text(BODY, MUTE, detail).line_height(px(19.))),
+                .child(text(BODY, MUTE, detail).line_height(px(19.)).truncate()),
         )
 }
 
-fn small_note(content: impl Into<gpui::SharedString>) -> Div {
+pub fn small_note(content: impl Into<gpui::SharedString>) -> Div {
     note(content).line_height(px(17.))
 }

@@ -269,6 +269,7 @@ impl Renao {
         self.forward.clear();
         self.sign_in.signed_in = false;
         // The next one may be someone else.
+        self.libraries = Default::default();
         self.sign_in.fetching = None;
         self.sign_in.picture.clear();
         self.you().picture = None;

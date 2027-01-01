@@ -42,6 +42,8 @@ pub enum Dialog {
     Rename(data::Stuck),
     /// Which of two edits stays.
     Edits,
+    /// Which library the next folder is that's about to sync.
+    WhichLibrary,
     GoBack(SharedString, usize),
     Leave((usize, usize)),
     Remove(SharedString),
@@ -97,7 +99,7 @@ fn round_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         })
 }
 
-fn check_box(on: bool) -> Div {
+pub fn check_box(on: bool) -> Div {
     row()
         .size(px(16.))
         .flex_none()
@@ -199,11 +201,14 @@ impl Renao {
         self.dialog = Some(dialog);
     }
 
-    /// Closes the open dialog. A new theme goes back to the settings it came from.
+    /// Closes the open dialog. Those that came from the settings go back there.
     pub fn close_dialog(&mut self) -> bool {
         let Some(dialog) = self.dialog.take() else { return false };
         if dialog == Dialog::NewTheme {
             self.dialog = Some(Dialog::Settings(Tab::Themes));
+        }
+        if dialog == Dialog::WhichLibrary {
+            self.cancel_which();
         }
         if matches!(dialog, Dialog::AddFiles | Dialog::SameName | Dialog::NoSpace | Dialog::NewLibrary) {
             self.adding.clear();
@@ -230,6 +235,7 @@ impl Renao {
             Dialog::CloudFull => self.cloud_dialog(cx),
             Dialog::Rename(stuck) => self.rename_dialog(&stuck, window, cx),
             Dialog::Edits => self.edits_dialog(cx),
+            Dialog::WhichLibrary => self.which_dialog(cx),
             Dialog::Look(file) => self.look_dialog(&file, cx),
             Dialog::Settings(tab) => self.settings(tab, cx),
             Dialog::NewTheme => self.new_theme(window, cx),

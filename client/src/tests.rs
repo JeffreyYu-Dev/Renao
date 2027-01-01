@@ -1057,15 +1057,52 @@ struct Syncs {
 
 impl Syncs {
     fn new() -> Self {
+        let mut app = Self::with(daemon::tests::Fake::default());
+        app.ui.until(|ui| ui.screen == Screen::Home && ui.news.how.is_some());
+        app.ui.change(|ui| ui.go(Screen::Syncing));
+        app
+    }
+
+    fn with(fake: daemon::tests::Fake) -> Self {
         let folder = daemon::tests::Folder::new();
-        let fake = daemon::tests::Fake::default();
         let server = fake.serve(&folder.socket());
         let mut ui = Ui::open(WIDE);
         let daemon = folder.daemon();
         ui.window.update(&mut ui.cx, |ui, _, cx| ui.connect(daemon, cx)).unwrap();
-        ui.until(|ui| ui.screen == Screen::Home && ui.news.how.is_some());
-        ui.change(|ui| ui.go(Screen::Syncing));
         Self { ui, fake, _folder: folder, _server: server }
+    }
+
+    /// At the second step of setting up, with these libraries in the account.
+    fn setting_up(libraries: &[&str]) -> Self {
+        let fake = daemon::tests::Fake::on_a_new_computer();
+        fake.account.lock().unwrap().libraries = libraries.iter().map(|name| library(name, None)).collect();
+        let mut app = Self::with(fake);
+        let n = libraries.len();
+        app.ui.until(move |ui| ui.setup.libraries.len() == n);
+        app.ui.click(SKIP_YOU.0, SKIP_YOU.1);
+        assert!(app.ui.change(|ui| ui.setup.step == Step::Folders));
+        app
+    }
+
+    /// The folders that the daemon was told to sync, and no others.
+    fn folders(&self) -> Vec<String> {
+        self.fake.user.lock().unwrap().folders.clone().unwrap_or_default()
+    }
+
+    /// Waits until these sync, and no others.
+    fn syncs(&self, want: &[&str]) {
+        for _ in 0..500 {
+            if self.folders() == want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(self.folders(), want);
+    }
+
+    fn update(&mut self, change: impl FnOnce(&mut Renao, &mut gpui::Context<Renao>)) {
+        self.ui.window.update(&mut self.ui.cx, |ui, _, cx| change(ui, cx)).unwrap();
+        self.ui.draw();
     }
 
     fn account<R>(&self, change: impl FnOnce(&mut daemon::sync::tests::Account) -> R) -> R {
@@ -1109,6 +1146,10 @@ impl Syncs {
         let toast = self.ui.change(|ui| ui.toast.take()).unwrap();
         assert_eq!((toast.title.as_ref(), toast.detail.as_ref()), (title, detail));
     }
+}
+
+fn library(name: &str, folder: Option<&str>) -> daemon::sync::Library {
+    daemon::sync::Library { id: name.to_lowercase(), name: name.into(), folder: folder.map(Into::into) }
 }
 
 fn waits(folder: &std::path::Path, path: &str, reason: Reason) -> daemon::sync::Stuck {
@@ -1212,6 +1253,7 @@ fn one_of_two_edits_is_chosen() {
         account.syncs(&folder, false);
         account.versions(&at("Avenue.png"), vec![edit(7, "MacBook Pro", true), edit(6, "iMac", false)]);
         account.versions(&at("b.txt"), vec![edit(3, "MacBook Pro", true), edit(2, "iMac", false)]);
+        account.versions(&at("c.txt"), vec![edit(5, "MacBook Pro", true), edit(4, "iMac", false)]);
     });
     let all = ["Avenue.png", "b.txt", "c.txt"].map(|name| waits(&folder, name, Reason::TwoEdits));
     app.stuck(all.to_vec());
@@ -1270,7 +1312,6 @@ fn a_choice_settled_elsewhere_closes() {
 fn a_folder_that_moved_is_found() {
     let mut app = Syncs::new();
     app.account(|account| {
-        let library = |id: &str, folder: Option<&str>| daemon::sync::Library { id: id.into(), name: id.into(), folder: folder.map(Into::into) };
         account.libraries = vec![library("other", None), library("drawings", Some("/Volumes/Work/Drawings"))];
         account.syncs("/Volumes/Work/Drawings".as_ref(), true);
     });
@@ -1421,6 +1462,341 @@ fn a_file_without_versions_says_so() {
     app.ui.press("cmd-y");
     app.toast("Couldn't open the history of x.txt", "It isn't there any more");
     assert!(app.ui.change(|ui| ui.screen == Screen::Deleted));
+}
+
+#[test]
+fn setting_up_with_libraries() {
+    let things = Things::new("libraries");
+    let (drawings, photos) = (things.folder("drawings"), things.folder("Photos"));
+    let mut app = Syncs::setting_up(&["Projects", "Personal", "Drawings"]);
+    let titles = |ui: &Renao| ui.which_options().into_iter().map(|(_, title, detail)| format!("{title}: {detail}")).collect::<Vec<_>>();
+    // Nothing comes here unless somebody asks for it.
+    app.update(|ui, cx| ui.start_syncing(cx));
+    assert!(app.ui.change(|ui| ui.screen == Screen::Setup && ui.setup.libraries.iter().all(|l| !l.on)));
+    app.ui.save("wide-setup-libraries-with-a-daemon");
+    app.update(|ui, _| ui.tick_library(0));
+
+    // The one with the same name comes first.
+    app.update(|ui, cx| ui.add_folders(vec![drawings.clone(), photos.clone()], cx));
+    app.ui.until(|ui| ui.libraries.queue.len() == 2);
+    app.ui.change(|ui| {
+        assert_eq!(titles(ui), ["Drawings: In your account, with the same name", "Personal: In your account", "A new library: If it isn't one of these"]);
+        assert_eq!(ui.choice, 0);
+    });
+    app.update(|ui, cx| ui.which_chosen(cx));
+    app.ui.change(|ui| {
+        assert_eq!(titles(ui), ["Personal: In your account", "A new library: If it isn't one of these"]);
+        assert_eq!(ui.choice, 1, "no library has its name");
+    });
+    app.update(|ui, cx| ui.which_chosen(cx));
+    assert!(app.ui.change(|ui| ui.libraries.queue.is_empty() && ui.setup.folders.len() == 1));
+    app.ui.save("wide-setup-libraries-chosen");
+
+    // What went right stays when something else goes wrong.
+    app.account(|account| account.refuses = Some(tonic::Code::Internal));
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.setup.problem == Some(Problem::NotSaved));
+    app.account(|account| {
+        account.refuses = None;
+        account.asked.clear();
+    });
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.screen == Screen::Home);
+    app.asked(&["connect projects", &format!("connect drawings {}", drawings.display())]);
+    let made = "/Users/ada/Renao/Projects".to_string();
+    assert_eq!(app.folders(), [made, drawings.display().to_string(), photos.display().to_string()]);
+}
+
+#[test]
+fn only_libraries_need_no_other_folders() {
+    let mut app = Syncs::setting_up(&["Projects"]);
+    app.update(|ui, _| ui.tick_library(0));
+    app.account(|account| {
+        account.problem = Some(daemon::sync::tests::cant_open("/Users/ada/Renao/Projects"));
+    });
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.setup.problem == Some(Problem::CantOpen("Projects".into())));
+    app.account(|account| account.problem = None);
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.screen == Screen::Home);
+    assert_eq!(app.folders(), ["/Users/ada/Renao/Projects"]);
+}
+
+/// In setup, with Projects connected and Personal not, because something went wrong.
+fn half_connected() -> Syncs {
+    let mut app = Syncs::setting_up(&["Projects", "Personal"]);
+    app.update(|ui, _| {
+        ui.tick_library(0);
+        ui.tick_library(1);
+    });
+    let personal = "/Users/ada/Renao/Personal";
+    app.account(|account| {
+        account.problem = Some(daemon::sync::tests::cant_open(personal));
+        account.only_for = Some("personal");
+    });
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.setup.problem == Some(Problem::CantOpen("Personal".into())));
+    assert_eq!(app.folders(), ["/Users/ada/Renao/Projects"]);
+    app.account(|account| {
+        account.problem = None;
+        account.asked.clear();
+    });
+    app
+}
+
+#[test]
+fn what_connected_in_setup_stays_connected() {
+    let mut app = half_connected();
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.screen == Screen::Home);
+    app.asked(&["connect personal"]);
+    app.syncs(&["/Users/ada/Renao/Projects", "/Users/ada/Renao/Personal"]);
+}
+
+/// A folder that leaves the list starts anew when it comes back.
+#[test]
+fn folders_that_sync_already_stay_in_setup() {
+    let mut app = Syncs::setting_up(&["Projects"]);
+    app.account(|account| account.libraries = vec![library("Projects", Some("/a/Projects"))]);
+    app.update(|ui, _| {
+        ui.folders_changed(Folders { paths: vec!["/a/Projects".into(), "/a/Other".into()], chosen: false, user: None });
+        ui.start_setup();
+        ui.setup.step = Step::Folders;
+    });
+    app.ui.until(|ui| ui.setup.libraries.len() == 1);
+    app.ui.change(|ui| {
+        assert!(ui.setup.libraries[0].on);
+        assert_eq!(ui.setup.folders.iter().map(|folder| folder.name.as_ref()).collect::<Vec<_>>(), ["Other"], "it's only there once");
+        ui.tick_library(0);
+    });
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.screen == Screen::Home);
+    app.asked(&[]);
+    assert_eq!(app.account(|account| account.lists.clone()), [["/a/Other"]]);
+}
+
+#[test]
+fn an_unticked_library_stops_syncing_in_setup() {
+    let mut app = half_connected();
+    app.update(|ui, _| ui.tick_library(0));
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.screen == Screen::Home);
+    app.asked(&["connect personal"]);
+    app.syncs(&["/Users/ada/Renao/Personal"]);
+}
+
+#[test]
+fn a_connected_library_moves_in_setup() {
+    let things = Things::new("moves-in-setup");
+    let to = things.folder("Projects");
+    let mut app = half_connected();
+    app.update(|ui, _| {
+        ui.place_library(0, to.clone());
+        // Two libraries can't be in one folder.
+        ui.place_library(1, to.clone());
+    });
+    app.update(|ui, cx| ui.start_syncing(cx));
+    app.ui.until(|ui| ui.screen == Screen::Home);
+    app.asked(&[&format!("connect projects {}", to.display()), "connect personal"]);
+    app.syncs(&[&to.display().to_string(), "/Users/ada/Renao/Personal"]);
+}
+
+/// Settings, with one library here and one that isn't.
+fn in_folder_settings(here: &str) -> Syncs {
+    let mut app = Syncs::new();
+    app.account(|account| account.libraries = vec![library("Projects", Some(here)), library("Personal", None)]);
+    let paths = vec![here.into()];
+    app.update(|ui, cx| ui.change_folders(paths, cx));
+    app.ui.until(|ui| ui.data.settings.folders.len() == 1);
+    app.ui.change(|ui| ui.open(Dialog::Settings(Tab::Folders)));
+    app.ui.until(|ui| ui.elsewhere().len() == 1);
+    app
+}
+
+#[test]
+fn a_library_syncs_here_from_settings() {
+    let mut app = in_folder_settings("/a/Projects");
+    app.ui.save("wide-folder-settings-with-a-daemon");
+    let personal = app.ui.change(|ui| ui.elsewhere()[0].clone());
+    app.update(|ui, cx| ui.sync_here(&personal, cx));
+    app.asked(&["connect personal"]);
+    app.account(|account| account.problem = Some(daemon::sync::tests::needs_folder()));
+    app.update(|ui, cx| ui.sync_here(&personal, cx));
+    app.toast("Couldn't connect Personal", "There's something in its folder already");
+}
+
+#[test]
+fn a_new_folder_in_settings_is_one_of_the_libraries() {
+    let things = Things::new("new-in-settings");
+    let (a, b) = (things.folder("a"), things.folder("b"));
+    let mut app = in_folder_settings("/a/Projects");
+    let both = vec![a.clone(), b.clone()];
+    app.update(|ui, cx| ui.add_sync_folders(both, cx));
+    assert!(app.ui.change(|ui| ui.dialog == Some(Dialog::WhichLibrary) && ui.choice == 1));
+    app.ui.save("wide-which-library-with-a-daemon");
+    app.update(|ui, cx| {
+        ui.choice = 0;
+        ui.which_chosen(cx)
+    });
+    app.asked(&[&format!("connect personal {}", a.display())]);
+    // It isn't there to choose any more, so the other one needs no question.
+    app.ui.until(|ui| ui.dialog == Some(Dialog::Settings(Tab::Folders)));
+    app.syncs(&["/a/Projects", &a.display().to_string(), &b.display().to_string()]);
+
+    // Those that are there already aren't added.
+    let known = vec![a.clone()];
+    app.ui.until(|ui| ui.data.settings.folders.len() == 3);
+    let before = app.account(|account| account.lists.len());
+    app.update(|ui, cx| ui.add_sync_folders(known, cx));
+    app.ui.wait(100);
+    assert_eq!(app.account(|account| account.lists.len()), before);
+
+    // Cancelling leads back, and nothing is added.
+    app.account(|account| {
+        account.libraries.push(library("Other", None));
+        account.asked.clear();
+    });
+    app.ui.press("escape");
+    app.ui.change(|ui| ui.open(Dialog::Settings(Tab::Folders)));
+    app.ui.until(|ui| ui.elsewhere().len() == 1);
+    let c = things.folder("c");
+    let once_more = c.clone();
+    app.update(|ui, cx| ui.add_sync_folders(vec![c], cx));
+    app.update(|ui, _| ui.cancel_which());
+    assert!(app.ui.change(|ui| ui.dialog == Some(Dialog::Settings(Tab::Folders)) && ui.libraries.queue.is_empty()));
+    app.update(|ui, cx| ui.add_sync_folders(vec![once_more], cx));
+    assert!(app.ui.change(|ui| ui.dialog == Some(Dialog::WhichLibrary)));
+    app.ui.press("escape");
+    assert!(app.ui.change(|ui| ui.dialog == Some(Dialog::Settings(Tab::Folders)) && ui.libraries.queue.is_empty()));
+    app.asked(&[]);
+}
+
+#[test]
+fn libraries_are_forgotten_after_signing_out() {
+    let mut app = in_folder_settings("/a/Projects");
+    app.ui.change(|ui| ui.session_changed(Session { state: State::SignedOut, ..ui.sign_in.session.clone().unwrap() }));
+    assert!(app.ui.change(|ui| ui.screen == Screen::SignIn && ui.libraries.list.is_none()));
+}
+
+#[test]
+fn a_library_moves_to_another_folder() {
+    let things = Things::new("moves");
+    let (here, new, locked) = (things.folder("Projects"), things.folder("New"), things.folder("Locked"));
+    let (at, to) = (here.display().to_string(), new.display().to_string());
+    let mut app = in_folder_settings(&at);
+    app.update(|ui, cx| ui.change_folder(0, locked, cx));
+    app.toast("Couldn't connect Projects", "Renao isn't allowed to open Locked");
+    app.asked(&[]);
+    assert_eq!(app.folders(), [at.clone()]);
+
+    // If it can't go there after all, it stays where it was.
+    app.account(|account| account.problem = Some(daemon::sync::tests::cant_open(&to)));
+    app.update(|ui, cx| ui.change_folder(0, new.clone(), cx));
+    app.toast("Couldn't connect Projects", "Renao isn't allowed to open New");
+    app.asked(&[&format!("connect projects {to}"), &format!("connect projects {at}")]);
+    assert_eq!(app.folders(), [at.clone()]);
+
+    // One that isn't there is only looked for somewhere else.
+    app.account(|account| {
+        account.problem = None;
+        account.syncs(&here, true);
+    });
+    app.ui.until(|ui| ui.data.sync.away.len() == 1);
+    app.update(|ui, cx| ui.change_folder(0, new, cx));
+    app.asked(&[&format!("connect projects {to} instead")]);
+}
+
+#[test]
+fn a_folder_cant_move_into_another_that_syncs() {
+    let things = Things::new("overlaps");
+    let (here, other) = (things.folder("Projects"), things.folder("Other"));
+    let inside = things.folder("Other/Inside");
+    let paths = [&here, &other].map(|path| path.display().to_string());
+    let mut app = in_folder_settings(&paths[0]);
+    let both = vec![here, other];
+    app.update(|ui, cx| ui.change_folders(both, cx));
+    app.ui.until(|ui| ui.data.settings.folders.len() == 2);
+    app.update(|ui, cx| ui.change_folder(0, inside, cx));
+    app.toast("Couldn't connect Projects", "Inside and Other are in each other");
+    app.asked(&[]);
+    assert_eq!(app.folders(), paths);
+}
+
+#[test]
+fn a_library_that_cant_go_back_can_be_synced_again() {
+    let things = Things::new("nowhere");
+    let (here, new) = (things.folder("Projects"), things.folder("New"));
+    let mut app = in_folder_settings(&here.display().to_string());
+    app.account(|account| account.problem = Some(daemon::sync::tests::needs_folder()));
+    app.update(|ui, cx| ui.change_folder(0, new, cx));
+    app.toast("Couldn't connect Projects", "There's something in its folder already");
+    assert!(app.folders().is_empty());
+    app.ui.until(|ui| ui.elsewhere().iter().any(|library| library.name == "Projects"));
+}
+
+/// It would get a library of its own if the app didn't ask which one it has.
+#[test]
+fn a_folder_keeps_its_library_before_the_list_is_known() {
+    let things = Things::new("not-known");
+    let (here, new) = (things.folder("Projects"), things.folder("New"));
+    let (at, to) = (here.display().to_string(), new.display().to_string());
+    let mut app = in_folder_settings(&at);
+    app.account(|account| account.refuses = Some(tonic::Code::Internal));
+    let there = new.clone();
+    app.update(|ui, cx| {
+        ui.libraries.list = None;
+        ui.change_folder(0, there, cx)
+    });
+    app.ui.until(|ui| ui.toast.is_some());
+    assert_eq!(app.ui.change(|ui| ui.toast.take()).unwrap().title, "Couldn't connect Projects");
+    app.asked(&[]);
+    assert_eq!(app.folders(), [at]);
+
+    app.account(|account| account.refuses = None);
+    app.update(|ui, cx| ui.change_folder(0, new, cx));
+    app.asked(&[&format!("connect projects {to}")]);
+    app.syncs(&[&to]);
+}
+
+/// As in the designs.
+#[test]
+fn libraries_draw() {
+    for (size, kind) in [(WIDE, "wide"), (SMALL, "small")] {
+        let mut ui = setting_up(size, ada());
+        ui.change(|ui| {
+            ui.libraries.home = "/Users/priya".into();
+            ui.setup.step = Step::Folders;
+            ui.know_libraries(["Projects", "Drawings", "Personal"].map(|name| library(name, None)).to_vec());
+            ui.tick_library(0);
+            ui.tick_library(1);
+        });
+        ui.save(&format!("{kind}-setup-libraries"));
+        ui.change(|ui| {
+            ui.tick_library(1);
+            ui.tick_library(0);
+            ui.setup.libraries.remove(0);
+            ui.libraries.queue = vec!["/Users/priya/Documents/Drawings".into()];
+        });
+        ui.save(&format!("{kind}-setup-which-library"));
+
+        let mut ui = Ui::open(size);
+        ui.change(|ui| {
+            ui.visit(HARBOUR, names(&["Drawings"]));
+            ui.libraries.home = "/Users/priya".into();
+            let at = |path: &str| data::SyncFolder::at(path.as_ref());
+            ui.data.settings.folders = vec![at("/Users/priya/Projects"), at("/Volumes/Work/Drawings")];
+            ui.data.sync.away = vec![at("/Volumes/Work/Drawings")];
+            ui.know_libraries(vec![library("Personal", None)]);
+            ui.open(Dialog::Settings(Tab::Folders));
+        });
+        ui.save(&format!("{kind}-folders-and-libraries"));
+        ui.change(|ui| {
+            ui.know_libraries(vec![library("Personal", None), library("Drawings", None)]);
+            ui.libraries.queue = vec!["/Users/priya/Documents/Drawings".into()];
+            ui.open(Dialog::WhichLibrary);
+        });
+        ui.save(&format!("{kind}-which-library"));
+    }
 }
 
 fn nothing_chosen() -> Folders {

@@ -11,6 +11,7 @@ mod fixes;
 mod history;
 mod home;
 mod labels;
+mod libraries;
 mod menus;
 mod notes;
 mod people;
@@ -205,6 +206,7 @@ struct Renao {
     /// What the daemon said about syncing last. `data` has it in words.
     news: News,
     page: history::Page,
+    libraries: libraries::Libraries,
     /// The file with two edits that the user chooses for.
     edits: Option<fixes::Edits>,
     /// Why a file can't have the name that was typed.
@@ -306,6 +308,7 @@ impl Renao {
             sign_in: SignIn::default(),
             news: News::default(),
             page: history::Page::default(),
+            libraries: libraries::Libraries::default(),
             edits: None,
             name_problem: None,
             #[cfg(test)]
@@ -830,6 +833,7 @@ impl Render for Renao {
             self.setup.over = None;
         }
         self.refresh_page(cx);
+        self.refresh_libraries(cx);
         if let Some(toast) = self.toast.as_mut().filter(|t| t.timer.is_none()) {
             toast.timer = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(TOAST).await;
