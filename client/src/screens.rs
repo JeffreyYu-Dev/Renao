@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::{
     Renao, Screen,
-    data::{Change, Event, File, FileHistory, Fix, Kind, OfflineFile, Place, Sheet, Stuck, SyncFolder, Transfer},
+    data::{Branch, Change, Event, File, FileHistory, Fix, Kind, OfflineFile, Place, Sheet, Stuck, SyncFolder, Transfer},
     dialogs::{Dialog, field},
     menus::{Act, MenuKind},
     ui::*,
@@ -499,10 +499,11 @@ impl Renao {
                 .child(timeline(Node {
                     height: 44.,
                     at: 22.,
+                    side: 24.,
                     first: i == 0,
                     last: i + 1 == shown.len(),
                     // A side branch only makes sense when all of its rows are there.
-                    branch: event.branch.filter(|_| !filtered),
+                    branch: event.branch.filter(|_| !filtered).into_iter().collect(),
                     color: ACCENT,
                     filled: false,
                 }))
@@ -541,32 +542,47 @@ impl Renao {
             let subtitle = note("Version history");
             return screen(header(file.clone(), subtitle, row()), page().child(note("No earlier versions yet")));
         };
-        let subtitle = row().child(note("Version history, in ")).child(
-            note(format!("{} history", history.library))
-                .id("library-history")
-                .underline()
-                .cursor_pointer()
-                .on_click(Self::on(cx, |this| this.go(Screen::History))),
-        );
+        let real = history.at.is_some();
+        let subtitle = if real {
+            // Nobody knows yet what else changed in a real library.
+            row().child(note(format!("Version history, in {}", history.library)))
+        } else {
+            row().child(note("Version history, in ")).child(
+                note(format!("{} history", history.library))
+                    .id("library-history")
+                    .underline()
+                    .cursor_pointer()
+                    .on_click(Self::on(cx, |this| this.go(Screen::History))),
+            )
+        };
+        let Some(chosen) = history.versions.get(self.version).or(history.versions.first()) else {
+            return screen(header(history.name.clone(), subtitle, row()), page().child(note("No earlier versions yet")));
+        };
+        let narrow = self.narrow();
         let count = history.versions.len();
+        // The main line starts and ends at its own versions.
+        let on_main = |v: &crate::data::Version| !v.branch.iter().any(|b| matches!(b, Branch::Commit | Branch::Tip | Branch::Root | Branch::Alone));
+        let from = history.versions.iter().position(on_main).unwrap_or(0);
+        let to = history.versions.iter().rposition(on_main).unwrap_or(0);
         let rows = history.versions.iter().enumerate().map(|(i, version)| {
             let on = i == self.version;
             row()
                 .id(("version", i))
-                .h(px(56.))
+                .h(px(68.))
                 .flex_none()
-                .pl(px(6.))
+                .pl(px(10.))
                 .pr(px(12.))
                 .rounded(px(8.))
                 .cursor_pointer()
                 .when(on, |d| d.bg(rgb(TINT)))
                 .when(!on, |d| d.hover(|s| s.bg(rgb(SUB))))
                 .child(timeline(Node {
-                    height: 56.,
-                    at: 20.,
-                    first: i == 0,
-                    last: i + 1 == count,
-                    branch: version.branch,
+                    height: 68.,
+                    at: 26.,
+                    side: 28.,
+                    first: i <= from || i > to,
+                    last: i >= to || i < from,
+                    branch: version.branch.clone(),
                     color: if on { ACCENT } else { MUTE },
                     filled: on,
                 }))
@@ -576,7 +592,7 @@ impl Renao {
                         .min_w_0()
                         .h_full()
                         .pl(px(6.))
-                        .pt(px(11.))
+                        .pt(px(16.))
                         .child(
                             row()
                                 .justify_between()
@@ -584,16 +600,22 @@ impl Renao {
                                 .child(name(version.title.clone()))
                                 .child(note(version.id.clone()).flex_none()),
                         )
-                        .children(version.tag.clone().map(|t| {
-                            row().mt(px(2.)).justify_end().child(tag(t, None).h(px(18.)).px_2())
-                        })),
+                        .child(
+                            row()
+                                .mt(px(1.))
+                                .justify_between()
+                                .gap_2()
+                                .child(note(version.detail.clone()).flex_1().min_w_0().truncate())
+                                // There's no room for both in a small window.
+                                .children(version.tag.clone().filter(|_| !narrow || version.detail.is_empty()).map(|t| tag(t, None).h(px(18.)).px_2().flex_none())),
+                        ),
                 )
                 .on_mouse_down(MouseButton::Right, self.menu_on_click(MenuKind::Version(i), cx))
                 .on_click(Self::on(cx, move |this| this.version = i))
         });
         let rail = col()
             .id("versions-rail")
-            .w(px(if self.narrow() { 232. } else { 304. }))
+            .w(px(if narrow { 250. } else { 316. }))
             .flex_none()
             .px_2()
             .pt_4()
@@ -603,6 +625,7 @@ impl Renao {
             .child(
                 row()
                     .h(px(30.))
+                    .flex_none()
                     .px_3()
                     .items_start()
                     .justify_between()
@@ -612,10 +635,13 @@ impl Renao {
             .children(rows.collect::<Vec<_>>());
 
         // Only the newest version comes with its changes.
-        let current = self.version == 0;
+        let current = self.version == history.newest;
         let drawing = history.diff.is_empty();
+        let unknown = drawing && history.changes.is_empty();
         let total = |kind| history.diff.iter().filter(|c| c.kind == kind).count();
-        let summary = if !current {
+        let summary = if unknown {
+            note(chosen.about.clone())
+        } else if !current {
             note("Changes not loaded")
         } else if drawing {
             note(format!("{} changes", history.changes.len()))
@@ -632,20 +658,27 @@ impl Renao {
             &[("Inline", None), ("Side by side", None)]
         };
         let view = if drawing { "drawing-view" } else { "diff-view" };
-        let toolbar = if self.narrow() { col().gap_3() } else { row().justify_between() };
-        let toolbar = toolbar
-            .child(col().child(heading(history.versions[self.version].title.clone())).child(summary))
-            .child(
-                row()
-                    .gap_2()
-                    .when(!self.narrow(), |d| d.child(note("Compare with")))
-                    .child(
-                        self.select(format!("compare-{file}"), &history.compare[0], &history.compare, 169., cx)
-                            .text_size(px(NOTE)),
-                    )
-                    .child(self.segments(view, views, cx)),
-            );
-        let body = if !current {
+        let toolbar = if narrow { col().gap_3() } else { row().justify_between() };
+        let compare = history.compare.first().filter(|_| !unknown).map(|first| {
+            row()
+                .gap_2()
+                .when(!narrow, |d| d.child(note("Compare with")))
+                .child(self.select(format!("compare-{file}"), first, &history.compare, 169., cx).text_size(px(NOTE)))
+                .child(self.segments(view, views, cx))
+        });
+        let toolbar = toolbar.flex_none().child(col().child(heading(chosen.title.clone())).child(summary)).children(compare);
+        let body = if unknown {
+            let why = name("Renao can't show what changed in this kind of file");
+            card()
+                .flex_none()
+                .h(px(if narrow { 200. } else { 240. }))
+                .bg(rgb(SUB))
+                .items_center()
+                .justify_center()
+                .child(icon("file", 32., MUTE).mb_1())
+                .child(why)
+                .child(note(chosen.before.clone()).mt(px(4.)))
+        } else if !current {
             div()
         } else if drawing {
             drawing_changes(history)
@@ -659,10 +692,11 @@ impl Renao {
             })
         };
         let is_current = status("circle-check", GREEN, "Current version");
+        let title = if history.name.is_empty() { file.clone() } else { history.name.clone() };
         screen(
-            header(file.clone(), subtitle, row().map(|d| {
+            header(title, subtitle, row().map(|d| {
                 if current {
-                    return d.child(is_current);
+                    return d.when(!history.deleted, |d| d.child(is_current));
                 }
                 let back = button("go-back", Some("undo-2"), "Go back to this version", Style::Outline);
                 d.child(back.on_click(Self::run(cx, Act::GoBack(self.version))))

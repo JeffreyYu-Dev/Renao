@@ -889,22 +889,28 @@ impl Renao {
     pub fn recently_deleted(&self, cx: &mut Context<Self>) -> AnyElement {
         let deleted = &self.data.deleted;
         let all = button("delete-all", None, "Delete all for good", Style::Outline).on_click(Self::on(cx, |this| {
-            this.selected = this.data.deleted.iter().map(|d| d.file.name.clone()).collect();
+            this.selected = this.data.deleted.iter().map(|d| d.id()).collect();
             this.open(Dialog::DeleteForGood);
         }));
         let about = note("Files stay here for 30 days, then they're gone for good");
-        let actions = row().when(!deleted.is_empty(), |d| d.child(all));
+        // The daemon can't delete anything for good.
+        let sample = self.sign_in.daemon.is_none();
+        let actions = row().when(sample && !deleted.is_empty(), |d| d.child(all));
         let header = self.browser_header("Recently deleted".into(), about, actions, cx);
+        if deleted.is_empty() && !sample && !self.page.listed {
+            return screen(header, page());
+        }
         if deleted.is_empty() {
             return screen(header, page().child(note("Nothing here")));
         }
         let widths = self.columns([250., 200., 150.]);
-        let names: Vec<SharedString> = deleted.iter().map(|d| d.file.name.clone()).collect();
-        let rows = deleted.iter().enumerate().map(|(i, Deleted { file, from, when, days, notes })| {
-            let on = self.selected.contains(&file.name);
+        let names: Vec<SharedString> = deleted.iter().map(|d| d.id()).collect();
+        let rows = deleted.iter().enumerate().map(|(i, one)| {
+            let Deleted { file, from, when, days, notes, .. } = one;
+            let on = self.selected.contains(&one.id());
             let was_in = from.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" / ");
             let left = if *days == 1 { "1 day".into() } else { format!("{days} days") };
-            let (clicked, pressed, shown) = (file.name.clone(), file.name.clone(), names.clone());
+            let (clicked, pressed, shown) = (one.id(), one.id(), names.clone());
             table_row(&widths, ROW, vec![
                 if notes.is_empty() {
                     self.file_cell(&file.name, file.folder, true, file.size.clone())
@@ -952,8 +958,9 @@ impl Renao {
                 .border_color(rgb(LINE))
                 .child(name(format!("{count} selected")).flex_1())
                 .child(act("put-back", "undo-2", "Put back", Act::PutBack, cx))
-                .child(act("put-back-in", "folder-input", "Put back in…", Act::PutBackIn, cx))
-                .child(gone)
+                .when(!self.chose_real(), |d| {
+                    d.child(act("put-back-in", "folder-input", "Put back in…", Act::PutBackIn, cx)).child(gone)
+                })
         });
         let head = table_head(&widths, &["Name", "Was in", "Deleted", "Time left"]);
         let list = page().gap_0().child(head.flex_none()).children(rows);

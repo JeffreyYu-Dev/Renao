@@ -521,6 +521,16 @@ pub struct Deleted {
     /// The pages, when this was a note.
     #[serde(skip)]
     pub notes: Vec<Note>,
+    /// Where it was, if it's a real one.
+    #[serde(skip)]
+    pub at: Option<std::path::PathBuf>,
+}
+
+impl Deleted {
+    /// What it's chosen by. Real ones can have the same name.
+    pub fn id(&self) -> SharedString {
+        self.at.as_ref().map_or(self.file.name.clone(), |at| at.to_string_lossy().into_owned().into())
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -586,7 +596,7 @@ impl Calendar {
 }
 
 /// A row's part in a side branch of a timeline.
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Branch {
     /// The branch merges back in at this row.
@@ -598,6 +608,12 @@ pub enum Branch {
     End,
     /// The branch leaves the main line at this row's change.
     Join,
+    /// The last change on a branch that isn't merged.
+    Tip,
+    /// The first change on a branch that never left the main line.
+    Root,
+    /// Both of these.
+    Alone,
 }
 
 #[derive(Deserialize, Clone)]
@@ -612,27 +628,43 @@ pub struct Event {
     pub branch: Option<Branch>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 pub struct FileHistory {
     pub library: SharedString,
     pub versions: Vec<Version>,
     pub compare: Vec<SharedString>,
+    /// Empty if it's what the history is listed under.
+    pub name: SharedString,
+    /// Which of the versions the file is now. Another edit can be newer.
+    pub newest: usize,
+    /// Where the file is, if it's a real one.
+    #[serde(skip)]
+    pub at: Option<std::path::PathBuf>,
+    #[serde(skip)]
+    pub deleted: bool,
     /// Line changes, for documents.
-    #[serde(default)]
     pub diff: Vec<Change>,
-    /// Described changes, for drawings.
-    #[serde(default)]
+    /// Described changes, for drawings. Other kinds of files have neither.
     pub changes: Vec<Change>,
     /// Path to an image of the drawing.
     pub preview: Option<std::path::PathBuf>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 pub struct Version {
     pub id: SharedString,
+    pub number: i64,
     pub title: SharedString,
+    /// "MacBook Pro, 31 MB"
+    pub detail: SharedString,
+    /// "31 MB, from MacBook Pro"
+    pub about: SharedString,
+    /// "It was 29 MB before"
+    pub before: SharedString,
     pub tag: Option<SharedString>,
-    pub branch: Option<Branch>,
+    pub branch: Vec<Branch>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq)]

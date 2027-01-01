@@ -1493,9 +1493,10 @@ impl Renao {
         let first = |id: &str| self.person(id).name.split(' ').next().unwrap_or_default().to_string();
         let (title, detail, label, danger): (String, String, String, bool) = match self.dialog.as_ref() {
             Some(Dialog::GoBack(file, i)) => {
-                let versions = self.data.versions.get(file).map_or(&[][..], |h| h.versions.as_slice());
-                let number = |i: usize| versions.get(i).map(|v| v.id.trim_start_matches('v').to_string()).unwrap_or_default();
-                let (old, now) = (number(*i), number(0));
+                let history = self.data.versions.get(file);
+                let number = |i: usize| history.and_then(|h| h.versions.get(i)).map(|v| v.id.trim_start_matches('v').to_string()).unwrap_or_default();
+                let (old, now) = (number(*i), number(history.map_or(0, |h| h.newest)));
+                let file = history.map(|h| &h.name).filter(|name| !name.is_empty()).unwrap_or(file);
                 (
                     format!("Go back to version {old}?"),
                     format!("{file} will look the way it did then. Version {now} stays in the history, so you can return to it."),
@@ -1625,6 +1626,10 @@ impl Renao {
         let Some(dialog) = self.dialog.take() else { return };
         match dialog {
             Dialog::GoBack(file, i) => {
+                let real = self.data.versions.get(&file).and_then(|h| Some((h.at.clone()?, h.versions.get(i)?.number)));
+                if let Some((at, number)) = real {
+                    return self.go_back_to(at, number, cx);
+                }
                 let id = self.data.versions.get(&file).map(|h| h.versions[i].id.trim_start_matches('v').to_string());
                 let title = format!("{file} is back at version {}", id.unwrap_or_default());
                 self.toast = Some(Toast::new("undo-2", title, ""));
@@ -1672,11 +1677,14 @@ impl Renao {
 
     fn look_dialog(&self, file: &SharedString, cx: &mut Context<Self>) -> Div {
         let found = self.here().iter().find(|f| f.name == *file && self.screen != Screen::Deleted);
-        let found = found.or_else(|| self.data.deleted.iter().map(|d| &d.file).find(|f| f.name == *file));
+        let found = found.or_else(|| self.data.deleted.iter().find(|d| d.id() == *file).map(|d| &d.file));
+        let real = self.data.deleted.iter().find(|d| d.at.is_some() && d.id() == *file);
         let detail = found.map_or(String::new(), |f| match &f.about {
             Some(about) => format!("{}, {about}", f.size),
+            None if real.is_some() => f.size.to_string(),
             None => format!("{}, changed {}", f.size, f.changed),
         });
+        let file = real.map_or(file, |d| &d.file.name);
         let folder = found.is_some_and(|f| f.folder);
         let tall = (f32::from(self.viewport.height) - 260.).min(440.);
         let body = col().child(

@@ -338,32 +338,37 @@ pub struct Node {
     pub height: f32,
     /// Vertical centre of the dot.
     pub at: f32,
+    /// How far side branches are from the left.
+    pub side: f32,
     pub first: bool,
     pub last: bool,
-    pub branch: Option<Branch>,
+    pub branch: Vec<Branch>,
     pub color: Color,
     pub filled: bool,
 }
 
 /// One row of a timeline: the main line, any side branch, and this row's dot.
 pub fn timeline(node: Node) -> Div {
-    let Node { height, at, first, last, branch, color, filled } = node;
-    let (main, side) = (10., 24.);
-    let on_side = branch == Some(Branch::Commit);
+    let Node { height, at, side, first, last, branch, color, filled } = node;
+    let main = 10.;
+    let on_side = branch.iter().any(|b| matches!(b, Branch::Commit | Branch::Tip | Branch::Root | Branch::Alone));
     let color = if on_side { ORANGE } else { color };
     let (top, bottom) = (if first { at } else { 0. }, if last { at } else { height });
 
     let curve = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let Some(branch) = branch else { return };
+            if branch.is_empty() {
+                return;
+            }
             let p = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
             let bend = |path: &mut PathBuilder, x0: f32, y0: f32, x1: f32, y1: f32| {
                 let mid = (y0 + y1) / 2.;
                 path.cubic_bezier_to(p(x1, y1), p(x0, mid), p(x1, mid));
             };
             let mut path = PathBuilder::stroke(px(1.5));
-            match branch {
+            for branch in &branch {
+                match branch {
                 Branch::Start => {
                     path.move_to(p(main, at));
                     bend(&mut path, main, at, side, height);
@@ -382,6 +387,16 @@ pub fn timeline(node: Node) -> Div {
                     path.move_to(p(side, 0.));
                     bend(&mut path, side, 0., main, at);
                 }
+                Branch::Tip => {
+                    path.move_to(p(side, at));
+                    path.line_to(p(side, height));
+                }
+                Branch::Root => {
+                    path.move_to(p(side, 0.));
+                    path.line_to(p(side, at));
+                }
+                Branch::Alone => {}
+                }
             }
             if let Ok(path) = path.build() {
                 window.paint_path(path, rgb(ORANGE));
@@ -391,7 +406,7 @@ pub fn timeline(node: Node) -> Div {
 
     div()
         .relative()
-        .w(px(36.))
+        .w(px(side + 12.))
         .h(px(height))
         .flex_none()
         .child(

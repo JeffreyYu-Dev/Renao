@@ -592,6 +592,12 @@ impl Renao {
                     Some(item(leave.0, leave.1, Act::LeaveLibrary(at)).danger()),
                 ]
             }
+            // The daemon only brings them back to where they were.
+            MenuKind::Deleted if self.chose_real() => vec![
+                Some(item("undo-2", "Put back", Act::PutBack)),
+                None,
+                Some(item("eye", "Quick look", Act::Look).keys("Space")),
+            ],
             MenuKind::Deleted => vec![
                 Some(item("undo-2", "Put back", Act::PutBack)),
                 Some(item("folder-input", "Put back in…", Act::PutBackIn)),
@@ -601,16 +607,18 @@ impl Renao {
                 Some(item("trash-2", "Delete for good…", Act::DeleteForGood).danger()),
             ],
             &MenuKind::Version(i) => {
-                let compare = item("git-merge", "Compare with current", Act::Compare(i));
-                let back = item("undo-2", "Go back to this version…", Act::GoBack(i));
-                let current = i == 0;
+                let history = if let Screen::Versions(file) = &self.screen { self.data.versions.get(file) } else { None };
+                let current = history.is_none_or(|h| h.newest == i);
+                let compares = history.is_some_and(|h| !h.compare.is_empty());
+                let real = history.is_some_and(|h| h.at.is_some());
+                let unless = |off: bool, item: Item| Some(if off { item.off() } else { item });
                 vec![
-                    Some(if current { compare.off() } else { compare }),
-                    Some(if current { back.off() } else { back }),
-                    Some(item("copy", "Save as a new file", Act::SaveVersion(i))),
+                    unless(current || !compares, item("git-merge", "Compare with current", Act::Compare(i))),
+                    unless(current, item("undo-2", "Go back to this version…", Act::GoBack(i))),
+                    unless(real, item("copy", "Save as a new file", Act::SaveVersion(i))),
                     None,
-                    Some(item("pencil", "Name this version", Act::Nothing)),
-                    Some(item("link", "Copy link", Act::CopyVersion(i))),
+                    unless(real, item("pencil", "Name this version", Act::Nothing)),
+                    unless(real, item("link", "Copy link", Act::CopyVersion(i))),
                 ]
             }
             MenuKind::Person(id) => {
@@ -902,7 +910,8 @@ impl Renao {
             (false, false, false, "enter") => Act::Rename,
             _ => return None,
         };
-        let deleted = self.screen == Screen::Deleted && matches!(act, Act::Look | Act::SelectAll);
+        let deleted = self.screen == Screen::Deleted
+            && (matches!(act, Act::Look | Act::SelectAll) || act == Act::Versions && self.chose_real());
         let here = self.screen == Screen::Library && (act == Act::SelectAll || !self.selected.is_empty());
         (here || deleted).then_some(act)
     }
@@ -964,6 +973,12 @@ impl Renao {
                 }
             }
             Act::Keep => self.keep_chosen(),
+            Act::Versions if self.screen == Screen::Deleted => {
+                let chosen = first.and_then(|id| self.data.deleted.iter().find(|d| d.id() == id));
+                if let Some(at) = chosen.and_then(|d| d.at.clone()) {
+                    self.open_history(at, cx);
+                }
+            }
             Act::Versions => {
                 if let Some(name) = first {
                     self.go(Screen::Versions(name));
@@ -1058,7 +1073,13 @@ impl Renao {
                 self.peeking = self.has_rail();
             }
             Act::LeaveLibrary(at) => self.open(Dialog::Leave(at)),
+            Act::PutBack if self.chose_real() => {
+                let chosen = std::mem::take(&mut self.selected);
+                let files = self.data.deleted.iter().filter(|d| chosen.contains(&d.id())).cloned().collect();
+                self.bring_back(files, cx);
+            }
             Act::PutBack => self.put_back(None),
+            Act::PutBackIn | Act::DeleteForGood if self.chose_real() => {}
             Act::PutBackIn => {
                 if !self.selected.is_empty() {
                     self.adding_to = ((0, 0), Vec::new());
@@ -1077,7 +1098,7 @@ impl Renao {
                     let number = history.versions[i].id.trim_start_matches('v');
                     let wanted = format!("Version {number}");
                     let option = history.compare.iter().find(|c| c.starts_with(&wanted)).cloned();
-                    self.version = 0;
+                    self.version = history.newest;
                     if let Some(option) = option {
                         self.picks.insert(format!("compare-{file}").into(), option);
                     }

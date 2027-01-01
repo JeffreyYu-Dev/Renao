@@ -261,7 +261,7 @@ impl Renao {
         let detail = self.shared_names(self.library).map(|who| format!("{who} can't open {} now either", if files.len() == 1 { "it" } else { "them" }));
         let deleted = files.into_iter().map(|mut file| {
             file.place = Place { local: false, cloud: true, uploading: None };
-            Deleted { file, from: path.clone(), when: "You, just now".into(), days: 30, notes: Vec::new() }
+            Deleted { file, from: path.clone(), when: "You, just now".into(), days: 30, notes: Vec::new(), at: None }
         });
         let deleted: Vec<_> = deleted.collect();
         self.data.deleted.splice(0..0, deleted);

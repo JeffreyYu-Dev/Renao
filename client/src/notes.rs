@@ -283,7 +283,7 @@ impl Renao {
         if self.beside.as_ref().is_some_and(left) {
             self.beside = None;
         }
-        self.data.deleted.insert(0, Deleted { file, from: vec![note.space], when: "You, just now".into(), days: 30, notes: gone });
+        self.data.deleted.insert(0, Deleted { file, from: vec![note.space], when: "You, just now".into(), days: 30, notes: gone, at: None });
         self.writing = None;
         if open_gone {
             let next = note.parent.filter(|id| self.note_at(id).is_some());

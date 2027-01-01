@@ -174,13 +174,25 @@
   "calendar": { "date": "Monday 28 December", "month": "December", "short": "Dec", "today": 28, "days": 31, "first_weekday": 1 },
 
   "versions": {
+    "Bench detail.skp": {
+      "library": "Harbour Park",
+      "versions": [
+        { "id": "v7", "title": "Today, 14:20", "detail": "MacBook Pro, 31 MB", "about": "31 MB, from MacBook Pro", "before": "It was 29 MB before", "branch": ["start"] },
+        { "id": "v6", "title": "Today, 14:02", "detail": "iMac, 29 MB", "about": "29 MB, from iMac", "before": "It was 28 MB before", "branch": ["commit"] },
+        { "id": "v5", "title": "Today, 11:40", "detail": "MacBook Pro, 29 MB", "about": "29 MB, from MacBook Pro", "before": "It was 28 MB before", "branch": ["through"] },
+        { "id": "v4", "title": "Yesterday, 17:05", "detail": "MacBook Pro, 28 MB", "about": "28 MB, from MacBook Pro", "before": "It was 27 MB before", "branch": ["join"] },
+        { "id": "v3", "title": "Final measurements", "detail": "21 Dec, 10:12, iMac", "about": "27 MB, from iMac", "before": "It was 27 MB before", "tag": "Sent to client" },
+        { "id": "v2", "title": "18 Dec, 16:30", "detail": "iMac, 27 MB", "about": "27 MB, from iMac", "before": "It was 22 MB before" },
+        { "id": "v1", "title": "17 Dec, 09:15", "detail": "MacBook Pro, 22 MB", "about": "22 MB, from MacBook Pro" }
+      ]
+    },
     "Soil report.docx": {
       "library": "Harbour Park",
       "versions": [
-        { "id": "v7", "title": "Merged both edits", "branch": "start" },
-        { "id": "v6", "title": "Added compost advice", "branch": "commit" },
-        { "id": "v5", "title": "Noted the wet north border", "branch": "through" },
-        { "id": "v4", "title": "Updated lab results", "branch": "join" },
+        { "id": "v7", "title": "Merged both edits", "branch": ["start"] },
+        { "id": "v6", "title": "Added compost advice", "branch": ["commit"] },
+        { "id": "v5", "title": "Noted the wet north border", "branch": ["through"] },
+        { "id": "v4", "title": "Updated lab results", "branch": ["join"] },
         { "id": "v3", "title": "Added acidity readings", "tag": "Sent to client" },
         { "id": "v2", "title": "Reworded the summary" },
         { "id": "v1", "title": "Created the report" }

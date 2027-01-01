@@ -257,6 +257,7 @@ fn every_screen(size: (f32, f32), kind: &str) {
         ("history", Screen::History),
         ("document", Screen::Versions("Soil report.docx".into())),
         ("drawing", Screen::Versions("Planting plan v7.dwg".into())),
+        ("no-titles", Screen::Versions("Bench detail.skp".into())),
         ("syncing", Screen::Syncing),
         ("favourites", Screen::Favourites),
         ("labels", Screen::Labels),
@@ -1303,6 +1304,123 @@ fn being_offline_shows_what_waits() {
     app.ui.save("wide-offline-with-a-daemon");
     app.account(|account| account.now(|how| how.offline = false));
     app.ui.until(|ui| ui.data.online);
+}
+
+/// Presses what "Put back" or a question would.
+fn in_deleted(app: &mut Syncs, wanted: &[String]) {
+    app.ui.change(|ui| ui.go(Screen::Deleted));
+    let n = wanted.len();
+    app.ui.until(move |ui| ui.data.deleted.len() >= n);
+    app.ui.change(|ui| ui.selected = wanted.iter().map(|at| at.clone().into()).collect());
+}
+
+fn gone(path: &str) -> daemon::sync::Deleted {
+    let at = jiff::Timestamp::now().as_second();
+    daemon::sync::Deleted { folder: "/a/Harbour Park".into(), path: path.into(), size: 48_000_000, at, gone_at: at + 29 * 86_400 }
+}
+
+#[test]
+fn deleted_files_are_put_back() {
+    let mut app = Syncs::new();
+    let all = ["Old/plan.dwg", "New/plan.dwg", "x.txt"];
+    app.account(|account| account.deleted(all.map(gone).to_vec()));
+    let at = all.map(|path| format!("/a/Harbour Park/{path}"));
+    // None of the sample's.
+    in_deleted(&mut app, &at[..1]);
+    assert_eq!(app.ui.change(|ui| ui.data.deleted.len()), 3);
+    app.ui.save("wide-deleted-with-a-daemon");
+
+    // Only the one that's chosen, although another has its name.
+    app.ui.act(Act::PutBack);
+    app.asked(&[&format!("restore {} 0", at[0])]);
+    app.toast("plan.dwg is back in Old", "");
+    app.listed(|ui| ui.data.deleted.len() == 2);
+
+    // What the daemon can't do isn't there.
+    in_deleted(&mut app, &at[1..]);
+    app.ui.act(Act::DeleteForGood);
+    app.ui.act(Act::PutBackIn);
+    assert!(app.ui.change(|ui| ui.dialog.is_none() && ui.data.deleted.len() == 2));
+
+    for (code, why) in [
+        (tonic::Code::AlreadyExists, "Another file has its name now"),
+        (tonic::Code::InvalidArgument, "Another file has its name now"),
+        (tonic::Code::NotFound, "It isn't there any more"),
+        (tonic::Code::FailedPrecondition, "It's still syncing. Try again in a moment"),
+    ] {
+        app.account(|account| account.refuses = Some(code));
+        in_deleted(&mut app, &at[1..2]);
+        app.ui.act(Act::PutBack);
+        app.toast("Couldn't put back plan.dwg", why);
+    }
+    app.account(|account| {
+        account.refuses = None;
+        account.asked.clear();
+    });
+    in_deleted(&mut app, &at[1..]);
+    app.ui.act(Act::PutBack);
+    app.asked(&[&format!("restore {} 0", at[1]), &format!("restore {} 0", at[2])]);
+    app.toast("2 files put back", "");
+    app.listed(|ui| ui.data.deleted.is_empty());
+}
+
+#[test]
+fn a_file_goes_back_to_an_old_version() {
+    let mut app = Syncs::new();
+    let at = "/a/Harbour Park/Bench detail.skp";
+    app.account(|account| {
+        account.syncs("/a/Harbour Park".as_ref(), false);
+        let version = |number: i64, newest| daemon::sync::Version { number, newest, id: number.to_string(), ..edit(number, "iMac", false) };
+        // Somebody's other edit can be newer than what the file is.
+        account.versions(at, vec![daemon::sync::Version { other_edit: true, ..version(8, false) }, version(7, true), version(4, false)]);
+        account.deleted(vec![gone("Bench detail.skp")]);
+    });
+    in_deleted(&mut app, &[at.into()]);
+    app.ui.press("cmd-y");
+    app.ui.until(|ui| ui.screen == Screen::Versions(at.into()));
+    app.ui.save("wide-versions-with-a-daemon");
+    // It starts at what the file is now.
+    assert_eq!(app.ui.change(|ui| ui.version), 1);
+
+    app.ui.act(Act::GoBack(2));
+    assert_eq!(app.ui.change(|ui| ui.dialog.clone()), Some(Dialog::GoBack(at.into(), 2)));
+    app.ui.save("wide-go-back-with-a-daemon");
+    app.ui.answer();
+    app.asked(&[&format!("restore {at} 4")]);
+    app.toast("Bench detail.skp is back at version 4", "");
+
+    app.account(|account| account.refuses = Some(tonic::Code::FailedPrecondition));
+    app.ui.act(Act::GoBack(2));
+    app.ui.answer();
+    app.toast("Couldn't go back to version 4", "It's still syncing. Try again in a moment");
+    app.account(|account| {
+        account.refuses = None;
+        account.stuck(vec![waits("/a/Harbour Park".as_ref(), "Bench detail.skp", Reason::TwoEdits)]);
+    });
+    app.listed(|ui| ui.data.sync.stuck.len() == 1);
+    app.account(|account| account.refuses = Some(tonic::Code::FailedPrecondition));
+    app.ui.act(Act::GoBack(2));
+    app.ui.answer();
+    app.toast("Couldn't go back to version 4", "Choose between its two edits first");
+
+    // New versions show up by themselves.
+    app.account(|account| {
+        account.refuses = None;
+        account.versions(at, vec![edit(9, "iMac", false)]);
+        account.stuck(Vec::new());
+    });
+    app.listed(|ui| ui.data.versions[at].versions.len() == 1);
+    assert_eq!(app.ui.change(|ui| ui.version), 0);
+}
+
+#[test]
+fn a_file_without_versions_says_so() {
+    let mut app = Syncs::new();
+    app.account(|account| account.deleted(vec![gone("x.txt")]));
+    in_deleted(&mut app, &["/a/Harbour Park/x.txt".into()]);
+    app.ui.press("cmd-y");
+    app.toast("Couldn't open the history of x.txt", "It isn't there any more");
+    assert!(app.ui.change(|ui| ui.screen == Screen::Deleted));
 }
 
 fn nothing_chosen() -> Folders {

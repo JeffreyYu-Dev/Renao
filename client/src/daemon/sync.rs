@@ -869,6 +869,10 @@ pub mod tests {
         async fn restore(&self, request: Request<RestoreRequest>) -> Answer<RestoreResponse> {
             let request = request.into_inner();
             self.ask(format!("restore {} {}", request.path, request.version))?;
+            let mut account = self.account.lock().unwrap();
+            account.deleted.retain(|one| text(&one.folder.join(&one.path)) != request.path);
+            account.how.revision += 1;
+            account.tell();
             done(RestoreResponse { version: 9 })
         }
 

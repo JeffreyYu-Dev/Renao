@@ -145,6 +145,8 @@ impl Renao {
         .detach();
         let daemon = Rc::new(daemon);
         self.sign_in = SignIn { daemon: Some(daemon.clone()), session: None, folders: None, ..SignIn::default() };
+        // The sample's aren't anybody's.
+        self.data.deleted.clear();
         self.follow_sync(&daemon, cx);
         self.screen = Screen::SignIn;
     }

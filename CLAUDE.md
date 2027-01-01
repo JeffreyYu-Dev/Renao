@@ -96,6 +96,7 @@ All of it is in `client/src/`.
 | Right-click menus, and commands shared with buttons and shortcuts   | `menus.rs`                                       |
 | Dialogs                                                             | `dialogs.rs`, and `settings.rs` for Settings     |
 | How syncing goes, in words, and what the daemon is asked for        | `sync.rs`                                        |
+| What a file was before, and deleted files, from the daemon          | `history.rs`                                     |
 | Files that wait: two edits, a taken name, a folder that isn't there | `fixes.rs`                                       |
 | Command palette                                                     | `command.rs`                                     |
 | Dragging and dropping                                               | `drop.rs`                                        |
