@@ -52,7 +52,7 @@ func (s *libraryService) ConnectLibrary(ctx context.Context, req *daemonv1.Conne
 	if at < 0 {
 		return &daemonv1.ConnectLibraryResponse{Problem: daemonv1.ConnectProblem_CONNECT_PROBLEM_NOT_FOUND}, nil
 	}
-	folder, err := s.folders.Connect(list[at].ID, list[at].Name, req.GetFolder())
+	folder, err := s.folders.Connect(list[at].ID, list[at].Name, req.GetFolder(), req.GetInstead())
 	return connected(folder, err)
 }
 

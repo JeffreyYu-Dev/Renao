@@ -31,8 +31,8 @@ func TestMarker(t *testing.T) {
 		{t.TempDir(), "", false},
 		{filepath.Join(folder, "missing"), marker, false},
 	} {
-		if got := hasMarker(test.folder, test.marker); got != test.want {
-			t.Errorf("hasMarker(%q, %q) = %t", test.folder, test.marker, got)
+		if got := HasMarker(test.folder, test.marker); got != test.want {
+			t.Errorf("HasMarker(%q, %q) = %t", test.folder, test.marker, got)
 		}
 	}
 }
@@ -44,11 +44,11 @@ func TestDamagedMarker(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(folder, ".renao/id"), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if hasMarker(folder, content) {
+		if HasMarker(folder, content) {
 			t.Errorf("%d bytes count as a marker", len(content))
 		}
 		marker, err := MakeMarker(folder)
-		if err != nil || !hasMarker(folder, marker) {
+		if err != nil || !HasMarker(folder, marker) {
 			t.Errorf("%d bytes: got %q, %v", len(content), marker, err)
 		}
 	}
@@ -75,7 +75,7 @@ func TestMarkerIsNoLink(t *testing.T) {
 		if got, err := MakeMarker(folder); err == nil {
 			t.Errorf("got %q through a link", got)
 		}
-		if hasMarker(folder, marker) {
+		if HasMarker(folder, marker) {
 			t.Error("found through a link")
 		}
 	}

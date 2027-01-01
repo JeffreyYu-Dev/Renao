@@ -101,7 +101,7 @@ func (u *uploader) splitAll(ctx context.Context, files []row) (split []openFile,
 			split = append(split, openFile{sentFile{file.File, contents.ID}, file.ServerFile, file.ServerVersion, contents.Chunks})
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
-		case !hasMarker(u.folder.Path, u.folder.Marker):
+		case !HasMarker(u.folder.Path, u.folder.Marker):
 			return nil, errAway
 		case errors.Is(err, errChanged):
 			u.lookAgain(file.File)
@@ -285,7 +285,7 @@ func (u *uploader) send(ctx context.Context, upload openUpload, isNew bool) erro
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.Is(err, errChanged), isUnreadable:
-		if !hasMarker(u.folder.Path, u.folder.Marker) {
+		if !HasMarker(u.folder.Path, u.folder.Marker) {
 			return errAway // so it says nothing about the files
 		}
 		if isUnreadable {

@@ -317,7 +317,8 @@ func (f *Folders) change(next Status) {
 }
 
 // save replaces the list of one user, and returns it with the ids. A folder that
-// stays keeps its id, so that what is known about the files in it can refer to that.
+// stays keeps its id, also in another place, so that what is known about the files in it
+// can refer to that.
 // One without an id starts anew, even if there was one at that path. Each root gets a
 // library, before the server hears of it.
 func save(db *sql.DB, status Status) (Status, error) {
@@ -337,9 +338,13 @@ func save(db *sql.DB, status Status) (Status, error) {
 			folder.Library = uuid.New().String()
 		}
 		if folder.ID == 0 {
-			if _, err := tx.Exec(`DELETE FROM folders WHERE user_id = ? AND path = ?`, status.User, folder.Path); err != nil {
+			// Or one with its library, which was somewhere else.
+			if _, err := tx.Exec(`DELETE FROM folders WHERE user_id = ? AND (path = ? OR library_id = ?)`,
+				status.User, folder.Path, folder.Library); err != nil {
 				return Status{}, err
 			}
+		} else if _, err := tx.Exec(`UPDATE folders SET path = ? WHERE id = ? AND path <> ?`, folder.Path, folder.ID, folder.Path); err != nil {
+			return Status{}, err
 		}
 		if err := tx.QueryRow(`
 			INSERT INTO folders (user_id, path, position, marker, library_id, on_server)

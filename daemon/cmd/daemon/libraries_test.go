@@ -325,7 +325,7 @@ func TestSameKeysOnBothComputers(t *testing.T) {
 	if linux.keys(t, b) == first {
 		t.Error("two libraries have the same keys")
 	}
-	if _, err := linux.Connect(mac.Current().Folders[0].Library, "a", b); err != nil {
+	if _, err := linux.Connect(mac.Current().Folders[0].Library, "a", b, false); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the other keys", func() bool { return linux.keys(t, b) == first })

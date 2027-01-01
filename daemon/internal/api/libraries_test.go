@@ -85,6 +85,11 @@ func TestLibraries(t *testing.T) {
 			t.Errorf("%q: connected %q, want %q", test.library, chosen.connected, wanted)
 		}
 	}
+	chosen.err = nil
+	moved := &daemonv1.ConnectLibraryRequest{LibraryId: "1", Folder: "/new", Instead: true}
+	if got, err := client.ConnectLibrary(t.Context(), moved); err != nil || got.GetFolder() != "/new" || chosen.connected != "1 Documents /new instead" {
+		t.Errorf("one that moved: got %v, %v and connected %q", got, err, chosen.connected)
+	}
 	chosen.err = errors.New("secret-token")
 	_, err = client.ConnectLibrary(t.Context(), &daemonv1.ConnectLibraryRequest{LibraryId: "2"})
 	wantInternal(t, err)

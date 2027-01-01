@@ -37,7 +37,11 @@ var ErrNeedsFolder = errors.New("no folder can be made for the library")
 //
 // A folder that's in the list leaves the library it had. What's known about its files
 // was about that one, so it's forgotten. The files aren't touched.
-func (f *Folders) Connect(library, name, path string) (string, error) {
+//
+// With instead, the library's folder isn't where it was, and path is where it is now. If
+// it has the same marker it goes on with what's known about its files. One without it is
+// another folder with the same library, which starts anew.
+func (f *Folders) Connect(library, name, path string, instead bool) (string, error) {
 	f.setting.Lock()
 	defer f.setting.Unlock()
 	next, _ := f.current()
@@ -48,14 +52,20 @@ func (f *Folders) Connect(library, name, path string) (string, error) {
 	if !isNew {
 		path = filepath.Clean(path)
 	}
-	for _, folder := range next.Folders {
-		if folder.Library != library {
-			continue
+	var old Folder
+	others := next.Folders
+	if at := slices.IndexFunc(next.Folders, func(folder Folder) bool { return folder.Library == library }); at >= 0 {
+		old = next.Folders[at]
+		if !instead || syncengine.HasMarker(old.Path, old.Marker) {
+			if isNew || old.Path != path {
+				return "", &AlreadyHereError{Folder: old.Path}
+			}
+			return path, nil
 		}
-		if isNew || folder.Path != path {
-			return "", &AlreadyHereError{Folder: folder.Path}
-		}
-		return path, nil
+		// Those inside it went with it.
+		others = slices.DeleteFunc(slices.Clone(others), func(folder Folder) bool {
+			return folder == old || inside(old.Path, folder.Path)
+		})
 	}
 	if isNew {
 		name, ok := folderName(name)
@@ -70,8 +80,9 @@ func (f *Folders) Connect(library, name, path string) (string, error) {
 			return "", ErrNeedsFolder
 		}
 	}
-	for _, folder := range next.Folders {
-		if folder.Path != path && overlap(folder.Path, path) {
+	for _, folder := range others {
+		// The one at path may leave its library, but not for a folder that was looked for.
+		if (folder.Path != path || old.ID != 0) && overlap(folder.Path, path) {
 			return "", &OverlapError{Path: path, Other: folder.Path}
 		}
 	}
@@ -91,17 +102,39 @@ func (f *Folders) Connect(library, name, path string) (string, error) {
 	}
 	connected := Folder{Path: path, Marker: marker, Library: library, OnServer: true}
 	next.Chosen = true
-	next.Folders = slices.Clone(next.Folders)
-	if at := slices.Index(next.Paths(), path); at >= 0 {
+	if old.ID != 0 {
+		if marker == old.Marker {
+			connected.ID = old.ID
+		}
+		next.Folders = moved(next.Folders, old, connected)
+	} else if at := slices.Index(next.Paths(), path); at >= 0 {
+		next.Folders = slices.Clone(next.Folders)
 		next.Folders[at] = connected
 	} else {
-		next.Folders = append(next.Folders, connected)
+		next.Folders = append(slices.Clone(next.Folders), connected)
 	}
 	if next, err = save(f.db, next); err != nil {
 		return "", fmt.Errorf("save the folders: %w", err)
 	}
 	f.change(next)
 	return path, nil
+}
+
+// moved returns list with now in the place of old. The folders inside old are inside now,
+// or would each get a library of their own. Those that aren't there leave the list.
+func moved(list []Folder, old, now Folder) []Folder {
+	var after []Folder
+	for _, folder := range list {
+		if folder == old {
+			folder = now
+		} else if rel, err := filepath.Rel(old.Path, folder.Path); err == nil && inside(old.Path, folder.Path) {
+			if folder.Path = filepath.Join(now.Path, rel); check(folder.Path) != nil {
+				continue
+			}
+		}
+		after = append(after, folder)
+	}
+	return after
 }
 
 // folderName turns a library's name into one that a folder can have. The name comes

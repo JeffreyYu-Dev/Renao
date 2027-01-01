@@ -439,7 +439,7 @@ func (p *placer) refuse(ctx context.Context, in incoming, at string, err error) 
 	}
 	blocked, isBlocked := errors.AsType[*blockedError](err)
 	switch {
-	case !hasMarker(p.folder.Path, p.folder.Marker):
+	case !HasMarker(p.folder.Path, p.folder.Marker):
 		return errAway
 	case isBlocked && blocked.path != "":
 		dir, name := split(blocked.path)

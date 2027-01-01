@@ -41,6 +41,11 @@ message ConnectLibraryRequest {
   string library_id = 1;
   // The full path. If empty, a folder with the library's name is made in ~/Renao.
   string folder = 2;
+  // The library's folder isn't where it was, and this is where it is now. If it's the
+  // same folder, syncing goes on where it was. If it's a copy, both sides are compared
+  // as if it were new. It's ALREADY_HERE if the folder is where it was after all, and
+  // OVERLAPS, with the same folder twice, if this one has a library of its own.
+  bool instead = 3;
 }
 
 message ConnectLibraryResponse {

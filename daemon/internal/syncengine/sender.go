@@ -231,7 +231,7 @@ func (s *sender) change(ctx context.Context) (did bool, err error) {
 			changes[i].Path = r.Path
 		}
 	}
-	if !hasMarker(s.folder.Path, s.folder.Marker) {
+	if !HasMarker(s.folder.Path, s.folder.Marker) {
 		return false, errAway
 	}
 	outcomes, err := s.server.SendChanges(ctx, s.folder.Library, changes)

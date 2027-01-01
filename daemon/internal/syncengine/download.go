@@ -691,7 +691,7 @@ func (d *downloader) fail(ctx context.Context, one *download, g *ground, err err
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if !hasMarker(d.folder.Path, d.folder.Marker) {
+	if !HasMarker(d.folder.Path, d.folder.Marker) {
 		return errAway
 	}
 	one.out = true

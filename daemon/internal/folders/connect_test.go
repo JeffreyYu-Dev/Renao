@@ -19,7 +19,7 @@ func files(t *testing.T, f *Folders, folder Folder) (n int) {
 
 func connect(t *testing.T, f *Folders, library, name, path string) string {
 	t.Helper()
-	got, err := f.Connect(library, name, path)
+	got, err := f.Connect(library, name, path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestConnectRefuses(t *testing.T) {
 	)
 	refuse := func(library, name, path string, ok func(err error) bool) {
 		t.Helper()
-		if got, err := f.Connect(library, name, path); err == nil || !ok(err) {
+		if got, err := f.Connect(library, name, path, false); err == nil || !ok(err) {
 			t.Errorf("%s to %q: got %q, %v", library, path, got, err)
 		}
 		if got := current(f); !reflect.DeepEqual(got, before) {
@@ -153,7 +153,7 @@ func TestConnectInsideTheBase(t *testing.T) {
 	}
 	set(t, f, f.base)
 	var overlap *OverlapError
-	if _, err := f.Connect("new", "New", ""); !errors.As(err, &overlap) || overlap.Other != f.base {
+	if _, err := f.Connect("new", "New", "", false); !errors.As(err, &overlap) || overlap.Other != f.base {
 		t.Errorf("got %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(f.base, "New")); err == nil {
@@ -172,11 +172,11 @@ func TestConnectSameFolderUnderAnotherName(t *testing.T) {
 		t.Fatal(err)
 	}
 	var overlap *OverlapError
-	if _, err := f.Connect("lib-b", "documents", link); !errors.As(err, &overlap) || overlap.Other != first {
+	if _, err := f.Connect("lib-b", "documents", link, false); !errors.As(err, &overlap) || overlap.Other != first {
 		t.Errorf("a link: got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(f.base, "documents")); err == nil {
-		if _, err := f.Connect("lib-b", "documents", ""); !errors.Is(err, ErrNeedsFolder) {
+		if _, err := f.Connect("lib-b", "documents", "", false); !errors.Is(err, ErrNeedsFolder) {
 			t.Errorf("only capitals differ: got %v", err)
 		}
 	}
@@ -197,7 +197,7 @@ func TestConnectLeavesFilesAlone(t *testing.T) {
 	refused := func(what string) {
 		t.Helper()
 		before := current(f)
-		if got, err := f.Connect("other-docs", "Documents", ""); !errors.Is(err, ErrNeedsFolder) {
+		if got, err := f.Connect("other-docs", "Documents", "", false); !errors.Is(err, ErrNeedsFolder) {
 			t.Errorf("%s: got %q, %v", what, got, err)
 		}
 		if got := current(f); !reflect.DeepEqual(got, before) {
@@ -268,7 +268,7 @@ func TestConnectOverlapUnderAnotherName(t *testing.T) {
 		}
 		for _, path := range c.paths {
 			var overlap *OverlapError
-			if got, err := f.Connect("new", "New", path); !errors.As(err, &overlap) || overlap.Other != c.chosen || overlap.Path != path {
+			if got, err := f.Connect("new", "New", path, false); !errors.As(err, &overlap) || overlap.Other != c.chosen || overlap.Path != path {
 				t.Errorf("%s with %s chosen: got %q, %v", path, c.chosen, got, err)
 			}
 			if got := current(f); !reflect.DeepEqual(got, before) {
@@ -302,10 +302,148 @@ func TestConnectBaseIsALink(t *testing.T) {
 	}
 	set(t, f, documents)
 	var overlap *OverlapError
-	if got, err := f.Connect("new", "New", ""); !errors.As(err, &overlap) || overlap.Other != documents {
+	if got, err := f.Connect("new", "New", "", false); !errors.As(err, &overlap) || overlap.Other != documents {
 		t.Errorf("got %q, %v", got, err)
 	}
 	if _, err := os.Lstat(filepath.Join(inner, "New")); err == nil {
 		t.Error("the folder was made")
+	}
+}
+
+// A folder that went elsewhere goes on there. Its marker says whether it's the same one.
+func TestConnectInstead(t *testing.T) {
+	type place struct{ old, path string }
+	move := func(t *testing.T, p place) {
+		t.Helper()
+		if err := os.Rename(p.old, p.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, test := range map[string]struct {
+		do       func(t *testing.T, p place)
+		same     bool // goes on with what was known, and not anew
+		samePath bool
+	}{
+		"moved": {do: move, same: true},
+		"its contents were copied": {do: func(t *testing.T, p place) {
+			if err := errors.Join(os.Mkdir(p.path, 0o700), os.RemoveAll(p.old)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"an empty one is left of a drive": {same: true, do: func(t *testing.T, p place) {
+			move(t, p)
+			if err := os.Mkdir(p.old, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"in the same place, without its marker": {samePath: true, do: func(t *testing.T, p place) {
+			if err := os.RemoveAll(filepath.Join(p.old, ".renao")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newDatabase(t)
+			f := open(t, db)
+			other, p := t.TempDir(), place{filepath.Join(t.TempDir(), "Work"), filepath.Join(t.TempDir(), "Job")}
+			if test.samePath {
+				p.path = p.old
+			}
+			if err := os.Mkdir(p.old, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			connect(t, f, "lib-work", "Work", p.old)
+			connect(t, f, "lib-other", "Other", other)
+			before := current(f)
+			if _, err := db.Exec(`
+				INSERT INTO files (folder_id, dir, name, size, modified_ns, inode, executable, change) VALUES (?, '', 'x', 1, 1, 1, 0, 'none')`,
+				before.at(p.old).ID); err != nil {
+				t.Fatal(err)
+			}
+			test.do(t, p)
+			if got, err := f.Connect("lib-work", "Work", p.path, true); err != nil || got != p.path {
+				t.Fatalf("got %q, %v", got, err)
+			}
+			for _, f := range []*Folders{f, openAsLast(t, db)} {
+				expectNow(t, f, "ada", true, p.path, other)
+				got := current(f)
+				folder := got.at(p.path)
+				if folder.Library != "lib-work" || !folder.OnServer || folder.Marker != markerIn(t, p.path) || got.at(other) != before.at(other) {
+					t.Errorf("got %+v", got)
+				}
+				if (folder.ID == before.at(p.old).ID) != test.same || files(t, f, folder) != map[bool]int{true: 1}[test.same] {
+					t.Errorf("got %+v with %d files, want the same one: %t", folder, files(t, f, folder), test.same)
+				}
+			}
+		})
+	}
+}
+
+func TestConnectInsteadRefuses(t *testing.T) {
+	f := open(t, newDatabase(t))
+	top := t.TempDir()
+	old, other, free := filepath.Join(top, "old"), filepath.Join(top, "other"), filepath.Join(top, "free")
+	for _, path := range []string{old, filepath.Join(other, "inner"), free} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connect(t, f, "lib-old", "Old", old)
+	connect(t, f, "lib-other", "Other", other)
+	before := current(f)
+	refuse := func(path string, ok func(err error) bool) {
+		t.Helper()
+		if got, err := f.Connect("lib-old", "Old", path, true); err == nil || !ok(err) {
+			t.Errorf("%s: got %q, %v", path, got, err)
+		}
+		if got := current(f); !reflect.DeepEqual(got, before) {
+			t.Errorf("%s changed the list to %+v", path, got)
+		}
+		if _, err := os.Lstat(filepath.Join(path, ".renao")); err == nil && path != other {
+			t.Errorf("%s has a marker", path)
+		}
+	}
+	var (
+		cantOpen *CantOpenError
+		overlap  *OverlapError
+		already  *AlreadyHereError
+	)
+	// The drive is back after all.
+	refuse(free, func(err error) bool { return errors.As(err, &already) && already.Folder == old })
+	if got := connect(t, f, "lib-old", "Old", old); got != old {
+		t.Errorf("got %s", got)
+	}
+	if err := os.RemoveAll(old); err != nil {
+		t.Fatal(err)
+	}
+	refuse(filepath.Join(top, "missing"), func(err error) bool { return errors.As(err, &cantOpen) })
+	refuse(filepath.Join(other, "inner"), func(err error) bool { return errors.As(err, &overlap) && overlap.Other == other })
+	// This one has a library of its own, which it would leave without anybody asking for that.
+	refuse(other, func(err error) bool { return errors.As(err, &overlap) && overlap.Other == other })
+}
+
+// Folders in it that were chosen too go with it. Otherwise they'd become libraries of their own.
+func TestConnectInsteadWithInner(t *testing.T) {
+	db := newDatabase(t)
+	f := open(t, db)
+	old, path := filepath.Join(t.TempDir(), "Work"), filepath.Join(t.TempDir(), "Job")
+	for _, name := range []string{"kept", "gone"} {
+		if err := os.MkdirAll(filepath.Join(old, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(t, f, old, filepath.Join(old, "kept"), filepath.Join(old, "gone"))
+	library := current(f).at(old).Library
+	if err := errors.Join(os.Rename(old, path), os.RemoveAll(filepath.Join(path, "gone"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Connect(library, "Work", path, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*Folders{f, openAsLast(t, db)} {
+		expectNow(t, f, "ada", true, path, filepath.Join(path, "kept"))
+		if inner := current(f).at(filepath.Join(path, "kept")); inner.Library != "" {
+			t.Errorf("got %+v", inner)
+		}
 	}
 }

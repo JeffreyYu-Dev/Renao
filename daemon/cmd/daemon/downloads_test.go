@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -211,6 +213,46 @@ func TestDownloads(t *testing.T) {
 	}
 }
 
+// A folder that somebody moved goes on where it is now. What changed meanwhile is synced, and nothing else.
+func TestMovedFolder(t *testing.T) {
+	t.Parallel()
+	server := newServer(t)
+	mac, linux := startComputer(t, server, "ada", shortDir(t)), startComputer(t, server, "ada", shortDir(t))
+	a, files := t.TempDir(), map[string]string{"kept": "the same", "sub/edited": "one", "gone": "soon"}
+	if err := os.Mkdir(filepath.Join(a, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, a, files)
+	mac.set(t, a)
+	eventually(t, "the files are on the server", func() bool { return server.has("ada", files) })
+	b := linux.connect(t, server, "ada")
+	eventually(t, "the files are there", func() bool { return holds(b, files) })
+
+	moved := filepath.Join(t.TempDir(), "b")
+	if err := os.Rename(b, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(moved, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, moved, map[string]string{"sub/edited": "two"})
+	var library string
+	for library = range server.of("ada") {
+	}
+	got, err := linux.libraries.ConnectLibrary(t.Context(), &daemonv1.ConnectLibraryRequest{LibraryId: library, Folder: moved, Instead: true})
+	if err != nil || got.GetProblem() != 0 || got.GetFolder() != moved {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	eventually(t, "what changed is there too", func() bool { return holds(a, map[string]string{"kept": "the same", "sub/edited": "two"}) })
+	eventually(t, "what was deleted is gone", func() bool {
+		_, err := os.Stat(filepath.Join(a, "gone"))
+		return errors.Is(err, fs.ErrNotExist)
+	})
+	if _, err := os.Stat(b); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the old place: got %v", err)
+	}
+}
+
 // Bo signs in while a large file of Ada's is on its way. Nothing of hers is asked for in Bo's name or gets
 // into Bo's folder, and it goes on where it was once she's back.
 func TestSwitchWhileDownloading(t *testing.T) {
@@ -238,7 +280,7 @@ func TestSwitchWhileDownloading(t *testing.T) {
 	}
 	server.mu.Unlock()
 	library := mac.Current().Folders[0].Library
-	if _, err := linux.Connect(library, "a", b); err != nil {
+	if _, err := linux.Connect(library, "a", b, false); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it's fetching", func() bool { return held.Load() > 0 })

@@ -28,7 +28,8 @@ func MakeMarker(folder string) (string, error) {
 	return marker, os.WriteFile(markerFile(folder), []byte(marker), 0o600)
 }
 
-func hasMarker(folder, marker string) bool {
+// HasMarker returns whether folder is there, and still the one that got marker.
+func HasMarker(folder, marker string) bool {
 	found, err := readMarker(folder)
 	return err == nil && found == marker
 }

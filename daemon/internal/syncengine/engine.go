@@ -174,7 +174,7 @@ func newEngine(db *sql.DB, folder Folder, times timing, report func(State)) *eng
 // run syncs the folder whenever it's there, until ctx ends.
 func (e *engine) run(ctx context.Context) {
 	for ctx.Err() == nil {
-		if hasMarker(e.folder.Path, e.folder.Marker) {
+		if HasMarker(e.folder.Path, e.folder.Marker) {
 			e.sync(ctx)
 			continue
 		}
@@ -225,7 +225,7 @@ func (e *engine) sync(ctx context.Context) {
 		case <-e.gone:
 			return // even if it's back already, because the watcher stays behind
 		case <-marker.C:
-			if !hasMarker(e.folder.Path, e.folder.Marker) {
+			if !HasMarker(e.folder.Path, e.folder.Marker) {
 				return
 			}
 			continue
@@ -352,7 +352,7 @@ func (e *engine) here() error {
 		return errAway // even if it's back already
 	default:
 	}
-	if !hasMarker(e.folder.Path, e.folder.Marker) {
+	if !HasMarker(e.folder.Path, e.folder.Marker) {
 		return errAway
 	}
 	return nil
@@ -360,7 +360,7 @@ func (e *engine) here() error {
 
 // awayOr returns errAway if the folder isn't there, because that explains err.
 func (e *engine) awayOr(err error) error {
-	if !hasMarker(e.folder.Path, e.folder.Marker) {
+	if !HasMarker(e.folder.Path, e.folder.Marker) {
 		return errAway
 	}
 	return err

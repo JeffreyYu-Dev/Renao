@@ -17,7 +17,7 @@ import (
 type Folders interface {
 	Check(path string) error
 	Set(paths []string) error
-	Connect(library, name, path string) (folder string, err error)
+	Connect(library, name, path string, instead bool) (folder string, err error)
 	Current() folders.Status
 	Watch(ctx context.Context) <-chan folders.Status
 }

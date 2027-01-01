@@ -235,7 +235,12 @@ type ConnectLibraryRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	LibraryId string                 `protobuf:"bytes,1,opt,name=library_id,json=libraryId,proto3" json:"library_id,omitempty"`
 	// The full path. If empty, a folder with the library's name is made in ~/Renao.
-	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	// The library's folder isn't where it was, and this is where it is now. If it's the
+	// same folder, syncing goes on where it was. If it's a copy, both sides are compared
+	// as if it were new. It's ALREADY_HERE if the folder is where it was after all, and
+	// OVERLAPS, with the same folder twice, if this one has a library of its own.
+	Instead       bool `protobuf:"varint,3,opt,name=instead,proto3" json:"instead,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -282,6 +287,13 @@ func (x *ConnectLibraryRequest) GetFolder() string {
 		return x.Folder
 	}
 	return ""
+}
+
+func (x *ConnectLibraryRequest) GetInstead() bool {
+	if x != nil {
+		return x.Instead
+	}
+	return false
 }
 
 type ConnectLibraryResponse struct {
@@ -447,11 +459,12 @@ const file_renao_daemon_v1_libraries_proto_rawDesc = "" +
 	"\x06folder\x18\x03 \x01(\tR\x06folder\"\x16\n" +
 	"\x14ListLibrariesRequest\"O\n" +
 	"\x15ListLibrariesResponse\x126\n" +
-	"\tlibraries\x18\x01 \x03(\v2\x18.renao.daemon.v1.LibraryR\tlibraries\"N\n" +
+	"\tlibraries\x18\x01 \x03(\v2\x18.renao.daemon.v1.LibraryR\tlibraries\"h\n" +
 	"\x15ConnectLibraryRequest\x12\x1d\n" +
 	"\n" +
 	"library_id\x18\x01 \x01(\tR\tlibraryId\x12\x16\n" +
-	"\x06folder\x18\x02 \x01(\tR\x06folder\"\x8e\x01\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x18\n" +
+	"\ainstead\x18\x03 \x01(\bR\ainstead\"\x8e\x01\n" +
 	"\x16ConnectLibraryResponse\x12\x16\n" +
 	"\x06folder\x18\x01 \x01(\tR\x06folder\x129\n" +
 	"\aproblem\x18\x02 \x01(\x0e2\x1f.renao.daemon.v1.ConnectProblemR\aproblem\x12!\n" +

@@ -22,8 +22,11 @@ type fakeFolders struct {
 
 func (f *fakeFolders) Current() folders.Status { return f.status }
 
-func (f *fakeFolders) Connect(library, name, path string) (string, error) {
+func (f *fakeFolders) Connect(library, name, path string, instead bool) (string, error) {
 	f.connected = library + " " + name + " " + path
+	if instead {
+		f.connected += " instead"
+	}
 	return path, f.err
 }
 
