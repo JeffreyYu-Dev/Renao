@@ -87,7 +87,7 @@ impl Renao {
                     cx.notify();
                 },
             ));
-            rows.push(line(rows.len(), "git-merge", ORANGE, title.into(), detail.into(), &[], row().child(go)));
+            rows.push(line(rows.len(), "git-merge", WARN, title.into(), detail.into(), &[], row().child(go)));
         }
         for review in &self.data.reviews {
             let link = &review.compare;

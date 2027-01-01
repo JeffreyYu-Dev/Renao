@@ -10,7 +10,7 @@ feature, change its row here in the same commit.
 **In short:** signing in, the first steps after it, choosing libraries and folders, how syncing
 goes, and bringing files back are real. Everything else is sample data, and changes to it are gone
 when the app quits. The libraries in the sidebar and their files are sample data too, so a real
-file is only reached from Syncing and Recently deleted.
+file is only reached from Home, Syncing and Recently deleted.
 
 | Word | Meaning |
 | ---- | ------- |
@@ -133,7 +133,7 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 | Sign out | Real | |
 | Continue offline | Partly | Opens sample data. Should show the files on this computer |
 | Name and picture, step 1 of 2 | Real | |
-| What to sync, step 2 of 2: libraries in the account, and folders to add, each as a new library or one that exists | Real | The list that can't load, and why each library can't connect. Designed, not approved yet |
+| What to sync, step 2 of 2: libraries in the account, and folders to add, each as a new library or one that exists | Real | |
 
 ### Window, sidebar and menus
 
@@ -143,7 +143,7 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 | ------- | --- | ------------- |
 | Back and forward, hiding the sidebar, icon rail, small window | Real | |
 | The user's name, email and picture | Real | |
-| Sync status: Offline, stuck, Paused, Synced, Syncing | Real | Says Offline if the daemon isn't running. Designed, not approved yet |
+| Sync status: Not running, Offline, stuck, Paused, Synced, Syncing | Real | |
 | List of libraries and folders, with drag and drop | Sample | Libraries from the daemon |
 | Labels with counts | Sample | See [labels](#favourites-pins-and-labels) |
 | Space used on this computer and in the cloud | Partly | The cloud is real. Bytes used on this computer |
@@ -160,7 +160,8 @@ All code is in `client/src/`. "Left to build" says what's missing, not how to do
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
 | Date at the top | Sample | Today's date |
-| Needs you: two edits of one file, Compare and Merge both | Sample | Hidden with a daemon. Real ones are on Syncing. For Home they're designed, not approved yet |
+| Needs you: files with two edits, with Choose | Real | |
+| Needs you: two edits of one file, Compare and Merge both | Sample | Hidden with a daemon. Merging needs the daemon to read the documents |
 | Needs you: files waiting for approval | Sample | Decide if it stays. There's no way to ask or approve |
 | Needs you: files without a label | Sample | Label suggestions |
 | Pick up where you left off | Sample | Remember which files were opened, and their pictures |
@@ -225,9 +226,10 @@ which files are being downloaded or locked.
 | Going up and down: percent, time left, checking | Real | |
 | Carrying on after a crash, with what was already sent | Real | Without the message that says so |
 | Changed while the app was closed | Sample | The daemon syncs them, but doesn't say which they were |
-| Finished today | Real | The daemon keeps the last 1,000 |
-| Needs a fix: each reason, with Rename, Choose, Try now, Free up space or Show in Finder | Real | "Free up space" only shows the account's storage. Calling it that is designed, not approved yet. Stop needs the daemon. The sample has it, and real files don't |
-| A folder that isn't there, such as on a drive: Find it | Real | Why the folder that was chosen can't be connected is a message. On the screen it's designed, not approved yet |
+| Finished today, with each file's history and Show in Finder on a right-click | Real | The daemon keeps the last 1,000 |
+| The daemon isn't running | Real | Starting it from the app |
+| Needs a fix: each reason, with Rename, Choose, Try now, Show storage or Show in Finder | Real | Nothing in the app frees space for real files. Stop needs the daemon. The sample has it, and real files don't |
+| A folder that isn't there, such as on a drive: Find it | Real | |
 | Find a file that moved | Sample | The daemon notices moves by itself. May not be needed |
 | Cloud is full: what to remove | Sample | Limits in piece 6, and how much each choice frees |
 | Two edits: keep one, or both as separate files, for one file or all | Real | Merge both needs the daemon to read the documents. The sample has it, and real files don't |
@@ -243,12 +245,12 @@ which files are being downloaded or locked.
 | Feature | Now | Left to build |
 | ------- | --- | ------------- |
 | Library history: month chart, pick a day, filter by person | Sample | A list of changes in a library. Piece 6 only lists a file's versions. The month is fixed |
-| Versions of a file, with side branches | Partly | Real for a deleted file. The way to those of a file that isn't deleted is designed, not approved yet |
+| Versions of a file, with side branches | Partly | Real for deleted files, and for those that finished syncing today. For other files it needs the real libraries |
 | Compare documents: inline or side by side | Sample | Read text out of both versions. Only the newest sample has changes |
 | Compare drawings: on top, side by side or a slider | Sample | Pictures of both versions. The buttons change nothing. For real files the page says that it can't show what changed |
 | Go back to this version | Partly | Real for real files. For the sample it says it did, and changes nothing |
 | Save as a new file | Sample | Download the old version under a new name. Hidden for real files |
-| Name this version | Nothing | The daemon can do it with `NameVersion`. Designed, not approved yet |
+| Name this version | Partly | Real for real files. For the sample it does nothing |
 | Recently deleted: from where, when, days left | Real | The server doesn't say who deleted it |
 | Put back | Real | |
 | Put back in… | Sample | Another place means a move as well. Hidden for real files |
@@ -385,7 +387,7 @@ Sessions on the server also include browsers, so the list needs a rule for those
 | ------- | --- | ------------- |
 | Themes: dark, light or automatic, accent, pattern | Partly | Work at once, but aren't saved |
 | Make your own theme, with a check that it's readable | Partly | Works, but isn't saved. Can't be changed or deleted afterwards |
-| Folders to sync: add, change, drop, and libraries that only sync elsewhere | Real | As in setup: what's missing is designed, not approved yet |
+| Folders to sync: add, change, drop, and libraries that only sync elsewhere | Real | |
 | Folders to sync: remove one | Missing | Only possible during setup. Needs a design. `SetFolders` can already do it |
 | Limit for this computer | Sample | Enforcing it. Needs files only in the cloud |
 | Keep favourites on this computer | Sample | The same |
@@ -410,7 +412,7 @@ menus work, not buttons.
 | Default app, Choose an app… | Right-click a file, Open with |
 | Show in Finder | Right-click an empty place in a library |
 | Paste (always off) | The same |
-| Name this version | Right-click a version |
+| Name this version | Right-click a version of a sample file |
 | Page history | Right-click a note |
 | Open in (program) | A drawing that's open together |
 | Help | Account menu |

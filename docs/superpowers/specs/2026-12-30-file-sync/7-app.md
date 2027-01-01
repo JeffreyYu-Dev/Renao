@@ -1,6 +1,6 @@
 # 7. Show it in the app
 
-Part of [file sync](README.md). Mostly built on 2026-12-31. The designs are in Figma, in "Choosing libraries" and "Files
+Part of [file sync](README.md). Built on 2026-12-31. The designs are in Figma, in "Choosing libraries" and "Files
 that need you", and [`docs/ui-features.md`](../../../ui-features.md) says what each screen does now.
 
 **Done when** the app shows what the daemon is really doing, instead of sample data.
@@ -28,14 +28,10 @@ computer joins.
 
 ## What's left
 
-Designed, and built once the designs are approved:
+Merging two edits by itself, and stopping an upload. Neither has a design, and the daemon can't do them yet.
 
-- The list of libraries can't load, and why each library can't connect
-- Home, when files have two edits
-- Syncing isn't running
-- Naming a version, and the way to the history of a file that isn't deleted
-
-Not designed: merging two edits by itself, and stopping an upload. The daemon can't do either yet.
+The libraries in the sidebar and their files are still sample data, so a real file's history is opened from Syncing, for
+what finished today, or from Recently deleted.
 
 ## Tried for real
 

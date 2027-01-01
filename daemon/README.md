@@ -374,6 +374,7 @@ Measured on 2026-12-30 on macOS: idle, with an empty folder.
 | Daemon with uploading added  | 7.4 MB  | none                  |
 | Daemon with downloading added, on 2026-12-31 | 8.7 MB | none     |
 | Daemon with two edits added, on 2026-12-31 | 8.4 to 9.8 MB | none |
+| Daemon with what the app shows added, on 2026-12-31 | 8.9 to 9.0 MB | none |
 
 With files, on the same day. "At the start" is the first look at a folder,
 and the peak is at most 1 MB more:
